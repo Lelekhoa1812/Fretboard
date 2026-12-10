@@ -2,7 +2,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
 import { INSTRUMENTS, getTuning } from '../theory/instruments';
-import { intervalBetween, mod12, noteFromPc, noteId, parseNote, pc } from '../theory/notes';
+import { intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
@@ -124,6 +124,34 @@ export function buildTools(initial: Workspace) {
           { bassPc: b ? pc(b) : undefined, pref: ws.accidentals },
         );
         return {
+          candidates: matches.slice(0, 4).map((m) => ({ symbol: m.chord.symbol, written: m.chord.label, name: m.chord.name, fit: Number(m.score.toFixed(2)) })),
+        };
+      },
+    }),
+
+    chord_from_frets: tool({
+      description:
+        "Name the chord a fret pattern makes on an instrument: the exact notes on each string and the ranked chord names. Use it whenever the user gives frets (x32010, 3-2-0-0-0-3) or when you have read frets from a diagram or photo. Frets run from the lowest string; use null for a muted string and 0 for open.",
+      inputSchema: z.object({
+        frets: z.array(z.number().int().min(0).max(24).nullable()).min(3).max(8),
+        instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele']).optional(),
+        tuning: z.string().max(24).optional(),
+      }),
+      execute: async ({ frets, instrument, tuning }) => {
+        const t = instrument ? getTuning(instrument, tuning ?? 'standard') : getTuning(ws.instrument, tuning ?? ws.tuning);
+        if (frets.length !== t.strings.length)
+          return { error: `${t.name} has ${t.strings.length} strings but ${frets.length} frets were given. List one per string from the lowest. Do not guess the missing one: ask the user which string was left out or muted.` };
+        const sounded = frets.map((f, i) => (f === null ? null : t.strings[i] + f));
+        const midis = sounded.filter((m): m is number => m !== null);
+        if (midis.length < 2) return { error: 'At least two strings must sound.' };
+        const lowest = Math.min(...midis);
+        const matches = identifyChord(
+          midis.map((m) => mod12(m)),
+          { bassPc: mod12(lowest), pref: ws.accidentals },
+        );
+        return {
+          instrument: t.name,
+          notes: sounded.map((m, i) => (m === null ? { string: t.strings.length - i, muted: true } : { string: t.strings.length - i, fret: frets[i], note: noteLabel(noteFromPc(mod12(m), ws.accidentals)) })),
           candidates: matches.slice(0, 4).map((m) => ({ symbol: m.chord.symbol, written: m.chord.label, name: m.chord.name, fit: Number(m.score.toFixed(2)) })),
         };
       },

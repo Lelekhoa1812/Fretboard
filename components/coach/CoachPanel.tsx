@@ -6,9 +6,9 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { parseChordSymbol } from '@/lib/theory/chords';
+import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
-import { parseNote, pc } from '@/lib/theory/notes';
+import { mod12, noteFromPc, noteLabel, parseNote, pc } from '@/lib/theory/notes';
 import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
@@ -407,7 +407,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, or read a photo of a chord chart. It teaches guitar, bass and ukulele theory; it can be wrong, so check anything important against the neck.
+              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, name a chord from frets you type, or look at a photo (labels and tab numbers read well; dots in small chord diagrams often do not, so it will ask you to check). It teaches guitar, bass and ukulele theory; it can be wrong, so check anything important against the neck.
             </p>
             <ul className="starters">
               {starters.map((s) => (
@@ -512,7 +512,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             } else setPhotoNote('That file could not be used as a photo. Try a JPEG or PNG.');
           }}
         />
-        <button type="button" className="icon-btn" aria-label="Attach a photo of a chord chart or tab" onClick={() => fileRef.current?.click()}>
+        <button type="button" className="icon-btn" aria-label="Attach a photo of a chord chart or tab (labels read best)" onClick={() => fileRef.current?.click()}>
           <IconImage />
         </button>
         {dictation.supported && (
@@ -692,6 +692,9 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   const { revealNeck } = useShell();
   const done = part.state === 'output-available';
   if (name === 'offer_followups') return null;
+  if (name === 'chord_from_frets' && done && !part.output?.error && Array.isArray(part.input?.frets)) {
+    return <FretsCard initial={part.input!.frets as (number | null)[]} instrument={part.input?.instrument as string | undefined} tuning={part.input?.tuning as string | undefined} />;
+  }
   if (name === 'save_practice_plan') return done && !part.output?.error && part.input ? <PlanCard input={part.input} /> : done ? null : <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a practice plan…</span></div>;
   if (name === 'create_quiz' && done && part.output?.quiz) {
     return <QuizCard quiz={part.output.quiz as Quiz} onDone={(summary) => onSend(summary)} record={recordAnswers} interactive={last} />;
@@ -777,6 +780,57 @@ function PlanCard({ input }: { input: Record<string, any> }) {
       <button className="btn btn--secondary btn--sm" disabled={added} onClick={add}>
         {added ? 'Added to Practice ✓' : 'Add to Practice'}
       </button>
+    </section>
+  );
+}
+
+/**
+ * The frets the coach read (or the user typed), editable. The chord name is worked out
+ * here by the theory engine, so correcting a misread fret re-names the chord instantly.
+ */
+function FretsCard({ initial, instrument, tuning }: { initial: (number | null)[]; instrument?: string; tuning?: string }) {
+  const { state, dispatch } = useWorkbench();
+  const { revealNeck } = useShell();
+  const t = getTuning(instrument ?? state.instrument, instrument ? tuning ?? 'standard' : tuning ?? state.tuning);
+  const [cells, setCells] = useState(() => initial.map((f) => (f === null ? 'x' : String(f))));
+  const frets = cells.map((c) => (/^\d{1,2}$/.test(c) && Number(c) <= 24 ? Number(c) : /^x$/i.test(c) ? null : undefined));
+  const valid = frets.length === t.strings.length && frets.every((f) => f !== undefined);
+  const midis = valid ? (frets as (number | null)[]).flatMap((f, i) => (f === null ? [] : [t.strings[i] + f])) : [];
+  const best = midis.length >= 2 ? identifyChord(midis.map((m) => mod12(m)), { bassPc: mod12(Math.min(...midis)), pref: state.accidentals })[0] : undefined;
+  const notes = midis.map((m) => noteLabel(noteFromPc(mod12(m), state.accidentals)));
+  return (
+    <section className="frets" aria-label="Frets read, editable">
+      <p className="frets__head">{best ? <>That reads as <strong>{best.chord.label}</strong></> : 'Check the frets'}</p>
+      <div className="frets__row" role="group" aria-label="Fret on each string, lowest string first. x means muted.">
+        {cells.map((c, i) => (
+          <label key={i} className="frets__cell">
+            <span className="sr-only">String {t.strings.length - i}</span>
+            <input
+              value={c}
+              inputMode="numeric"
+              maxLength={2}
+              aria-invalid={frets[i] === undefined}
+              onChange={(e) => setCells(cells.map((x, j) => (j === i ? e.target.value.trim() : x)))}
+            />
+          </label>
+        ))}
+      </div>
+      {valid && notes.length > 0 && <p className="frets__notes">{notes.join(' · ')} · edit a fret if the reading is wrong</p>}
+      {best && (
+        <button
+          className="btn btn--secondary btn--sm"
+          onClick={() => {
+            const c = parseChordSymbol(best.chord.symbol);
+            if (!c) return;
+            const id = (frets as (number | null)[]).map((f) => (f === null ? 'x' : f)).join('-');
+            const known = findVoicings(c, t, { limit: 400, maxFret: 24 }).some((v) => v.id === id);
+            dispatch({ type: 'set', patch: { view: 'chords', rootPc: pc(c.root), chordQuality: c.quality.id, voicingId: known ? id : null, range: null, caption: `Read as ${best.chord.label}`, coachNotes: known ? null : midis.map((m) => mod12(m)) } });
+            revealNeck();
+          }}
+        >
+          Show on fretboard
+        </button>
+      )}
     </section>
   );
 }

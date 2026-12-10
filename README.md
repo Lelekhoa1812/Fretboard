@@ -11,14 +11,14 @@ Live: https://fretboard-ten.vercel.app
 - **Hear it.** A plucked-string synth (Karplus–Strong) strums any shape or note.
 - **Progressions.** Build one from a key, or let the coach load one, then step through or play along at a set tempo.
 - **Listen.** A tuner (YIN pitch detection, cents from the nearest note and nearest open string) and a chord listener (spectral-peak chroma matched against chord templates that model overtones). The microphone opens only when you press the button and audio never leaves the device.
-- **Coach.** An agent with theory and display tools. It looks facts up rather than recalling them, shows chords, scales and progressions on your fretboard, offers alternatives as playable cards, switches instrument, and proposes practice plans as a card you add to the Practice tab. It can quiz you (questions and answers are generated and graded by the theory engine, never by the model), offers tappable follow-ups, reads a photo of a chord chart or tab, and keeps earlier conversations on your device with edit-and-resend. Dictation is available where the browser supports speech recognition.
+- **Coach.** An agent with theory and display tools. It looks facts up rather than recalling them, shows chords, scales and progressions on your fretboard, offers alternatives as playable cards, switches instrument, and proposes practice plans as a card you add to the Practice tab. It can quiz you (questions and answers are generated and graded by the theory engine, never by the model), offers tappable follow-ups, looks at a photo (it writes down the frets it reads, names the chord with the engine and shows them as an editable card, because free vision models misread chord-diagram dots about half the time), and keeps earlier conversations on your device with edit-and-resend. Dictation is available where the browser supports speech recognition.
 - **Practice.** Engaged minutes, streak, a two-week calendar, milestones and the current plan as a checklist. Quiz results build a per-skill record with spaced review (1, 3, 7, 14 and 30 days; a miss comes back in ten minutes) that you can see and clear; the coach uses it to choose what to quiz. Stored in the browser only.
 
 ## How the coach works
 
 `app/api/coach/route.ts` streams an AI SDK 7 agent (`lib/agent/coach.ts`) through FreeRouter, an OpenAI-compatible gateway.
 
-- **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `fretboard_notes`, `interval`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`, `create_quiz` and `offer_followups` (no `execute`: it ends the answer and the browser draws the chips). Display tools return directives that the browser applies once per tool call. `show_on_fretboard` only accepts fingerings the voicing engine produces, and `set_instrument` changes the instrument for the rest of the same answer.
+- **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `chord_from_frets`, `fretboard_notes`, `interval`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`, `create_quiz` and `offer_followups` (no `execute`: it ends the answer and the browser draws the chips). Display tools return directives that the browser applies once per tool call. `show_on_fretboard` only accepts fingerings the voicing engine produces, and `set_instrument` changes the instrument for the rest of the same answer.
 - **No keyword routing.** The model decides which tools to call from the instructions in `lib/agent/instructions.ts`; nothing parses the user's words.
 - **Model chain** (`lib/agent/models.ts`): a fallback model that tries each model in order and fails over before the first content arrives (15 s per attempt). An empty response counts as a failure. The default order comes from the live eval and measured latency; override it with `COACH_MODELS`.
 - **Circuit breaker** (`lib/agent/health.ts`): a model that times out, rate-limits or returns a server error cools down for 20 s, doubling up to 5 minutes and honouring `Retry-After`, so other requests try healthy models first. Errors caused by one request (a 400) do not count.
@@ -46,6 +46,18 @@ FREE_ROUTER_API_KEY=…
 ```bash
 npm run dev
 ```
+
+## Real-audio and real-image tests
+
+Neither the tuner nor the chord listener is judged on synthetic tones. With a folder of single-note recordings of a real acoustic guitar (tonejs-instruments' `guitar-acoustic` WAVs, licensed CC-BY 3.0; not in this repo):
+
+```bash
+AUDIO_DIR=/path/to/guitar-acoustic npx vitest run tests/real-audio.test.ts tests/real-chords.test.ts
+```
+
+Strummed chords are built by mixing real notes 15 to 35 ms apart. Results while tuning: right root 54 of 88 and exact name 31 before, 80 and 70 after (the true chord is in the top three for 85); the tuner tracker has no octave errors and 96 percent of readings within 5 cents. Two limits remain: seventh chords can read as triads when the seventh string is quiet, and sus4 shares notes with an inverted sus2.
+
+For photos, `tests/live/charts.live.test.ts` sends public-domain chord diagrams (Wikimedia Commons) to the coach and scores whether the frets it writes down match the diagram (`CHART_DIR=/path LIVE=1`). With the transcribe-first instruction it wrote a reading for 20 of 20 and was right for 9 of 20, which is why the reading is shown as an editable card.
 
 ## Checks
 

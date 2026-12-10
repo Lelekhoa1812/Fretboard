@@ -7,6 +7,7 @@ import { orderByHealth, resetHealth } from '@/lib/agent/health';
 import { buildTools } from '@/lib/agent/tools';
 import { prepareMessages } from '@/lib/agent/coach';
 import { intervalBetween, parseNote } from '@/lib/theory/notes';
+import { workspaceSchema, type Workspace } from '@/lib/agent/context';
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
 const stream = (parts: LanguageModelV4StreamPart[]) =>
@@ -135,5 +136,26 @@ describe('power chord voicings', () => {
     expect(dropD).toContain('0-0-0-x-x-x');
     const std = findVoicings(parseChordSymbol('G5')!, getTuning('guitar', 'standard'), { limit: 6 }).map((v) => v.id);
     expect(std.some((id) => id.startsWith('3-5-5') || id.startsWith('3-5-x'))).toBe(true);
+  });
+});
+
+describe('chord_from_frets', () => {
+  const run = async (frets: (number | null)[], ws: Partial<Workspace> = {}) => {
+    const tools = buildTools(workspaceSchema.parse(ws));
+    return (tools.chord_from_frets as any).execute({ frets }, { toolCallId: 't', messages: [] });
+  };
+  it('names open C, E minor and G', async () => {
+    expect((await run([null, 3, 2, 0, 1, 0])).candidates[0].symbol).toBe('C');
+    expect((await run([0, 2, 2, 0, 0, 0])).candidates[0].symbol).toBe('Em');
+    expect((await run([3, 2, 0, 0, 0, 3])).candidates[0].symbol).toBe('G');
+  });
+  it('knows the ukulele and drop D', async () => {
+    expect((await run([0, 0, 0, 3], { instrument: 'ukulele', tuning: 'standard' })).candidates[0].symbol).toBe('C');
+    const d = await run([0, 0, 0, 2, 3, 2], { tuning: 'dropD' }); // drop D open + D shape
+    expect(d.notes[0].note).toBe('D');
+  });
+  it('rejects the wrong number of strings and all-muted patterns', async () => {
+    expect((await run([3, 2, 0, 0, 0])).error).toMatch(/6 strings/);
+    expect((await run([null, null, null, null, null, 0])).error).toMatch(/two strings/);
   });
 });

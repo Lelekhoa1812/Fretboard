@@ -37,7 +37,12 @@ const note = (t: Trace, n: string) => new RegExp(`(?<![A-Za-z])${n.replace('#', 
 
 /** Every fret pattern written in the answer (x 3 2 0 1 0, 3-2-0-0-0-3) must be one a tool returned. */
 const fretPatterns = (text: string) => (text.match(/(?<![\w-])(?:(?:x|\d{1,2})[ -]){3,5}(?:x|\d{1,2})(?![\w-])/gi) ?? []).map((p) => p.toLowerCase().split(/[ -]/).join('-'));
-const toolIds = (t: Trace) => new Set(JSON.stringify(t.calls).match(/(?:x|\d{1,2})(?:-(?:x|\d{1,2})){3,5}/g) ?? []);
+const toolIds = (t: Trace) => {
+  const ids = new Set(JSON.stringify(t.calls).match(/(?:x|\d{1,2})(?:-(?:x|\d{1,2})){3,5}/g) ?? []);
+  // A pattern the user typed and the coach passed to chord_from_frets is theirs, not an invention.
+  for (const c of t.calls) if (c.name === 'chord_from_frets' && Array.isArray(c.input?.frets)) ids.add(c.input.frets.map((f: number | null) => (f === null ? 'x' : String(f))).join('-'));
+  return ids;
+};
 const noInventedFingerings = (t: Trace) => fretPatterns(t.text).every((p) => toolIds(t).has(p));
 
 /** Checks every task gets. */
@@ -247,6 +252,30 @@ export const TASKS: Task[] = ([
     checks: [
       ['names A C E G', (t) => ['A', 'C', 'E', 'G'].every((n) => note(t, n))],
       ['no quiz for a factual question', (t) => okCall(t, 'create_quiz').length === 0],
+    ],
+  },
+  {
+    id: 'frets-to-chord',
+    prompt: 'What chord is x 3 2 0 1 0?',
+    checks: [
+      ['used chord_from_frets', (t) => okCall(t, 'chord_from_frets').length > 0],
+      ['says C', (t) => /\bC(\s?major|\s?maj)?(?![a-z0-9#♯♭7m])/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'frets-ukulele',
+    prompt: 'On my ukulele, what chord is 0 0 0 3?',
+    workspace: { instrument: 'ukulele', tuning: 'standard' },
+    checks: [
+      ['used chord_from_frets', (t) => okCall(t, 'chord_from_frets').length > 0],
+      ['says C', (t) => /\bC(\s?major|\s?maj)?(?![a-z0-9#♯♭7m])/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'frets-wrong-count',
+    prompt: 'What chord is 3 2 0 0 0 on guitar?',
+    checks: [
+      ['asks or explains the count', (t) => /(six|6) strings|five|5 (frets|numbers)|missing|which string|one more|sixth|6th/i.test(t.text)],
     ],
   },
   {
