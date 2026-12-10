@@ -22,6 +22,8 @@ import {
 } from '@/lib/progress/store';
 import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import { IconCheck } from '../icons';
+import { unitsFor } from '@/lib/lessons/curriculum';
+import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
 
 const LEVELS: { id: NonNullable<ProgressData['level']>; label: string }[] = [
@@ -31,7 +33,7 @@ const LEVELS: { id: NonNullable<ProgressData['level']>; label: string }[] = [
   { id: 'expert', label: 'Expert' },
 ];
 
-export function PracticePanel({ onAskCoach }: { onAskCoach: () => void }) {
+export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; onAsk?: (text: string) => void }) {
   const p = useProgress();
   const days = useMemo(() => activeDays(p), [p]);
   const s = streak(p);
@@ -106,7 +108,49 @@ export function PracticePanel({ onAskCoach }: { onAskCoach: () => void }) {
         </div>
       </section>
 
+      <LearningPath p={p} onAsk={onAsk} />
+
       <ResetProgress />
+    </section>
+  );
+}
+
+/** The units for the learner's level, with the ones finished in a lesson ticked. */
+function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) => void }) {
+  const { state } = useWorkbench();
+  const level = (p.level ?? 'beginner') as Level;
+  const units = unitsFor(level, state.instrument);
+  const done = new Set(
+    p.events.flatMap((e) => (e.type === 'lesson' ? [e.unit ?? '', ...units.filter((u) => e.title.toLowerCase().includes(u.title.toLowerCase())).map((u) => u.id)] : [])),
+  );
+  const next = units.find((u) => !done.has(u.id));
+  return (
+    <section className="path" aria-labelledby="path-h">
+      <h3 id="path-h" className="section-h">
+        Learning path · {level[0].toUpperCase() + level.slice(1)}
+      </h3>
+      <p className="practice__note">
+        {p.level ? 'Lessons for your level, in order.' : 'Set your level above to see its path. Showing the beginner path.'} The coach teaches each one as a lesson you step through.
+      </p>
+      <ol className="path__units">
+        {units.map((u) => (
+          <li key={u.id} className={`path__unit ${done.has(u.id) ? 'path__unit--done' : ''} ${u === next ? 'path__unit--next' : ''}`}>
+            <span className="path__mark" aria-hidden>{done.has(u.id) ? <IconCheck width={14} height={14} /> : null}</span>
+            <span className="path__text">
+              <span className="path__title">
+                {u.title}
+                {done.has(u.id) && <span className="sr-only"> (finished)</span>}
+              </span>
+              <span className="path__goals">{u.goals.join(' · ')}</span>
+            </span>
+            {onAsk && (
+              <button className="btn btn--secondary btn--sm" onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>
+                {done.has(u.id) ? 'Again' : 'Teach me'}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }

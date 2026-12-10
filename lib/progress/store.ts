@@ -15,7 +15,7 @@ export type PracticeEvent =
   | { type: 'tuned'; note: string }
   | { type: 'coach'; chars: number }
   | { type: 'plan_item'; plan: string; item: string; done: boolean }
-  | { type: 'lesson'; title: string; level: string };
+  | { type: 'lesson'; title: string; level: string; unit?: string };
 
 export type LoggedEvent = PracticeEvent & { t: number };
 
@@ -250,5 +250,6 @@ export function coachSummary(p: ProgressData) {
     recent,
     activePlan: p.plan ? `${p.plan.title} (${Object.keys(p.plan.done).length}/${p.plan.days.reduce((a, d) => a + d.items.length, 0)} done)` : undefined,
     skills: masterySummary(getMastery()),
+    lessons: [...new Set(p.events.flatMap((e) => (e.type === 'lesson' && e.unit ? [e.unit] : [])))].slice(-40),
   };
 }

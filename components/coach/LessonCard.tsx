@@ -33,6 +33,7 @@ export interface Lesson {
   level: Level;
   objective: string;
   minutes: number;
+  unit?: string;
   steps: Step[];
 }
 
@@ -110,7 +111,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   const finish = () => {
     setFinished(true);
     setCurrentLesson(undefined);
-    logEvent({ type: 'lesson', title: lesson.title, level });
+    logEvent({ type: 'lesson', title: lesson.title, level, unit: lesson.unit });
   };
 
   return (

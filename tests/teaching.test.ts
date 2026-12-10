@@ -145,6 +145,9 @@ describe('teaching tools', () => {
     expect(out.units.some((u: any) => u.id === 'b2-roots')).toBe(true);
     expect(out.units.some((u: any) => u.id === 'b2-first-chords')).toBe(false);
     expect(out.next.level).toBe('intermediate');
+    const done = await exec(buildTools(workspaceSchema.parse({ practice: { lessons: ['b1-neck', 'b2-first-chords'] } })).lesson_path, { level: 'beginner' });
+    expect(done.units[0].finished).toBe(true);
+    expect(done.nextUnit).toBe('b3-strumming');
   });
 
   it('start_lesson rejects unreadable chords, notes and scales without a root', async () => {

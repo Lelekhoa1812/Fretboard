@@ -348,10 +348,13 @@ export function buildTools(initial: Workspace) {
       execute: async ({ level }) => {
         const lv = level as (typeof LEVELS)[number];
         const nx = nextLevel(lv);
+        const finished = new Set(ws.practice?.lessons ?? []);
+        const units = unitsFor(lv, ws.instrument);
         return {
           level: lv,
           instrument: ws.instrument,
-          units: unitsFor(lv, ws.instrument).map((u) => ({ id: u.id, title: u.title, goals: u.goals, groove: u.groove, quiz: u.quiz })),
+          units: units.map((u) => ({ id: u.id, title: u.title, goals: u.goals, groove: u.groove, quiz: u.quiz, finished: finished.has(u.id) || undefined })),
+          nextUnit: units.find((u) => !finished.has(u.id))?.id ?? null,
           next: nx ? { level: nx, firstUnits: unitsFor(nx, ws.instrument).slice(0, 2).map((u) => u.title) } : null,
         };
       },
@@ -365,7 +368,7 @@ export function buildTools(initial: Workspace) {
         level: z.enum(levelIds),
         objective: z.string().max(160).describe('What the user will be able to do at the end'),
         minutes: z.number().int().min(5).max(60),
-        unit: z.string().max(40).optional().describe('lesson_path unit id, if the lesson follows one'),
+        unit: z.string().max(40).optional().describe('lesson_path unit id (e.g. "i1-barre") when the lesson teaches a unit, so the app can tick it off'),
         steps: z
           .array(
             z.object({

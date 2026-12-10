@@ -30,6 +30,8 @@ export const workspaceSchema = z.object({
       activePlan: clip(120).optional(),
       /** Weakest and due practice skills from quizzes, e.g. "Interval: minor third, 40% of 5". */
       skills: z.array(clip(80)).transform((a) => a.slice(0, 6)).optional(),
+      /** Learning-path unit ids the user has finished as lessons. */
+      lessons: z.array(clip(40)).transform((a) => a.slice(0, 40)).optional(),
     })
     .optional(),
 });

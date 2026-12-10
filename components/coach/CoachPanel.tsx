@@ -196,7 +196,8 @@ function useStarters(state: WorkbenchState) {
     // The skill the learner most needs to revisit, from graded quiz answers.
     const [, due] = reviewOrder(mastery)[0] ?? [];
     const review = due && (isDue(due) || due.right / due.seen < 0.75) ? [`Quiz me again: ${due.label}`] : [];
-    return [...review, ...base(state)].slice(0, 4);
+    const lesson = ['Teach me the next lesson for my level'];
+    return [...review, ...lesson, ...base(state)].slice(0, 4);
   }, [state, mastery]);
 }
 

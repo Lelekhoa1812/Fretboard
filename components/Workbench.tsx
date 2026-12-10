@@ -71,6 +71,13 @@ function Shell() {
     openPanel('coach');
     setPrefill((p) => ({ text: 'Make me a one-week practice plan, about 20 minutes a day, for ', n: (p?.n ?? 0) + 1 }));
   }, [openPanel]);
+  const askCoach = useCallback(
+    (text: string) => {
+      openPanel('coach');
+      setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1 }));
+    },
+    [openPanel],
+  );
 
   // Anything that changes the neck from a side panel must bring the neck into view on phones.
   const showNeck = useCallback(() => {
@@ -101,7 +108,7 @@ function Shell() {
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={wide ? `tab-${id}` : `nav-${id}`} className="app__panel" hidden={active !== id}>
               {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} />}
               {id === 'listen' && <ListenPanel onHeard={onHeard} />}
-              {id === 'practice' && <PracticePanel onAskCoach={askForPlan} />}
+              {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} />}
             </div>
           ))}
         </aside>
