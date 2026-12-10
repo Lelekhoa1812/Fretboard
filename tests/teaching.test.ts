@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, countLabels, describePattern, stepTimes, voiceStroke } from '@/lib/theory/rhythm';
+import { STYLES, realiseNumeral } from '@/lib/theory/styles';
+import { LEVELS, UNITS, nextLevel, quizLevelFor, unitsFor } from '@/lib/lessons/curriculum';
+import { QUIZ_TOPICS } from '@/lib/quiz/generate';
+import { SCALE_BY_ID } from '@/lib/theory/scales';
+import { QUALITY_BY_ID } from '@/lib/theory/chords';
+import { parseNote, rootChoices } from '@/lib/theory/notes';
+import { buildTools } from '@/lib/agent/tools';
+import { workspaceSchema } from '@/lib/agent/context';
+
+const exec = (t: any, input: any) => t.execute(input, { toolCallId: 't', messages: [] });
+const ws = workspaceSchema.parse({ instrument: 'guitar' });
+const sym = (n: string, k: string) => realiseNumeral(n, parseNote(k)!)?.symbol;
+
+describe('groove library', () => {
+  it('every groove is one valid bar of its meter', () => {
+    for (const g of GROOVES) {
+      expect(checkPattern(g.pattern, g.meter, g.perBeat), g.id).toBeNull();
+      expect(g.bpm[0]).toBeLessThan(g.bpm[1]);
+    }
+    expect(new Set(GROOVES.map((g) => g.id)).size).toBe(GROOVES.length);
+  });
+
+  it('rejects patterns that do not fit', () => {
+    expect(checkPattern('D-DU', '4/4', 2)).toMatch(/8 steps/);
+    expect(checkPattern('D-DU-UDQ', '4/4', 2)).toMatch(/Unknown/);
+    expect(checkPattern('--------', '4/4', 2)).toMatch(/no strokes/);
+    expect(checkPattern('D-DU', '6/8', 2)).toMatch(/threes/);
+  });
+
+  it('counts bars the way teachers say them', () => {
+    expect(countLabels('4/4', 2)).toEqual(['1', '&', '2', '&', '3', '&', '4', '&']);
+    expect(countLabels('4/4', 4).slice(0, 4)).toEqual(['1', 'e', '&', 'a']);
+    expect(countLabels('6/8', 3)).toEqual(['1', '2', '3', '4', '5', '6']);
+  });
+
+  it('describes a pattern the way it is counted', () => {
+    expect(describePattern('D-DU-UDU', '4/4', 2)).toBe('1 down, 2 down, & up, & up, 4 down, & up');
+    expect(describePattern('--S---S-', '4/4', 2)).toBe('2 short chop, 4 short chop');
+  });
+
+  it('times steps evenly, with swing delaying the off-beats', () => {
+    const straight = stepTimes('4/4', 2, 120);
+    expect(straight[1]).toBeCloseTo(0.25);
+    const swung = stepTimes('4/4', 2, 120, 0.67);
+    expect(swung[0]).toBe(0);
+    expect(swung[1]).toBeCloseTo(0.335, 3);
+    expect(swung[2]).toBeCloseTo(0.5);
+    expect(stepTimes('4/4', 4, 60)[4]).toBeCloseTo(1);
+  });
+
+  it('voices strokes on the right strings', () => {
+    const chord = [43, 47, 50, 55, 59, 67]; // G major, low to high
+    expect(voiceStroke('D', chord)!.midis).toEqual(chord);
+    expect(voiceStroke('U', chord)!.dir).toBe('up');
+    expect(voiceStroke('U', chord)!.midis[0]).toBeGreaterThan(43);
+    expect(voiceStroke('B', chord)!.midis).toEqual([43]);
+    expect(voiceStroke('b', chord)!.midis).toEqual([47]);
+    expect(voiceStroke('X', chord)!.duration).toBeLessThan(0.05);
+    expect(voiceStroke('-', chord)).toBeNull();
+    expect(voiceStroke('D', [])).toBeNull();
+  });
+});
+
+describe('style library', () => {
+  it('realises Roman numerals in any key, spelled for the key', () => {
+    expect(['I7', 'IV7', 'V7'].map((n) => sym(n, 'A'))).toEqual(['A7', 'D7', 'E7']);
+    expect(sym('bVII', 'D')).toBe('C');
+    expect(sym('ii7', 'Bb')).toBe('Cm7');
+    expect(sym('vii°', 'C')).toBe('Bdim');
+    expect(sym('iiø7', 'C')).toBe('Dm7b5');
+    expect(['i', 'iv', 'v'].map((n) => sym(n, 'A'))).toEqual(['Am', 'Dm', 'Em']);
+    expect(sym('bIII', 'E')).toBe('G');
+    expect(sym('bVI7', 'F#')).toBe('D7');
+    expect(sym('I5', 'E')).toBe('E5');
+    expect(sym('vi5', 'C')).toBe('A5');
+    expect(sym('Imaj7', 'Eb')).toBe('Ebmaj7');
+    expect(sym('II7', 'G')).toBe('A7');
+    expect(sym('xyz', 'C')).toBeUndefined();
+  });
+
+  it('every style progression realises in all keys, and every reference exists', () => {
+    for (const st of STYLES) {
+      for (const k of [...rootChoices('flats'), ...rootChoices('sharps')]) {
+        for (const p of st.progressions) for (const n of p.numerals) expect(realiseNumeral(n, k), `${st.id} ${n} in ${k.letter}${k.acc}`).not.toBeNull();
+        for (const s of st.scales) if (s.on) expect(realiseNumeral(s.on, k)).not.toBeNull();
+      }
+      for (const s of st.scales) expect(SCALE_BY_ID.has(s.scale), `${st.id} scale ${s.scale}`).toBe(true);
+      for (const c of st.colours) expect(QUALITY_BY_ID.has(c), `${st.id} colour ${c}`).toBe(true);
+      for (const g of st.grooves) expect(GROOVE_BY_ID.has(g), `${st.id} groove ${g}`).toBe(true);
+      for (const l of LEVELS) expect(st.practice[l]).toBeTruthy();
+    }
+  });
+});
+
+describe('curriculum', () => {
+  it('has units at every level for every instrument family, with valid references', () => {
+    for (const inst of ['guitar', 'bass4', 'ukulele']) for (const l of LEVELS) expect(unitsFor(l, inst).length, `${inst} ${l}`).toBeGreaterThanOrEqual(4);
+    for (const u of UNITS) {
+      if (u.groove) expect(GROOVE_BY_ID.has(u.groove), u.id).toBe(true);
+      if (u.quiz) expect(QUIZ_TOPICS).toContain(u.quiz);
+    }
+    expect(unitsFor('intermediate', 'bass4').some((u) => u.id === 'i1-barre')).toBe(false);
+    expect(nextLevel('advanced')).toBe('expert');
+    expect(nextLevel('expert')).toBeNull();
+    expect(quizLevelFor('expert')).toBe('hard');
+    expect(quizLevelFor(undefined)).toBe('easy');
+  });
+});
+
+describe('teaching tools', () => {
+  it('style_guide realises progressions and scales in the requested key', async () => {
+    const out = await exec(buildTools(ws).style_guide, { style: 'blues', key: 'A' });
+    expect(out.progressions[0].chords.slice(0, 5)).toEqual(['A7', 'A7', 'A7', 'A7', 'D7']);
+    expect(out.scales[0]).toMatchObject({ root: 'A', scale: 'pentatonicMinor' });
+    expect(out.grooves[0].id).toBe('blues-shuffle');
+    const jazz = await exec(buildTools(ws).style_guide, { style: 'jazz', key: 'C' });
+    expect(jazz.scales.find((s: any) => s.scale === 'dorian').root).toBe('D');
+    expect(await exec(buildTools(ws).style_guide, { style: 'blues', key: 'H' })).toHaveProperty('error');
+  });
+
+  it('style_guide adds the practice step for the user level', async () => {
+    const out = await exec(buildTools(workspaceSchema.parse({ practice: { level: 'expert' } })).style_guide, { style: 'funk' });
+    expect(out.forThisUser).toMatch(/bass line/);
+  });
+
+  it('show_rhythm returns a library groove or a checked custom pattern', async () => {
+    const t = buildTools(ws).show_rhythm;
+    const lib = await exec(t, { groove: 'folk-strum', chords: ['G', 'D', 'Em', 'C'] });
+    expect(lib.rhythm).toMatchObject({ pattern: 'D-DU-UDU', meter: '4/4', chords: ['G', 'D', 'Em', 'C'] });
+    expect(await exec(t, { pattern: 'D-DU', meter: '4/4', perBeat: 2 })).toHaveProperty('error');
+    expect(await exec(t, { pattern: 'DXUXDXUX', meter: '4/4', perBeat: 2 })).toHaveProperty('applied', true);
+    expect(await exec(t, { groove: 'eighths', chords: ['Hm'] })).toHaveProperty('error');
+    expect(await exec(t, {})).toHaveProperty('error');
+  });
+
+  it('show_progression takes its bar length and tempo from a groove', async () => {
+    const out = await exec(buildTools(ws).show_progression, { title: 'Waltz', chords: ['G', 'C', 'D'], groove: 'waltz' });
+    expect(out.progression).toMatchObject({ groove: 'waltz', beatsPerChord: METERS['3/4'].beats });
+  });
+
+  it('lesson_path filters units by instrument and previews the next level', async () => {
+    const out = await exec(buildTools(workspaceSchema.parse({ instrument: 'bass4' })).lesson_path, { level: 'beginner' });
+    expect(out.units.some((u: any) => u.id === 'b2-roots')).toBe(true);
+    expect(out.units.some((u: any) => u.id === 'b2-first-chords')).toBe(false);
+    expect(out.next.level).toBe('intermediate');
+  });
+
+  it('start_lesson rejects unreadable chords, notes and scales without a root', async () => {
+    const t = buildTools(ws).start_lesson;
+    const base = { title: 'First chords', level: 'beginner', objective: 'Play G and C', minutes: 10 };
+    const ok = await exec(t, { ...base, steps: [{ title: 'G', text: 'Play G.', show: { chord: 'G' } }, { title: 'Strum', text: 'Strum it.', groove: 'quarters', chords: ['G', 'C'], check: 'neck_notes' }] });
+    expect(ok).toMatchObject({ applied: true, steps: 2 });
+    const bad = await exec(t, { ...base, steps: [{ title: 'x', text: 'x', show: { chord: 'Q7' } }, { title: 'y', text: 'y', show: { scale: 'major' } }] });
+    expect(bad.error).toMatch(/step 1.*step 2/);
+  });
+
+  it('the workspace accepts the expert level and an open lesson step', () => {
+    const w = workspaceSchema.parse({ practice: { level: 'expert' }, lesson: 'x'.repeat(400) });
+    expect(w.practice?.level).toBe('expert');
+    expect(w.lesson).toHaveLength(160);
+  });
+});

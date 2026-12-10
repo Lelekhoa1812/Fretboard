@@ -19,10 +19,11 @@ export const workspaceSchema = z.object({
   focus: clip(160).optional().describe('What the fretboard shows, e.g. "Cmaj7, voicing x-3-2-0-0-0"'),
   progression: z.array(clip(24)).transform((a) => a.slice(0, 16)).optional(),
   heard: clip(80).optional().describe('Latest chord or note detected from the microphone'),
+  lesson: clip(160).optional().describe('The lesson step the user has open, e.g. "Barre chords" (intermediate), step 2 of 4: The E shape'),
   voice: z.boolean().optional().describe('True when the user is talking hands-free and hears the answer read aloud'),
   practice: z
     .object({
-      level: z.enum(['beginner', 'intermediate', 'advanced']).optional(),
+      level: z.enum(['beginner', 'intermediate', 'advanced', 'expert']).optional(),
       streakDays: z.number().int().min(0).max(10_000).optional(),
       minutesThisWeek: z.number().min(0).max(100_000).optional(),
       recent: z.array(clip(100)).transform((a) => a.slice(0, 10)).optional(),

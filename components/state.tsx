@@ -13,6 +13,8 @@ export interface Progression {
   bpm: number;
   beatsPerChord: number;
   chords: string[];
+  /** Optional groove id: play each chord as one bar of this strumming or picking pattern. */
+  groove?: string;
 }
 
 export interface WorkbenchState {

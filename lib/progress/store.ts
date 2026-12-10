@@ -14,7 +14,8 @@ export type PracticeEvent =
   | { type: 'heard'; chord: string; confidence: number }
   | { type: 'tuned'; note: string }
   | { type: 'coach'; chars: number }
-  | { type: 'plan_item'; plan: string; item: string; done: boolean };
+  | { type: 'plan_item'; plan: string; item: string; done: boolean }
+  | { type: 'lesson'; title: string; level: string };
 
 export type LoggedEvent = PracticeEvent & { t: number };
 
@@ -36,7 +37,7 @@ export interface Plan {
 
 export interface ProgressData {
   version: 1;
-  level: 'beginner' | 'intermediate' | 'advanced' | null;
+  level: 'beginner' | 'intermediate' | 'advanced' | 'expert' | null;
   events: LoggedEvent[];
   /** Engaged minutes per local day, "YYYY-MM-DD" -> minutes. */
   minutes: Record<string, number>;
@@ -240,7 +241,7 @@ export function coachSummary(p: ProgressData) {
     .reverse()
     .filter((e) => e.type !== 'coach')
     .slice(0, 6)
-    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type))
+    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type === 'lesson' ? `finished lesson ${e.title}` : e.type))
     .map((s) => s.slice(0, 80));
   return {
     level: p.level ?? undefined,

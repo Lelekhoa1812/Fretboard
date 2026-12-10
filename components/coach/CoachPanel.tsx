@@ -20,6 +20,9 @@ import { IconCheck, IconClose, IconImage, IconMic, IconReset, IconSend, IconStop
 import { downscaleImage } from '@/lib/image';
 import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, syncKey } from '@/lib/history-sync';
 import { QuizCard } from './QuizCard';
+import { LessonCard, type Lesson } from './LessonCard';
+import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
+import { currentLesson } from '@/lib/lessons/current';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
 import { useVoiceMode, type VoiceAnswer, type VoicePhase } from './useVoiceMode';
@@ -156,6 +159,14 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     }
     case 'show_progression':
       return out ? `Loaded “${out.progression.title}” into the player` : 'Loading a progression';
+    case 'style_guide':
+      return `Looked up how ${input?.style ?? 'the style'} is played`;
+    case 'lesson_path':
+      return `Checked the ${input?.level ?? ''} learning path`;
+    case 'show_rhythm':
+      return out ? null : 'Writing out the rhythm';
+    case 'start_lesson':
+      return out ? null : 'Preparing a lesson';
     case 'set_instrument':
       return out ? `Switched to ${out.tuningName}` : 'Switching instrument';
     case 'save_practice_plan':
@@ -255,6 +266,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                 focus: d.focusText,
                 progression: s.progression?.chords,
                 heard: heardRef.current,
+                lesson: currentLesson(),
                 voice: voiceOn.current || undefined,
                 practice: coachSummary(getProgress()),
               },
@@ -928,6 +940,12 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   if (name === 'save_practice_plan') return done && !part.output?.error && part.input ? <PlanCard input={part.input} /> : done ? null : <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a practice plan…</span></div>;
   if (name === 'create_quiz' && done && part.output?.quiz) {
     return <QuizCard quiz={part.output.quiz as Quiz} onDone={(summary) => onSend(summary)} record={recordAnswers} interactive={last} />;
+  }
+  if (name === 'show_rhythm' && done && part.output?.rhythm) {
+    return <RhythmPlayer rhythm={part.output.rhythm as Rhythm} />;
+  }
+  if (name === 'start_lesson' && done && !part.output?.error && part.input) {
+    return <LessonCard lesson={part.input as unknown as Lesson} onSend={onSend} interactive={last} />;
   }
   if (name === 'show_chord_options' && done && part.output?.options) {
     return <ChordOptions options={part.output.options} />;

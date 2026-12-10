@@ -2649,3 +2649,241 @@ tspan.acc {
   min-height: 44px;
   font-size: var(--text-sm);
 }
+
+/* Rhythm card: one bar, step by step, with counts. */
+.rhythm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+
+.rhythm--compact {
+  padding: var(--s-2);
+  border-left-width: 1px;
+  background: var(--raised);
+}
+
+.rhythm__head {
+  font-size: var(--text-sm);
+}
+
+.rhythm__meta,
+.rhythm__on,
+.rhythm__how {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.rhythm__grid {
+  display: grid;
+  grid-template-columns: repeat(var(--steps), minmax(0, 1fr));
+  gap: 2px;
+}
+
+.rhythm__step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s-1) 0;
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+  min-width: 0;
+}
+
+.rhythm__step--beat {
+  box-shadow: inset 2px 0 0 var(--rule-strong);
+}
+
+.rhythm__glyph {
+  font-size: var(--text-md);
+  font-weight: 700;
+  line-height: 1.2;
+  min-height: 1.2em;
+  color: var(--ink);
+}
+
+.rhythm__step--light .rhythm__glyph {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.rhythm__count {
+  font-family: var(--font-num);
+  font-size: 0.625rem;
+  color: var(--ink-3);
+}
+
+.rhythm__step--beat .rhythm__count {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rhythm__step--now {
+  background: var(--accent);
+}
+
+.rhythm__step--now .rhythm__glyph,
+.rhythm__step--now .rhythm__count {
+  color: var(--accent-ink);
+}
+
+.rhythm__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.rhythm__tempo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.rhythm__bpm {
+  font-family: var(--font-num);
+  font-size: var(--text-xs);
+  min-width: 6ch;
+  text-align: center;
+}
+
+.icon-btn--sm {
+  width: 32px;
+  height: 32px;
+  font-size: var(--text-md);
+}
+
+.rhythm__click {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.rhythm__chord--now {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Lesson card: one step at a time. */
+.lesson {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+
+.lesson__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.lesson__badge {
+  align-self: flex-start;
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lesson__title {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.lesson__goal,
+.lesson__count {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.lesson__dots {
+  display: flex;
+  gap: var(--s-1);
+  list-style: none;
+}
+
+.lesson__dot {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.lesson__dot::after {
+  content: '';
+  position: absolute;
+  inset: 10px 2px;
+  border-radius: var(--r-full);
+  background: var(--rule);
+}
+
+.lesson__dot[aria-current='step']::after {
+  background: var(--accent);
+}
+
+.lesson__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.lesson__steptitle {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.lesson__text {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.lesson__actions,
+.lesson__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.lesson__nav {
+  justify-content: space-between;
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s-2);
+}
+
+.lesson__done {
+  font-size: var(--text-xs);
+  color: var(--ok);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rhythm__step {
+    transition: none;
+  }
+}
+
+/* Sixteen steps wrap to two rows of eight on narrow screens, one beat-pair per row half. */
+@media (max-width: 480px) {
+  .rhythm__grid[data-steps='16'] {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}

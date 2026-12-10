@@ -28,6 +28,7 @@ const LEVELS: { id: NonNullable<ProgressData['level']>; label: string }[] = [
   { id: 'beginner', label: 'Beginner' },
   { id: 'intermediate', label: 'Intermediate' },
   { id: 'advanced', label: 'Advanced' },
+  { id: 'expert', label: 'Expert' },
 ];
 
 export function PracticePanel({ onAskCoach }: { onAskCoach: () => void }) {

@@ -9,6 +9,8 @@ import { getTuning } from '@/lib/theory/instruments';
 import { pc } from '@/lib/theory/notes';
 import { findVoicings } from '@/lib/theory/voicings';
 import { stopAll, strum } from '@/lib/audio/synth';
+import { playGroove } from '@/lib/audio/groove';
+import { GROOVE_BY_ID } from '@/lib/theory/rhythm';
 import { IconClose, IconNext, IconPlay, IconPrev, IconStop } from '../icons';
 import { useWorkbench } from '../state';
 
@@ -56,6 +58,33 @@ export function ProgressionBar() {
 
   useEffect(() => {
     if (!playing || !prog) return;
+    const groove = prog.groove ? GROOVE_BY_ID.get(prog.groove) : undefined;
+    if (groove) {
+      // Each chord is one bar of the groove; the neck follows the bar.
+      const start = state.progressionIndex;
+      const order = prog.chords.map((_, k) => (start + k) % prog.chords.length);
+      const voiced: { midis: number[]; base?: number }[] = [];
+      let prev: number | undefined;
+      for (const k of order) {
+        const r = voicingFor(k, prev);
+        prev = r?.v?.baseFret ?? prev;
+        voiced.push({ midis: r?.v ? r.v.notes.map((n) => n.midi) : [], base: r?.v?.baseFret });
+      }
+      let base: number | undefined;
+      const stop = playGroove({
+        meter: groove.meter,
+        perBeat: groove.perBeat,
+        pattern: groove.pattern,
+        swing: groove.swing,
+        bpm: prog.bpm,
+        bars: voiced.map((v) => v.midis),
+        click: false,
+        onStep: (bar, step) => {
+          if (step === 0) base = select(order[bar % order.length], false, base);
+        },
+      });
+      return stop;
+    }
     let i = state.progressionIndex;
     let base: number | undefined = select(i, true);
     const beatMs = 60_000 / prog.bpm;
@@ -70,9 +99,10 @@ export function ProgressionBar() {
       stopAll();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, prog?.chords.join(' '), prog?.bpm, prog?.beatsPerChord, state.instrument, state.tuning]);
+  }, [playing, prog?.chords.join(' '), prog?.bpm, prog?.beatsPerChord, prog?.groove, state.instrument, state.tuning]);
 
   if (!prog || !prog.chords.length) return null;
+  const groove = prog.groove ? GROOVE_BY_ID.get(prog.groove) : undefined;
 
   return (
     <section className="prog" aria-labelledby="prog-h">
@@ -80,6 +110,7 @@ export function ProgressionBar() {
         <h2 id="prog-h" className="section-h">
           {prog.title}
           {prog.key && <span className="prog__key"> in {prog.key}</span>}
+          {groove && <span className="prog__key"> · {groove.name}</span>}
         </h2>
         <button
           className="icon-btn"

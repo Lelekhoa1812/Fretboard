@@ -77,23 +77,63 @@ export function stopAll() {
     }
   }
   active.clear();
+  for (const o of clicks) {
+    try {
+      o.stop();
+    } catch {
+      /* already stopped */
+    }
+  }
+  clicks.clear();
 }
 
-/** Strum notes low to high. `gapMs` is the spread between strings. */
-export function strum(midis: number[], opts: { gapMs?: number; when?: number; gain?: number } = {}) {
+/**
+ * Strum notes, low to high by default (`dir: 'up'` goes high to low). `gapMs`
+ * is the spread between strings; `duration` damps the notes after that many
+ * seconds, for choked chords and muted chucks.
+ */
+export function strum(midis: number[], opts: { gapMs?: number; when?: number; gain?: number; dir?: 'down' | 'up'; duration?: number } = {}) {
   const c = audio();
   const start = opts.when ?? c.currentTime + 0.02;
   const gap = (opts.gapMs ?? 28) / 1000;
-  [...midis].sort((a, b) => a - b).forEach((m, i) => {
+  const sorted = [...midis].sort((a, b) => a - b);
+  if (opts.dir === 'up') sorted.reverse();
+  sorted.forEach((m, i) => {
     const src = c.createBufferSource();
     src.buffer = bufferFor(m);
     const g = c.createGain();
-    g.gain.value = (opts.gain ?? 0.9) / Math.sqrt(Math.max(1, midis.length) * 0.6);
+    const at = start + i * gap;
+    const level = (opts.gain ?? 0.9) / Math.sqrt(Math.max(1, midis.length) * 0.6);
+    g.gain.setValueAtTime(level, at);
+    if (opts.duration !== undefined) {
+      const end = at + Math.max(0.02, opts.duration);
+      g.gain.setValueAtTime(level, end - 0.015);
+      g.gain.linearRampToValueAtTime(0, end);
+      src.stop(end + 0.01);
+    }
     src.connect(g).connect(master!);
-    src.start(start + i * gap);
+    src.start(at);
     active.add(src);
     src.onended = () => active.delete(src);
   });
+}
+
+const clicks = new Set<OscillatorNode>();
+
+/** A short metronome tick; the first beat of a bar is higher. */
+export function click(when: number, accent = false) {
+  const c = audio();
+  const osc = c.createOscillator();
+  const g = c.createGain();
+  osc.frequency.value = accent ? 1760 : 1175;
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(accent ? 0.35 : 0.2, when + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+  osc.connect(g).connect(master!);
+  osc.start(when);
+  osc.stop(when + 0.06);
+  clicks.add(osc);
+  osc.onended = () => clicks.delete(osc);
 }
 
 export function pluck(midi: number) {

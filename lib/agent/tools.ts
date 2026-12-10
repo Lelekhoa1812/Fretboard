@@ -6,6 +6,9 @@ import { intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseNote, pc } 
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
+import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
+import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
+import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
 import type { Workspace } from './context';
 
 /**
@@ -17,6 +20,12 @@ import type { Workspace } from './context';
 const scaleIds = SCALE_TYPES.map((s) => s.id) as [string, ...string[]];
 const heptatonicIds = SCALE_TYPES.filter((s) => s.heptatonic).map((s) => s.id) as [string, ...string[]];
 const instrumentIds = INSTRUMENTS.map((i) => i.id) as [string, ...string[]];
+const grooveIds = GROOVES.map((g) => g.id) as [string, ...string[]];
+const styleIds = STYLES.map((s) => s.id) as [string, ...string[]];
+const levelIds = LEVELS as [string, ...string[]];
+const quizTopicIds = QUIZ_TOPICS.filter((t) => t !== 'mixed') as unknown as [string, ...string[]];
+
+const grooveDoc = GROOVES.map((g) => `${g.id} (${g.meter}, ${g.level}, ${g.genres.slice(0, 2).join('/')})`).join('; ');
 
 const chordSymbolDoc =
   'A written chord symbol: root (A–G with optional # or b) + suffix + optional /bass. ' +
@@ -262,6 +271,139 @@ export function buildTools(initial: Workspace) {
       }),
     }),
 
+    style_guide: tool({
+      description:
+        'How a genre or style is played: its typical progressions realised in a key, scales for soloing, chord colours, grooves (strumming/picking patterns), techniques and a practice step for each level. Call it for any question about playing in a style or genre (blues, rock, jazz, funk, reggae, country, folk, pop, metal, bossa nova, soul, punk) before explaining, then show a progression or groove from it.',
+      inputSchema: z.object({
+        style: z.enum(styleIds),
+        key: z.string().max(4).optional().describe('Tonic to realise progressions in, e.g. "A". Defaults to a key that suits the style.'),
+      }),
+      execute: async ({ style, key }) => {
+        const st = STYLE_BY_ID.get(style)!;
+        const fallback = ['blues', 'rock', 'metal', 'punk'].includes(style) ? 'E' : style === 'jazz' || style === 'bossa' || style === 'soul' ? 'C' : 'G';
+        const tonic = rootOrError(key ?? fallback);
+        if ('error' in tonic) return tonic;
+        return {
+          style: st.name,
+          key: noteLabel(tonic),
+          summary: st.summary,
+          tempo: `${st.bpm[0]}–${st.bpm[1]} bpm`,
+          progressions: st.progressions.map((p) => ({
+            name: p.name,
+            numerals: p.numerals.join(' '),
+            chords: p.numerals.map((n) => realiseNumeral(n, tonic)?.symbol ?? n),
+            note: p.note,
+          })),
+          scales: st.scales.map((s) => {
+            const on = s.on ? realiseNumeral(s.on, tonic) : null;
+            const root = on ? on.root : tonic;
+            return { root: noteId(root), scale: s.scale, name: `${noteLabel(root)} ${SCALE_BY_ID.get(s.scale)?.name ?? s.scale}`, why: s.why };
+          }),
+          colours: st.colours,
+          grooves: st.grooves.map((id) => {
+            const g = GROOVE_BY_ID.get(id)!;
+            return { id, name: g.name, meter: g.meter, pattern: g.pattern, level: g.level };
+          }),
+          techniques: st.techniques,
+          practiceByLevel: st.practice,
+          ...(ws.practice?.level ? { forThisUser: st.practice[ws.practice.level as keyof typeof st.practice] } : {}),
+        };
+      },
+    }),
+
+    show_rhythm: tool({
+      description:
+        `Put a strumming or picking pattern in the chat as a playable rhythm card (it appears in the chat, not on the fretboard): the user sees the bar step by step with counts, and can play it on a chord or progression with a metronome and change the tempo. Prefer a library groove; write a custom pattern only when none fits. Library: ${grooveDoc}. When you describe the pattern in words, use the result's "counted" field exactly; do not re-derive it. Custom pattern alphabet, one character per step: D down, U up, d/u light ghost strums, S short choked chord, X muted chuck, B bass note, b alternate bass, P pluck top strings, - no stroke.`,
+      inputSchema: z.object({
+        groove: z.enum(grooveIds).optional(),
+        pattern: z.string().min(4).max(16).optional().describe('Custom pattern, only if no groove fits. Its length must be beats × perBeat.'),
+        meter: z.enum(['4/4', '3/4', '6/8', '12/8']).optional().describe('For a custom pattern'),
+        perBeat: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional().describe('For a custom pattern: 2 eighths, 4 sixteenths, 3 triplets'),
+        name: z.string().max(60).optional(),
+        bpm: z.number().int().min(40).max(220).optional(),
+        chords: z.array(z.string().min(1).max(24)).max(8).optional().describe('Chords to play it on, one bar each. Leave out to use the chord on the fretboard.'),
+        tip: z.string().max(200).optional().describe('One practical line, e.g. how to count it'),
+      }),
+      execute: async (input) => {
+        const bad = (input.chords ?? []).filter((s) => !parseChordSymbol(s));
+        if (bad.length) return { error: `Unreadable chord symbols: ${bad.join(', ')}. ${chordSymbolDoc}` };
+        const chords = (input.chords ?? []).map((s) => parseChordSymbol(s)!.symbol);
+        if (input.groove) {
+          const g = GROOVE_BY_ID.get(input.groove)!;
+          return { applied: true, rhythm: { id: g.id, name: input.name ?? g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: input.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords, how: g.how, tip: input.tip }, counted: describePattern(g.pattern, g.meter, g.perBeat) };
+        }
+        if (!input.pattern) return { error: 'Give a groove id from the library, or a custom pattern with meter and perBeat.' };
+        const meter = (input.meter ?? '4/4') as Meter;
+        const perBeat = input.perBeat ?? METERS[meter].perBeat;
+        const problem = checkPattern(input.pattern, meter, perBeat);
+        if (problem) return { error: problem };
+        return { applied: true, rhythm: { id: 'custom', name: input.name ?? 'Custom pattern', meter, perBeat, pattern: input.pattern, swing: 0, bpm: input.bpm ?? 80, chords, tip: input.tip }, counted: describePattern(input.pattern, meter, perBeat) };
+      },
+    }),
+
+    lesson_path: tool({
+      description:
+        "The learning path for a level on the user's instrument: ordered units with concrete goals, plus a preview of the next level. Use it when the user asks what to learn, for a course or curriculum, what comes next, or before teaching a lesson when you need to choose the topic.",
+      inputSchema: z.object({ level: z.enum(levelIds) }),
+      execute: async ({ level }) => {
+        const lv = level as (typeof LEVELS)[number];
+        const nx = nextLevel(lv);
+        return {
+          level: lv,
+          instrument: ws.instrument,
+          units: unitsFor(lv, ws.instrument).map((u) => ({ id: u.id, title: u.title, goals: u.goals, groove: u.groove, quiz: u.quiz })),
+          next: nx ? { level: nx, firstUnits: unitsFor(nx, ws.instrument).slice(0, 2).map((u) => u.title) } : null,
+        };
+      },
+    }),
+
+    start_lesson: tool({
+      description:
+        'Teach a short interactive lesson as a lesson card the user steps through at their own pace. Each step teaches one idea and can put something on the fretboard, load a groove or chords to play along with, and end with an app-graded check. Use it when the user asks to be taught something, for a lesson, or to be walked through a topic. Three to five steps: explain, show, play, check. The lesson appears as a card right here in the chat, with Back and Next buttons (it is not in the Practice tab). After calling it, write one or two lines introducing the lesson and stop; do not repeat or summarise the steps.',
+      inputSchema: z.object({
+        title: z.string().max(80),
+        level: z.enum(levelIds),
+        objective: z.string().max(160).describe('What the user will be able to do at the end'),
+        minutes: z.number().int().min(5).max(60),
+        unit: z.string().max(40).optional().describe('lesson_path unit id, if the lesson follows one'),
+        steps: z
+          .array(
+            z.object({
+              title: z.string().max(60),
+              text: z.string().max(500).describe('What to do or understand in this step, in plain words for the level. Fingerings only as a tool returned them.'),
+              show: z
+                .object({
+                  chord: z.string().max(24).optional(),
+                  root: z.string().max(4).optional(),
+                  scale: z.enum(scaleIds).optional(),
+                  notes: z.array(z.string().max(4)).max(12).optional(),
+                })
+                .optional()
+                .describe('What to put on the fretboard for this step: a chord, a scale (root + scale) or notes'),
+              groove: z.enum(grooveIds).optional().describe('A groove to play in this step'),
+              chords: z.array(z.string().min(1).max(24)).max(8).optional().describe('Chords to play the groove on, or a progression to load'),
+              bpm: z.number().int().min(40).max(220).optional(),
+              check: z.enum(quizTopicIds).optional().describe('An app-graded quiz topic to check this step'),
+            }),
+          )
+          .min(2)
+          .max(6),
+      }),
+      execute: async (lesson) => {
+        const problems: string[] = [];
+        for (const [i, st] of lesson.steps.entries()) {
+          if (st.show?.chord && !parseChordSymbol(st.show.chord)) problems.push(`step ${i + 1}: chord "${st.show.chord}" is unreadable`);
+          if (st.show?.scale && !st.show.root) problems.push(`step ${i + 1}: a scale needs a root`);
+          if (st.show?.root && !parseNote(st.show.root)) problems.push(`step ${i + 1}: "${st.show.root}" is not a note`);
+          for (const n of st.show?.notes ?? []) if (!parseNote(n)) problems.push(`step ${i + 1}: "${n}" is not a note`);
+          for (const c of st.chords ?? []) if (!parseChordSymbol(c)) problems.push(`step ${i + 1}: chord "${c}" is unreadable`);
+        }
+        if (problems.length) return { error: `Fix and call again: ${problems.join('; ')}. ${chordSymbolDoc}` };
+        // The card reads the lesson from the call's input; echoing it back would double it in the history.
+        return { applied: true, title: lesson.title, steps: lesson.steps.length };
+      },
+    }),
+
     show_on_fretboard: tool({
       description:
         "Put ONE thing on the user's fretboard: a chord (optionally a specific voicing id), a scale, or a set of notes, optionally within a fret range. The result includes the exact notes, so you do not need a separate lookup. To offer several chords to compare, use show_chord_options instead.",
@@ -350,19 +492,23 @@ export function buildTools(initial: Workspace) {
         key: z.string().max(24).optional().describe('e.g. "G major", "A minor"'),
         bpm: z.number().int().min(40).max(200).optional(),
         beatsPerChord: z.number().int().min(1).max(8).optional(),
+        groove: z.enum(grooveIds).optional().describe('Optional strumming or picking groove to play each chord with (one bar per chord). Pick one that suits the style.'),
       }),
-      execute: async ({ title, chords, key, bpm, beatsPerChord }) => {
+      execute: async ({ title, chords, key, bpm, beatsPerChord, groove }) => {
         const bad = chords.filter((s) => !parseChordSymbol(s));
         if (bad.length) return { error: `Unreadable chord symbols: ${bad.join(', ')}. ${chordSymbolDoc}` };
+        const gr = groove ? GROOVE_BY_ID.get(groove)! : undefined;
         return {
           applied: true,
           progression: {
             title,
             key,
-            bpm: bpm ?? 80,
-            beatsPerChord: beatsPerChord ?? 4,
+            bpm: bpm ?? (gr ? Math.round((gr.bpm[0] + gr.bpm[1]) / 2) : 80),
+            beatsPerChord: gr ? METERS[gr.meter].beats : beatsPerChord ?? 4,
             chords: chords.map((s) => parseChordSymbol(s)!.symbol),
+            groove: gr?.id,
           },
+          ...(gr ? { groove: { name: gr.name, meter: gr.meter, counted: describePattern(gr.pattern, gr.meter, gr.perBeat), how: gr.how } } : {}),
         };
       },
     }),
