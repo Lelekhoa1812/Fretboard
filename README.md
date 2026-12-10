@@ -49,7 +49,9 @@ npm run dev
 
 ## Optional synced history
 
-Conversations stay on the device unless the user ticks "Keep my history across visits" in the History panel. Then text-only conversations (never photos) are stored in MongoDB under a random key generated in the browser; the server keeps only its SHA-256, caps 30 conversations per key and deletes them after 90 days, and turning the option off deletes them at once. It needs `MONGODB_URI` and optionally `FRETBOARD_MONGODB_DB` (default `fretboard`, always a database of its own, never the cluster's default one); without them the option reports that it is not set up. Resumable streams are not built: they need a separate stream store and a worker that outlives the request.
+Conversations stay on the device unless the user ticks "Keep my history across visits" in the History panel. Then text-only conversations (never photos) are stored in MongoDB under a random key generated in the browser; the server keeps only its SHA-256, caps 30 conversations per key and deletes them after 90 days, and turning the option off deletes them at once. It needs `MONGODB_URI` and optionally `FRETBOARD_MONGODB_DB` (default `fretboard`, always a database of its own, never the cluster's default one); without them the option reports that it is not set up. ## Resumable answers
+
+When the same database is configured, each request carries a random stream key. The response is copied into a short-lived replay buffer (`streams` collection, 10 minute expiry, 1 MB cap) and keeps running after the client disconnects (kept alive with `waitUntil`), so a reload or dropped connection mid-answer resumes from `GET /api/coach/stream`. Stop aborts the run through `DELETE` on the same route (best effort: only when it reaches the same instance). Without the database, requests behave as before and abort with the connection.
 
 ## Real-audio and real-image tests
 

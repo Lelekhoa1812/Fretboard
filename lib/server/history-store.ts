@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MongoClient, type Collection } from 'mongodb';
+import { MongoClient, type Collection, type Db } from 'mongodb';
 
 /**
  * Opt-in synced conversation history. The database is Fretboard's own
@@ -25,7 +25,7 @@ const g = globalThis as unknown as { fretboardMongo?: MongoClient; fretboardInde
 export const historyConfigured = () => Boolean(process.env.MONGODB_URI);
 export const deviceHash = (key: string) => createHash('sha256').update(key).digest('hex');
 
-async function col(): Promise<Collection<Doc>> {
+export function fretboardDb(): Db {
   if (!g.fretboardMongo) {
     g.fretboardMongo = new MongoClient(process.env.MONGODB_URI!, {
       maxPoolSize: 3,
@@ -34,7 +34,11 @@ async function col(): Promise<Collection<Doc>> {
       socketTimeoutMS: 10_000,
     });
   }
-  const c = g.fretboardMongo.db(process.env.FRETBOARD_MONGODB_DB || 'fretboard').collection<Doc>('conversations');
+  return g.fretboardMongo.db(process.env.FRETBOARD_MONGODB_DB || 'fretboard');
+}
+
+async function col(): Promise<Collection<Doc>> {
+  const c = fretboardDb().collection<Doc>('conversations');
   if (!g.fretboardIndexed) {
     await c.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await c.createIndex({ device: 1, updated: -1 });

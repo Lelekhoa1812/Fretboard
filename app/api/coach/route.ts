@@ -1,5 +1,9 @@
 import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from 'ai';
-import { ipAddress, metric } from '@vercel/functions';
+import { ipAddress, metric, waitUntil } from '@vercel/functions';
+import { createHash } from 'node:crypto';
+import { historyConfigured } from '@/lib/server/history-store';
+import { appendChunks, endStream, startStream, validStreamKey } from '@/lib/server/stream-store';
+import { trackRun } from '@/lib/server/runs';
 import { z } from 'zod';
 import { runCoach } from '@/lib/agent/coach';
 import { dropOldImages, imagesAllowed } from '@/lib/server/image';
@@ -95,14 +99,27 @@ export async function POST(req: Request) {
     done();
     return new Response(null, { status: 499 });
   }
-  req.signal.addEventListener('abort', done, { once: true });
+  // A client that sends a stream key wants to be able to come back to its answer, so the run
+  // is no longer tied to the connection: it ends when it finishes or Stop is pressed.
+  const rawKey = req.headers.get('x-stream-key');
+  const resumable = historyConfigured() && validStreamKey(rawKey);
+  const streamId = resumable ? createHash('sha256').update(rawKey).digest('hex') : null;
+  const run = new AbortController();
+  let untrack = () => {};
+  if (streamId) {
+    untrack = trackRun(streamId, run);
+    run.signal.addEventListener('abort', done, { once: true });
+    await startStream(streamId).catch(() => {});
+  } else {
+    req.signal.addEventListener('abort', done, { once: true });
+  }
 
   try {
     let model = '';
     const { result } = await runCoach({
       messages: body.messages as UIMessage[],
       workspace: body.workspace,
-      abortSignal: req.signal,
+      abortSignal: streamId ? run.signal : req.signal,
       onEvent: (e) => {
         if (e.type === 'model') model = e.detail;
         if (e.type === 'fallback') console.warn('[coach] fallback', e.detail);
@@ -126,6 +143,33 @@ export async function POST(req: Request) {
     });
 
     return createUIMessageStreamResponse({
+      consumeSseStream: streamId
+        ? ({ stream }) => {
+            // Keeps reading after the client is gone, so the answer completes and can be replayed.
+            const job = (async () => {
+              const reader = stream.getReader();
+              let buf: string[] = [];
+              let last = Date.now();
+              try {
+                for (;;) {
+                  const { value, done: end } = await reader.read();
+                  if (value) buf.push(value);
+                  if (end || Date.now() - last > 200) {
+                    await appendChunks(streamId, buf, end).catch(() => {});
+                    buf = [];
+                    last = Date.now();
+                  }
+                  if (end) break;
+                }
+              } catch {
+                await endStream(streamId).catch(() => {});
+              } finally {
+                untrack();
+              }
+            })();
+            waitUntil(job);
+          }
+        : undefined,
       stream: toUIMessageStream({
         stream: result.stream,
         originalMessages: body.messages as UIMessage[],

@@ -25,6 +25,30 @@ import { useDictation } from './useDictation';
 
 const STORE_KEY = 'fretboard.coach.v1';
 const HISTORY_KEY = 'fretboard.coach.history.v1';
+const PENDING_KEY = 'fretboard.coach.pending.v1';
+const newStreamKey = () => {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const pendingKey = () => {
+  try {
+    return localStorage.getItem(PENDING_KEY);
+  } catch {
+    return null;
+  }
+};
+const clearPending = () => {
+  try {
+    localStorage.removeItem(PENDING_KEY);
+  } catch {
+    /* ignore */
+  }
+};
+const cancelPending = () => {
+  const k = pendingKey();
+  clearPending();
+  if (k) fetch('/api/coach/stream', { method: 'DELETE', headers: { 'x-stream-key': k } }).catch(() => {});
+};
 
 interface Saved {
   id: string;
@@ -207,10 +231,18 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           lastResponse.current = { status: res.status, retryAfter: Number(res.headers.get('retry-after') ?? 0) };
           return res;
         },
+        prepareReconnectToStreamRequest: () => ({ api: '/api/coach/stream', headers: { 'x-stream-key': pendingKey() ?? '' } }),
         prepareSendMessagesRequest: ({ messages }) => {
           const s = stateRef.current;
+          const streamKey = newStreamKey();
+          try {
+            localStorage.setItem(PENDING_KEY, streamKey);
+          } catch {
+            /* resuming is best-effort */
+          }
           const d = computeDisplay(s);
           return {
+            headers: { 'x-stream-key': streamKey },
             body: {
               messages: withLastPhoto(messages.slice(-24)),
               workspace: {
@@ -230,10 +262,16 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     [],
   );
 
-  const { messages, sendMessage, status, error, stop, setMessages, regenerate, clearError } = useChat({
+  const { messages, sendMessage, status, error, stop: stopLocal, setMessages, regenerate, clearError, resumeStream } = useChat({
     transport,
     experimental_throttle: 50,
   });
+  const stop = useCallback(() => {
+    stopLocal();
+    cancelPending();
+  }, [stopLocal]);
+  const [restoredOnce, setRestoredOnce] = useState(false);
+  const wasBusy = useRef(false);
 
   // Restore the last conversation; its tool results were already applied.
   useEffect(() => {
@@ -245,11 +283,24 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
       /* nothing saved, or unreadable */
     }
     restored.current = true;
+    setRestoredOnce(true);
   }, [setMessages]);
+
+  // A reload mid-answer: pick the answer up again from the server's replay buffer.
+  useEffect(() => {
+    if (restoredOnce && pendingKey()) resumeStream().catch(() => clearPending());
+  }, [restoredOnce, resumeStream]);
 
   useEffect(() => {
     if (!restored.current) return;
-    if (status === 'ready' || status === 'error') {
+    if (status === 'submitted' || status === 'streaming') wasBusy.current = true;
+    // Saved when a message is sent too, so a reload mid-answer keeps the question.
+    if (status === 'ready' || status === 'error' || status === 'submitted') {
+      // Only a response that ran in this page clears the marker; on load it is what resumes.
+      if (status !== 'submitted' && wasBusy.current) {
+        clearPending();
+        wasBusy.current = false;
+      }
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(sanitise(messages.slice(-30))));
       } catch {
