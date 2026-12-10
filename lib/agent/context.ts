@@ -26,6 +26,8 @@ export const workspaceSchema = z.object({
       minutesThisWeek: z.number().min(0).max(100_000).optional(),
       recent: z.array(clip(100)).transform((a) => a.slice(0, 10)).optional(),
       activePlan: clip(120).optional(),
+      /** Weakest and due practice skills from quizzes, e.g. "Interval: minor third, 40% of 5". */
+      skills: z.array(clip(80)).transform((a) => a.slice(0, 6)).optional(),
     })
     .optional(),
 });

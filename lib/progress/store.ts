@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { getMastery, masterySummary } from './mastery';
 
 /**
  * Practice history kept on this device. Everything shown in the Practice tab
@@ -117,9 +118,21 @@ export function setLevel(level: ProgressData['level']) {
   commit({ ...data, level });
 }
 
-export function savePlan(plan: Omit<Plan, 'id' | 'createdAt' | 'done'>) {
+/**
+ * Saves a coach plan and returns the plan it replaced, for Undo. Saving the same
+ * plan again (a regenerated answer, a re-applied tool result) keeps the ticks.
+ */
+export function savePlan(plan: Omit<Plan, 'id' | 'createdAt' | 'done'>): Plan | null {
   load();
+  const prev = data.plan;
+  if (prev && prev.title === plan.title && prev.goal === plan.goal && prev.days.length === plan.days.length) return prev;
   commit({ ...data, plan: { ...plan, id: `p${Date.now()}`, createdAt: Date.now(), done: {} } });
+  return prev;
+}
+
+export function restorePlan(plan: Plan | null) {
+  load();
+  commit({ ...data, plan });
 }
 
 export function clearPlan() {
@@ -235,5 +248,6 @@ export function coachSummary(p: ProgressData) {
     minutesThisWeek: minutesInLastDays(p, 7),
     recent,
     activePlan: p.plan ? `${p.plan.title} (${Object.keys(p.plan.done).length}/${p.plan.days.reduce((a, d) => a + d.items.length, 0)} done)` : undefined,
+    skills: masterySummary(getMastery()),
   };
 }

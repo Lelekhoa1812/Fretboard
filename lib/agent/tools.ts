@@ -5,6 +5,7 @@ import { INSTRUMENTS, getTuning } from '../theory/instruments';
 import { intervalBetween, mod12, noteFromPc, noteId, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { findVoicings, type Voicing } from '../theory/voicings';
+import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import type { Workspace } from './context';
 
 /**
@@ -184,6 +185,53 @@ export function buildTools(initial: Workspace) {
         if ('error' in b) return b;
         return { from: noteId(a), to: noteId(b), ...intervalBetween(a, b) };
       },
+    }),
+
+    create_quiz: tool({
+      description:
+        "Put an interactive practice quiz in the chat. The questions, choices and answers are generated and graded by the theory engine in the user's browser; you only choose what to practise. Pick the topic and level from the user's request, their level and the weak or due skills in the workspace. After calling it, say in one short line what the quiz covers and stop: do not repeat questions or answers. When the user shares their results, explain the misses.",
+      inputSchema: z.object({
+        topic: z
+          .enum(QUIZ_TOPICS)
+          .describe(
+            'neck_notes = name the note at a fret; find_on_string = find a note on a string; intervals = name the interval between two notes; chord_spelling = pick the notes of a chord; scale_degrees = the nth note of a scale; key_chords = the chord for a Roman numeral in a key; mixed = a bit of everything',
+          ),
+        count: z.number().int().min(3).max(8).default(5),
+        level: z.enum(['easy', 'medium', 'hard']).default('medium'),
+        root: z.string().max(4).optional().describe('Optional root note to anchor chord, scale and key questions, e.g. "Bb"'),
+      }),
+      execute: async ({ topic, count, level, root }) => {
+        const r = root ? parseNote(root) : null;
+        if (root && !r) return { error: `"${root}" is not a note name.` };
+        const quiz = generateQuiz({
+          topic,
+          count,
+          level,
+          instrument: ws.instrument,
+          tuning: ws.tuning,
+          accidentals: ws.accidentals,
+          rootPc: r ? pc(r) : undefined,
+        });
+        return { applied: true, quiz };
+      },
+    }),
+
+    // No execute: the call is the final act of an answer, so the agent loop stops here
+    // instead of spending another model round, and the browser renders the options as chips.
+    offer_followups: tool({
+      description:
+        'Offer up to three short follow-up actions as tappable chips under your answer. Call it last, after your written answer, when a natural next step exists. Skip it when the answer is complete or you asked the user a question.',
+      inputSchema: z.object({
+        options: z
+          .array(
+            z.object({
+              label: z.string().min(2).max(48).describe('The chip text, e.g. "Show it in another position"'),
+              message: z.string().min(2).max(200).describe('What the user would say if they chose it, written in first person'),
+            }),
+          )
+          .min(1)
+          .max(3),
+      }),
     }),
 
     show_on_fretboard: tool({

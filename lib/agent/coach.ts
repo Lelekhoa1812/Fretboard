@@ -1,4 +1,4 @@
-import { convertToModelMessages, isStepCount, pruneMessages, streamText, type ModelMessage, type UIMessage } from 'ai';
+import { convertToModelMessages, isStepCount, pruneMessages, safeValidateUIMessages, streamText, type ModelMessage, type UIMessage } from 'ai';
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
@@ -11,7 +11,7 @@ export interface CoachRunOptions {
   workspace: Workspace;
   abortSignal?: AbortSignal;
   models?: string[];
-  onEvent?: (e: { type: 'model' | 'fallback' | 'end' | 'error' | 'abort'; detail: string }) => void;
+  onEvent?: (e: { type: 'model' | 'fallback' | 'end' | 'error' | 'abort' | 'call' | 'history'; detail: string }) => void;
 }
 
 export async function runCoach(opts: CoachRunOptions) {
@@ -25,11 +25,12 @@ export async function runCoach(opts: CoachRunOptions) {
     onAttemptFailed: (id, reason) => opts.onEvent?.({ type: 'fallback', detail: `${id}: ${reason}` }),
   });
 
+  const tools = buildTools(workspace);
   const result = streamText({
     model,
     instructions: buildInstructions(),
-    messages: await prepareMessages(opts.messages, workspace),
-    tools: buildTools(workspace),
+    messages: await prepareMessages(opts.messages, workspace, tools, (d) => opts.onEvent?.({ type: 'history', detail: d })),
+    tools,
     stopWhen: isStepCount(MAX_STEPS),
     // The last allowed step must write the answer rather than call more tools.
     prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: 'none' as const } : undefined),
@@ -45,6 +46,20 @@ export async function runCoach(opts: CoachRunOptions) {
       }),
     onError: ({ error }) => opts.onEvent?.({ type: 'error', detail: describe(error) }),
     onAbort: () => opts.onEvent?.({ type: 'abort', detail: servedBy }),
+    // Per model call: the numbers that tell us whether the coach is getting slower or costlier.
+    onLanguageModelCallEnd: (e) =>
+      opts.onEvent?.({
+        type: 'call',
+        detail: JSON.stringify({
+          model: servedBy,
+          ttfoMs: e.performance.timeToFirstOutputMs ?? null,
+          responseMs: e.performance.responseTimeMs,
+          outputTps: e.performance.effectiveOutputTokensPerSecond,
+          inTokens: e.usage.inputTokens,
+          outTokens: e.usage.outputTokens,
+          finish: e.finishReason,
+        }),
+      }),
   });
 
   return { result, servedBy: () => servedBy };
@@ -56,9 +71,14 @@ export async function runCoach(opts: CoachRunOptions) {
  * drops reasoning from earlier turns, and puts the workspace block right
  * before the latest user message.
  */
-export async function prepareMessages(ui: UIMessage[], workspace: Workspace): Promise<ModelMessage[]> {
+export async function prepareMessages(
+  ui: UIMessage[],
+  workspace: Workspace,
+  tools?: ReturnType<typeof buildTools>,
+  note?: (detail: string) => void,
+): Promise<ModelMessage[]> {
   const firstUser = ui.findIndex((m) => m.role === 'user');
-  const trimmed = firstUser > 0 ? ui.slice(firstUser) : ui;
+  const trimmed = await trustedHistory(firstUser > 0 ? ui.slice(firstUser) : ui, tools, note);
   const converted = await convertToModelMessages(trimmed, { ignoreIncompleteToolCalls: true });
   const pruned = pruneMessages({
     messages: converted,
@@ -69,4 +89,20 @@ export async function prepareMessages(ui: UIMessage[], workspace: Workspace): Pr
   const lastUser = pruned.map((m) => m.role).lastIndexOf('user');
   const block: ModelMessage = { role: 'user', content: workspaceBlock(workspace) };
   return lastUser < 0 ? [block, ...pruned] : [...pruned.slice(0, lastUser), block, ...pruned.slice(lastUser)];
+}
+
+/**
+ * History comes from the browser, so it is not trusted. Tool parts are checked
+ * against the live tool schemas; if anything does not validate (a forged tool
+ * result, a stale schema from an older deploy), the conversation keeps its
+ * text and drops the tool traffic instead of failing the request.
+ */
+async function trustedHistory(ui: UIMessage[], tools: ReturnType<typeof buildTools> | undefined, note?: (d: string) => void): Promise<UIMessage[]> {
+  if (!tools) return ui;
+  const checked = await safeValidateUIMessages({ messages: ui, tools: tools as never });
+  if (checked.success) return checked.data as UIMessage[];
+  note?.(`dropped tool parts: ${checked.error.message.slice(0, 160)}`);
+  return ui
+    .map((m) => ({ ...m, parts: m.parts.filter((p) => p.type === 'text') }))
+    .filter((m) => m.parts.length > 0);
 }

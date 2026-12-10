@@ -13,8 +13,11 @@ import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
 import { coachSummary, getProgress, logEvent, savePlan } from '@/lib/progress/store';
+import { recordAnswers } from '@/lib/progress/mastery';
+import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
 import { IconCheck, IconMic, IconReset, IconSend, IconStop } from '../icons';
+import { QuizCard } from './QuizCard';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
 
@@ -276,7 +279,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         )}
       </div>
 
-      <div className="coach__log" ref={listRef} aria-live="polite" aria-busy={busy}>
+      <div className="coach__log" ref={listRef} role="log" aria-label="Conversation with the coach" aria-busy={busy} tabIndex={0}>
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
@@ -293,7 +296,16 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             </ul>
           </div>
         ) : (
-          messages.map((m) => <Message key={m.id} message={m} />)
+          messages.map((m, i) => (
+            <Message
+              key={m.id}
+              message={m}
+              last={i === messages.length - 1}
+              busy={busy}
+              onSend={send}
+              onRegenerate={() => regenerate()}
+            />
+          ))
         )}
         {status === 'submitted' && <p className="coach__thinking">Thinking…</p>}
         {error && (
@@ -320,6 +332,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         )}
       </div>
 
+      <p className="sr-only" role="status">
+        {status === 'submitted' ? 'The coach is thinking' : status === 'streaming' ? 'The coach is answering' : error ? 'The coach could not answer' : ''}
+      </p>
       <form
         className="composer"
         onSubmit={(e) => {
@@ -384,7 +399,19 @@ function friendlyError(err: Error, status: number): string {
   return msg.length < 200 && msg ? msg : 'The coach could not answer just now. Try again.';
 }
 
-function Message({ message }: { message: UIMessage }) {
+function Message({
+  message,
+  last,
+  busy,
+  onSend,
+  onRegenerate,
+}: {
+  message: UIMessage;
+  last: boolean;
+  busy: boolean;
+  onSend: (t: string) => void;
+  onRegenerate: () => void;
+}) {
   if (message.role === 'user') {
     const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     return (
@@ -393,6 +420,8 @@ function Message({ message }: { message: UIMessage }) {
       </div>
     );
   }
+  const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+  const followups = last && !busy ? followupsOf(message) : [];
   return (
     <div className="msg msg--coach">
       {message.parts.map((p, i) => {
@@ -403,18 +432,102 @@ function Message({ message }: { message: UIMessage }) {
             </div>
           ) : null;
         }
-        if (isToolPart(p)) return <ToolView key={p.toolCallId} part={p} />;
+        if (isToolPart(p)) return <ToolView key={p.toolCallId} part={p} onSend={onSend} last={last} />;
         return null;
       })}
+      {followups.length > 0 && (
+        <ul className="chips" aria-label="Suggested next steps">
+          {followups.map((f) => (
+            <li key={f.label}>
+              <button className="chip" onClick={() => onSend(f.message)}>
+                {f.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {text && !(last && busy) && <MessageActions id={message.id} text={text} canRegenerate={last} onRegenerate={onRegenerate} />}
     </div>
   );
 }
 
-function ToolView({ part }: { part: ToolPart }) {
+function followupsOf(m: UIMessage): { label: string; message: string }[] {
+  for (const p of m.parts) {
+    if (isToolPart(p) && p.type === 'tool-offer_followups' && Array.isArray(p.input?.options)) {
+      return (p.input!.options as { label?: unknown; message?: unknown }[])
+        .filter((o) => typeof o.label === 'string' && typeof o.message === 'string')
+        .slice(0, 3) as { label: string; message: string }[];
+    }
+  }
+  return [];
+}
+
+const FEEDBACK_KEY = 'fretboard.feedback.v1';
+function logFeedback(id: string, value: 'up' | 'down') {
+  try {
+    const all = JSON.parse(localStorage.getItem(FEEDBACK_KEY) ?? '{}');
+    all[id] = { value, t: Date.now() };
+    const keep = Object.entries(all).slice(-200);
+    localStorage.setItem(FEEDBACK_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch {
+    /* feedback is best-effort */
+  }
+}
+
+function MessageActions({ id, text, canRegenerate, onRegenerate }: { id: string; text: string; canRegenerate: boolean; onRegenerate: () => void }) {
+  const { toast } = useShell();
+  const [vote, setVote] = useState<'up' | 'down' | null>(null);
+  return (
+    <div className="msg__actions" role="group" aria-label="Answer actions">
+      <button
+        className="link"
+        onClick={() =>
+          navigator.clipboard
+            ?.writeText(text)
+            .then(() => toast('Copied'))
+            .catch(() => toast('Could not copy'))
+        }
+      >
+        Copy
+      </button>
+      {canRegenerate && (
+        <button className="link" onClick={onRegenerate}>
+          Try again
+        </button>
+      )}
+      <button
+        className="link"
+        aria-pressed={vote === 'up'}
+        onClick={() => {
+          setVote('up');
+          logFeedback(id, 'up');
+        }}
+      >
+        {vote === 'up' ? 'Helpful ✓' : 'Helpful'}
+      </button>
+      <button
+        className="link"
+        aria-pressed={vote === 'down'}
+        onClick={() => {
+          setVote('down');
+          logFeedback(id, 'down');
+        }}
+      >
+        {vote === 'down' ? 'Not right ✓' : 'Not right'}
+      </button>
+    </div>
+  );
+}
+
+function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) => void; last: boolean }) {
   const name = part.type.slice(5);
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
   const done = part.state === 'output-available';
+  if (name === 'offer_followups') return null;
+  if (name === 'create_quiz' && done && part.output?.quiz) {
+    return <QuizCard quiz={part.output.quiz as Quiz} onDone={(summary) => onSend(summary)} record={recordAnswers} interactive={last} />;
+  }
   if (name === 'show_chord_options' && done && part.output?.options) {
     return <ChordOptions options={part.output.options} />;
   }

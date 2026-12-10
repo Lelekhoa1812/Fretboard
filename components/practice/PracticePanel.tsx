@@ -20,6 +20,7 @@ import {
   type PlanItem,
   type ProgressData,
 } from '@/lib/progress/store';
+import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import { IconCheck } from '../icons';
 import { useWorkbench } from '../state';
 
@@ -70,6 +71,7 @@ export function PracticePanel({ onAskCoach }: { onAskCoach: () => void }) {
       <p className="practice__note">Minutes count while you are actively exploring, listening or working through a plan. Everything is stored on this device only.</p>
 
       <Plan p={p} onAskCoach={onAskCoach} />
+      <Skills />
 
       <section className="milestones" aria-labelledby="ms-h">
         <h3 id="ms-h" className="section-h">Milestones</h3>
@@ -244,5 +246,34 @@ function ResetProgress() {
         </button>
       )}
     </div>
+  );
+}
+
+/** What quizzes have shown, in plain numbers the learner can inspect and clear. */
+function Skills() {
+  const m = useMastery();
+  const rows = reviewOrder(m);
+  if (rows.length === 0) return null;
+  return (
+    <section className="plan" aria-labelledby="skills-h">
+      <div className="plan__head">
+        <h3 id="skills-h" className="section-h">Skills from quizzes</h3>
+        <button className="link" onClick={() => confirm('Clear everything the quizzes have recorded on this device?') && resetMastery()}>
+          Clear
+        </button>
+      </div>
+      <p className="practice__note">Graded by the app, stored only on this device. The coach uses it to choose what to quiz you on.</p>
+      <ul className="skills">
+        {rows.slice(0, 8).map(([k, s]) => (
+          <li key={k} className="skills__row">
+            <span>{s.label}</span>
+            <span className="skills__meta">
+              {Math.round(accuracy(s) * 100)}% of {s.seen}
+              {isDue(s) ? ' · due' : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

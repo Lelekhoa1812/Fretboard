@@ -101,6 +101,13 @@ export async function POST(req: Request) {
         // A provider error chunk mid-stream does not end the run, so it does not release the slot.
         if (e.type === 'error') console.error('[coach] error', e.detail);
         if (e.type === 'abort') done();
+        if (e.type === 'history') console.warn('[coach] history', e.detail);
+        if (e.type === 'call') {
+          const c = JSON.parse(e.detail) as { model: string; ttfoMs: number | null; responseMs: number; inTokens?: number; outTokens?: number };
+          if (c.ttfoMs != null) metric('coach.ttfo_ms', c.ttfoMs, { model: c.model || 'none' });
+          metric('coach.call_ms', c.responseMs, { model: c.model || 'none' });
+          if (c.inTokens) metric('coach.input_tokens', c.inTokens, { model: c.model || 'none' });
+        }
         if (e.type === 'end') {
           done();
           console.info('[coach] end', e.detail);
