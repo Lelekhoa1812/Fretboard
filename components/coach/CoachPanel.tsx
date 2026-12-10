@@ -18,6 +18,7 @@ import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
 import { IconCheck, IconImage, IconMic, IconReset, IconSend, IconStop } from '../icons';
 import { downscaleImage } from '@/lib/image';
+import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, syncKey } from '@/lib/history-sync';
 import { QuizCard } from './QuizCard';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
@@ -305,11 +306,17 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   );
 
   /** Moves the current conversation into saved history (replacing any copy of itself). */
+  const [syncOn, setSyncOn] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
+  useEffect(() => setSyncOn(Boolean(syncKey())), []);
+
   const archive = useCallback(() => {
     const kept = sanitise(messages);
     if (kept.length < 2) return;
     const id = kept[0].id;
-    writeHistory([{ id, title: titleOf(kept), updated: Date.now(), messages: kept.slice(-30) }, ...readHistory().filter((c) => c.id !== id)]);
+    const entry = { id, title: titleOf(kept), updated: Date.now(), messages: kept.slice(-30) };
+    writeHistory([entry, ...readHistory().filter((c) => c.id !== id)]);
+    if (syncKey()) pushConversation(entry).catch(() => setSyncNote('Could not sync this conversation. It is still saved on this device.'));
   }, [messages]);
 
   const editLast = useCallback(
@@ -362,6 +369,19 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           onClick={() => {
             setHistory(readHistory());
             setShowHistory((v) => !v);
+            if (syncKey()) {
+              pullHistory()
+                .then((remote) => {
+                  const local = readHistory();
+                  const byId = new Map(local.map((c) => [c.id, c]));
+                  for (const r of remote) if (!byId.has(r.id) || byId.get(r.id)!.updated < r.updated) byId.set(r.id, r as Saved);
+                  const merged = [...byId.values()].sort((a, b) => b.updated - a.updated).slice(0, 12);
+                  writeHistory(merged);
+                  setHistory(merged);
+                  setSyncNote('');
+                })
+                .catch(() => setSyncNote('Could not reach synced history. Showing this device only.'));
+            }
           }}
         >
           History
@@ -369,7 +389,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
       </div>
       {showHistory && (
         <ul className="history" aria-label="Earlier conversations">
-          {history.length === 0 && <li className="practice__note">No earlier conversations on this device yet.</li>}
+          {history.length === 0 && <li className="practice__note">No earlier conversations {syncOn ? 'yet' : 'on this device yet'}.</li>}
           {history.map((c) => (
             <li key={c.id} className="history__row">
               <button
@@ -394,12 +414,42 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   const rest = readHistory().filter((x) => x.id !== c.id);
                   writeHistory(rest);
                   setHistory(rest);
+                  if (syncKey()) removeRemote(c.id).catch(() => setSyncNote('Could not delete the synced copy. Try again.'));
                 }}
               >
                 Delete
               </button>
             </li>
           ))}
+          <li className="history__sync">
+            <label className="history__sync-label">
+              <input
+                type="checkbox"
+                checked={syncOn}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    enableSync();
+                    setSyncOn(true);
+                    const local = readHistory();
+                    Promise.all(local.map((c) => pushConversation(c))).catch(() => setSyncNote('Could not sync. Your history is still on this device.'));
+                  } else {
+                    removeRemote()
+                      .catch(() => {})
+                      .finally(() => {
+                        disableSync();
+                        setSyncOn(false);
+                        setSyncNote('Synced copies deleted from the server.');
+                      });
+                  }
+                }}
+              />
+              <span>Keep my history across visits</span>
+            </label>
+            <p className="practice__note">
+              Off by default. When on, your saved conversations (text only, no photos) are stored on our server under a random key kept in this browser, and deleted after 90 days. Turning it off deletes them now. Clearing this browser's data loses the key.
+            </p>
+            {syncNote && <p className="practice__note" role="status">{syncNote}</p>}
+          </li>
         </ul>
       )}
 

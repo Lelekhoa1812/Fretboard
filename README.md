@@ -47,6 +47,10 @@ FREE_ROUTER_API_KEY=…
 npm run dev
 ```
 
+## Optional synced history
+
+Conversations stay on the device unless the user ticks "Keep my history across visits" in the History panel. Then text-only conversations (never photos) are stored in MongoDB under a random key generated in the browser; the server keeps only its SHA-256, caps 30 conversations per key and deletes them after 90 days, and turning the option off deletes them at once. It needs `MONGODB_URI` and optionally `FRETBOARD_MONGODB_DB` (default `fretboard`, always a database of its own, never the cluster's default one); without them the option reports that it is not set up. Resumable streams are not built: they need a separate stream store and a worker that outlives the request.
+
 ## Real-audio and real-image tests
 
 Neither the tuner nor the chord listener is judged on synthetic tones. With a folder of single-note recordings of a real acoustic guitar (tonejs-instruments' `guitar-acoustic` WAVs, licensed CC-BY 3.0; not in this repo):

@@ -1,0 +1,68 @@
+import { createHash } from 'node:crypto';
+import { MongoClient, type Collection } from 'mongodb';
+
+/**
+ * Opt-in synced conversation history. The database is Fretboard's own
+ * (FRETBOARD_MONGODB_DB), never the default database of the shared cluster.
+ * A device is identified only by a random key it generates; the server stores
+ * its SHA-256, so the key itself is never kept.
+ */
+export interface StoredConversation {
+  id: string;
+  title: string;
+  updated: number;
+  messages: unknown[];
+}
+interface Doc extends StoredConversation {
+  device: string;
+  expiresAt: Date;
+}
+
+export const MAX_CONVERSATIONS = 30;
+const KEEP_DAYS = 90;
+const g = globalThis as unknown as { fretboardMongo?: MongoClient; fretboardIndexed?: boolean };
+
+export const historyConfigured = () => Boolean(process.env.MONGODB_URI);
+export const deviceHash = (key: string) => createHash('sha256').update(key).digest('hex');
+
+async function col(): Promise<Collection<Doc>> {
+  if (!g.fretboardMongo) {
+    g.fretboardMongo = new MongoClient(process.env.MONGODB_URI!, {
+      maxPoolSize: 3,
+      serverSelectionTimeoutMS: 3000,
+      connectTimeoutMS: 3000,
+      socketTimeoutMS: 10_000,
+    });
+  }
+  const c = g.fretboardMongo.db(process.env.FRETBOARD_MONGODB_DB || 'fretboard').collection<Doc>('conversations');
+  if (!g.fretboardIndexed) {
+    await c.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    await c.createIndex({ device: 1, updated: -1 });
+    g.fretboardIndexed = true;
+  }
+  return c;
+}
+
+export async function listConversations(key: string): Promise<StoredConversation[]> {
+  const c = await col();
+  const docs = await c.find({ device: deviceHash(key) }, { projection: { _id: 0, device: 0, expiresAt: 0 } }).sort({ updated: -1 }).limit(MAX_CONVERSATIONS).toArray();
+  return docs as StoredConversation[];
+}
+
+export async function saveConversation(key: string, conv: StoredConversation): Promise<void> {
+  const c = await col();
+  const device = deviceHash(key);
+  await c.updateOne(
+    { device, id: conv.id },
+    { $set: { ...conv, device, expiresAt: new Date(Date.now() + KEEP_DAYS * 86_400_000) } },
+    { upsert: true },
+  );
+  const extra = await c.find({ device }, { projection: { id: 1 } }).sort({ updated: -1 }).skip(MAX_CONVERSATIONS).toArray();
+  if (extra.length) await c.deleteMany({ device, id: { $in: extra.map((d) => d.id) } });
+}
+
+export async function deleteConversations(key: string, id?: string): Promise<number> {
+  const c = await col();
+  const r = await c.deleteMany(id ? { device: deviceHash(key), id } : { device: deviceHash(key) });
+  return r.deletedCount;
+}
