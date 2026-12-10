@@ -244,8 +244,8 @@ export function buildTools(initial: Workspace) {
         root: z.string().max(4).optional().describe('For kind=scale'),
         scale: z.enum(scaleIds).optional().describe('For kind=scale'),
         notes: z.array(z.string().max(4)).max(12).optional().describe('For kind=notes'),
-        fromFret: z.number().int().min(0).max(24).optional(),
-        toFret: z.number().int().min(0).max(24).optional(),
+        fromFret: z.number().int().min(0).max(24).optional().describe('Set whenever the user names a fret, position or hand area: the lowest fret to show'),
+        toFret: z.number().int().min(0).max(24).optional().describe('The highest fret to show (a hand position is about four frets wide)'),
         caption: z.string().max(140).optional().describe('One short line shown above the fretboard'),
       }),
       execute: async (input) => {

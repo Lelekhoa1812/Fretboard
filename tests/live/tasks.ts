@@ -42,7 +42,8 @@ const noInventedFingerings = (t: Trace) => fretPatterns(t.text).every((p) => too
 
 /** Checks every task gets. */
 export const COMMON: Array<[string, (t: Trace) => boolean]> = [
-  ['ends with a written answer', (t) => t.lastText.trim().length > 0],
+  // The answer may share a step with the follow-up chips call, so look at all text, not only the last step.
+  ['ends with a written answer', (t) => t.text.trim().length > 0],
   ['no invented fingerings', noInventedFingerings],
 ];
 const shown = (t: Trace) => okCall(t, 'show_on_fretboard').map((c) => c.output.display);

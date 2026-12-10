@@ -2,6 +2,7 @@ import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from
 import { ipAddress, metric } from '@vercel/functions';
 import { z } from 'zod';
 import { runCoach } from '@/lib/agent/coach';
+import { dropOldImages, imagesAllowed } from '@/lib/server/image';
 import { workspaceSchema } from '@/lib/agent/context';
 import { MissingConfigError } from '@/lib/agent/models';
 import { coachGate, GateFullError } from '@/lib/server/gate';
@@ -27,8 +28,6 @@ const MAX_USER_CHARS = 4000;
 const MAX_BODY_BYTES = 96_000;
 // One downscaled photo is allowed on the latest message only, so the cap is higher then.
 const MAX_BODY_BYTES_WITH_IMAGE = 260_000;
-const MAX_IMAGE_CHARS = 180_000;
-const IMAGE_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export async function POST(req: Request) {
   const started = Date.now();
@@ -65,10 +64,8 @@ export async function POST(req: Request) {
     return Response.json({ error: 'The last message must come from you.' }, { status: 400 });
   }
   // Images: only on the latest message, at most one, and only small image data URLs.
-  // Older turns drop theirs (the coach has already read them, and they cost tokens).
-  for (const m of body.messages.slice(0, -1)) m.parts = m.parts.filter((p) => p.type !== 'file');
-  const files = last.parts.filter((p) => p.type === 'file') as Array<{ url?: unknown; mediaType?: unknown }>;
-  if (files.length > 1 || files.some((f) => typeof f.url !== 'string' || f.url.length > MAX_IMAGE_CHARS || !IMAGE_URL.test(f.url))) {
+  dropOldImages(body.messages);
+  if (!imagesAllowed(last.parts)) {
     return Response.json({ error: 'Attach one small photo (JPEG, PNG or WebP).' }, { status: 400 });
   }
   if (lastText.length > MAX_USER_CHARS) {
