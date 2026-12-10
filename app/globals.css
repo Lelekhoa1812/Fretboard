@@ -3111,3 +3111,55 @@ tspan.acc {
   font-size: var(--text-sm);
   color: var(--ink-2);
 }
+
+.shape {
+  display: inline;
+}
+
+.shape__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 1px;
+  padding: 1px 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sunk);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+.shape__chip:hover {
+  border-color: var(--accent);
+}
+
+.shape__chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.shape__mark {
+  color: var(--ok);
+  font-family: var(--font-ui);
+}
+
+.shape--mismatch .shape__chip {
+  border-color: var(--signal);
+  text-decoration: line-through;
+  text-decoration-color: var(--signal);
+}
+
+.shape__warn {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-left: var(--s-1);
+  color: var(--signal);
+  font-size: 0.875em;
+  font-weight: 600;
+}

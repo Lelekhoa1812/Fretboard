@@ -5,7 +5,6 @@ import { useShell } from '../shell';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
 import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel, parseNote, pc } from '@/lib/theory/notes';
@@ -22,6 +21,7 @@ import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, s
 import { QuizCard } from './QuizCard';
 import { LessonCard, type Lesson } from './LessonCard';
 import { ChangesCard } from './ChangesCard';
+import { ShapeProse } from './ShapeProse';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
@@ -845,7 +845,7 @@ function Message({
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ReactMarkdown disallowedElements={["img"]} unwrapDisallowed>{p.text}</ReactMarkdown>
+              <ShapeProse text={p.text} onSend={onSend} interactive={last && !busy} />
             </div>
           ) : null;
         }
