@@ -151,3 +151,20 @@ describe('pitch tracker', () => {
     expect(t.push(164.8, 0.3, 1700)!).toBeCloseTo(164.8, 0);
   });
 });
+
+describe('low bass strings', () => {
+  // A 5-string bass's low B is about 30.9 Hz, below the default 35 Hz floor.
+  const tone = (hz: number, sr = 44100, n = 4096) => {
+    const f = new Float32Array(n);
+    for (let i = 0; i < n; i++) for (let h = 1; h <= 4; h++) f[i] += (0.3 / h) * Math.sin(2 * Math.PI * hz * h * (i / sr));
+    return f;
+  };
+  it('reads low B within 3 cents once the floor is lowered, and not with the default floor', () => {
+    const hz = 30.868;
+    const low = detectPitch(tone(hz), 44100, { minHz: 24.7 });
+    expect(low).not.toBeNull();
+    expect(Math.abs(1200 * Math.log2(low!.hz / hz))).toBeLessThan(3);
+    const dflt = detectPitch(tone(hz), 44100);
+    expect(dflt === null || Math.abs(1200 * Math.log2(dflt.hz / hz)) > 20).toBe(true);
+  });
+});

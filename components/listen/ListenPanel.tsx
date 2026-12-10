@@ -7,7 +7,7 @@ import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
-import { noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
+import { midiToHz, noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
 import { logEvent, markActive } from '@/lib/progress/store';
 import { IconMic, IconStop } from '../icons';
 import { useWorkbench } from '../state';
@@ -44,6 +44,10 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   modeRef.current = mode;
   const prefRef = useRef(state.accidentals);
   prefRef.current = state.accidentals;
+  // The detector's floor sits just under the instrument's lowest open string. A 5-string
+  // bass goes down to about 31 Hz, below the 35 Hz default, and a note under the floor reads wrong.
+  const minHzRef = useRef(35);
+  minHzRef.current = Math.min(35, midiToHz(Math.min(...getTuning(state.instrument, state.tuning).strings)) * 0.8);
 
   const stop = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
@@ -102,7 +106,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
       if (rms > 0.02) markActive(); // playing counts as practice
 
       if (modeRef.current === 'tuner') {
-        const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate);
+        const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate, { minHz: minHzRef.current });
         // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
         const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
         if (hz == null) return;
