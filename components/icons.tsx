@@ -27,6 +27,9 @@ export const IconSend = (p: SVGProps<SVGSVGElement>) => (
 export const IconMic = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><rect x="7.5" y="2.75" width="5" height="9.5" rx="2.5" /><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" /></svg>
 );
+export const IconTalk = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M3 8v4M6.5 5.5v9M10 3v14M13.5 5.5v9M17 8v4" /></svg>
+);
 export const IconSun = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><circle cx="10" cy="10" r="3.25" /><path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1 1M14.3 14.3l1 1M4.7 15.3l1-1M14.3 5.7l1-1" /></svg>
 );

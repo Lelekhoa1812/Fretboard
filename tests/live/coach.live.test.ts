@@ -8,6 +8,8 @@ import { TASKS, type Trace } from './tasks';
 
 const LIVE = process.env.LIVE === '1';
 const MODELS = (process.env.EVAL_MODELS ?? '').split(',').filter(Boolean);
+/** EVAL_TASKS=id,id runs only those tasks. */
+const ONLY = (process.env.EVAL_TASKS ?? '').split(',').filter(Boolean);
 const REPEAT = Number(process.env.EVAL_REPEAT ?? 1);
 const chains = (MODELS.length ? MODELS.map((m) => [m]) : [undefined]).flatMap((c, i) => Array.from({ length: REPEAT }, (_, r) => ({ chain: c, run: r + 1, i })));
 const results: any[] = [];
@@ -51,7 +53,7 @@ describe.runIf(LIVE).concurrent('coach live eval', () => {
   beforeEach(() => resetHealth());
 
   for (const { chain, run } of chains) {
-    for (const task of TASKS) {
+    for (const task of TASKS.filter((x) => !ONLY.length || ONLY.includes(x.id))) {
       it(`${chain?.[0] ?? 'chain'} :: ${task.id} :: run ${run}`, async () => {
         let tr: Awaited<ReturnType<typeof trace>>;
         try {

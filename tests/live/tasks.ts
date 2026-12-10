@@ -33,7 +33,7 @@ const validVoicing = (sym: string, id: string, instrument = 'guitar', tuning = '
  * A note name as a standalone token: not part of a word, not followed by an
  * accidental (so B does not match B♭), and not the article "A" before a word.
  */
-const note = (t: Trace, n: string) => new RegExp(`(?<![A-Za-z])${n.replace('#', '(#|♯)')}(?![A-Za-z#♯b♭])(?!\\s+[a-z])`).test(t.text);
+const note = (t: Trace, n: string) => new RegExp(`(?<![A-Za-z])${n.replace('#', '(#|♯)')}(?![A-Za-z#♯b♭])(?!\\s+(?!and\\b|or\\b|then\\b|to\\b)[a-z])`).test(t.text);
 
 /** Every fret pattern written in the answer (x 3 2 0 1 0, 3-2-0-0-0-3) must be one a tool returned. */
 const fretPatterns = (text: string) => (text.match(/(?<![\w-])(?:(?:x|\d{1,2})[ -]){3,5}(?:x|\d{1,2})(?![\w-])/gi) ?? []).map((p) => p.toLowerCase().split(/[ -]/).join('-'));
@@ -276,6 +276,28 @@ export const TASKS: Task[] = ([
     prompt: 'What chord is 3 2 0 0 0 on guitar?',
     checks: [
       ['asks or explains the count', (t) => /(six|6) strings|five|5 (frets|numbers)|missing|which string|one more|sixth|6th/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'voice-chord',
+    // A recognised utterance: spelled the way speech recognition writes it.
+    prompt: 'what notes are in a be flat major seven chord',
+    workspace: { voice: true },
+    checks: [
+      ['grounded in a tool', (t) => okCall(t, 'lookup_chord').length + okCall(t, 'show_on_fretboard').length > 0],
+      ['names B♭ D F A', (t) => ['Bb', 'D', 'F', 'A'].every((n) => note(t, n === 'Bb' ? 'B(b|♭)' : n)) || /B (flat|♭)/i.test(t.text)],
+      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]|\d+\.|#{1,6}\s|\|)/m.test(t.lastText)],
+      ['short: at most five sentences', (t) => (t.lastText.match(/[.!?](\s|$)/g) ?? []).length <= 5],
+    ],
+  },
+  {
+    id: 'voice-fingering',
+    prompt: 'how do I play an a minor chord',
+    workspace: { voice: true },
+    checks: [
+      ['shows it', (t) => okCall(t, 'show_on_fretboard').length + okCall(t, 'chord_voicings').length + okCall(t, 'show_chord_options').length > 0],
+      ['no fret pattern to read aloud', (t) => !/(?<![\w-])(?:(?:x|\d)[ -]?){5}(?:x|\d)(?![\w-])/i.test(t.lastText)],
+      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]|\d+\.|#{1,6}\s|\|)/m.test(t.lastText)],
     ],
   },
   {

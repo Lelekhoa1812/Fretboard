@@ -19,6 +19,7 @@ export const workspaceSchema = z.object({
   focus: clip(160).optional().describe('What the fretboard shows, e.g. "Cmaj7, voicing x-3-2-0-0-0"'),
   progression: z.array(clip(24)).transform((a) => a.slice(0, 16)).optional(),
   heard: clip(80).optional().describe('Latest chord or note detected from the microphone'),
+  voice: z.boolean().optional().describe('True when the user is talking hands-free and hears the answer read aloud'),
   practice: z
     .object({
       level: z.enum(['beginner', 'intermediate', 'advanced']).optional(),

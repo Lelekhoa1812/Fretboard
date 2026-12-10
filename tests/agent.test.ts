@@ -58,6 +58,20 @@ describe('fallback model', () => {
     expect(out.failed).toEqual(['a']);
   });
 
+  it('does not commit to a model whose only text is whitespace', async () => {
+    const blank = model('a', async () => ({ stream: stream(textParts('  \n')) }));
+    const out = await run({ a: blank, b: model('b', async () => ({ stream: stream(textParts('real')) })) }, ['a', 'b']);
+    expect(out).toMatchObject({ text: 'real', served: ['b'], failed: ['a'] });
+  });
+
+  it('asks the last model once more after an empty reply', async () => {
+    let calls = 0;
+    const flaky = model('a', async () => ({ stream: stream(++calls === 1 ? textParts('') : textParts('second time')) }));
+    const out = await run({ a: flaky }, ['a']);
+    expect(out.text).toBe('second time');
+    expect(calls).toBe(2);
+  });
+
   it('does not cool a model for a request-specific 400', async () => {
     const out = await run({ a: model('a', failing(400)), b: model('b', async () => ({ stream: stream(textParts('ok')) })) }, ['a', 'b']);
     expect(out.text).toBe('ok');

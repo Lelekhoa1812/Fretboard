@@ -16,10 +16,12 @@ import { isTransient, orderByHealth, recordFailure, recordSuccess, retryAfterMs 
  */
 
 export const DEFAULT_COACH_MODELS = [
-  // Ordered by live eval (tests/live) and measured latency through FreeRouter:
-  // gemini-3.1-flash-lite and fr-fast answer in ~5 s; fr-quality passes every
-  // task but takes 40 s or more, so it is the last resort.
-  'google/gemini-3.1-flash-lite',
+  // Ordered by live eval (tests/live, 26 tasks) through FreeRouter, 2026-12-10:
+  // gemini-3.5-flash-lite passed 24/26 at a median of 16 s; fr-fast was 43 s
+  // and fr-quality slower still, so they are the fallbacks. (gemini-3.1-flash-lite
+  // was withdrawn from the gateway; gemini-3.5-flash and 3.6-flash passed only
+  // 6 and 4 of 26, mostly by skipping the tools.)
+  'google/gemini-3.5-flash-lite',
   'fr-fast',
   'fr-quality',
 ];
@@ -104,7 +106,10 @@ export function fallbackModel(
 
     async doStream(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
       let lastError: unknown;
-      for (const m of ordered()) {
+      const queue = ordered();
+      let retriedEmpty = false;
+      for (let i = 0; i < queue.length; i++) {
+        const m = queue[i];
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
         const t0 = Date.now();
         const attempt = new AbortController();
@@ -132,6 +137,9 @@ export function fallbackModel(
               continue;
             }
             buffered.push(part);
+            // Some upstreams open with an empty or whitespace text delta and then stop;
+            // that is not an answer, so it must not commit the model.
+            if (part.type === 'text-delta' && !part.delta.trim()) continue;
             if (CONTENT_PARTS.has(part.type)) break;
           }
           recordSuccess(m.modelId, Date.now() - t0);
@@ -171,6 +179,11 @@ export function fallbackModel(
           lastError = err;
           noteFailure(m.modelId, err);
           opts.onAttemptFailed?.(m.modelId, describe(err));
+          // An empty reply from the last model left is usually a fluke: ask it once more.
+          if (err instanceof EmptyResponseError && i === queue.length - 1 && !retriedEmpty) {
+            retriedEmpty = true;
+            i--;
+          }
         }
       }
       throw lastError ?? new Error('No coach model available');

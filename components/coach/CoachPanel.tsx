@@ -16,12 +16,13 @@ import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan }
 import { isDue, recordAnswers, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
-import { IconCheck, IconImage, IconMic, IconReset, IconSend, IconStop } from '../icons';
+import { IconCheck, IconClose, IconImage, IconMic, IconReset, IconSend, IconStop, IconTalk } from '../icons';
 import { downscaleImage } from '@/lib/image';
 import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, syncKey } from '@/lib/history-sync';
 import { QuizCard } from './QuizCard';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
+import { useVoiceMode, type VoiceAnswer, type VoicePhase } from './useVoiceMode';
 
 const STORE_KEY = 'fretboard.coach.v1';
 const HISTORY_KEY = 'fretboard.coach.history.v1';
@@ -206,6 +207,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   const { state, dispatch } = useWorkbench();
   const stateRef = useRef(state);
   stateRef.current = state;
+  const voiceOn = useRef(false);
   const heardRef = useRef(heard);
   heardRef.current = heard;
   const applied = useRef(new Set<string>());
@@ -253,6 +255,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                 focus: d.focusText,
                 progression: s.progression?.chords,
                 heard: heardRef.current,
+                voice: voiceOn.current || undefined,
                 practice: coachSummary(getProgress()),
               },
             },
@@ -392,6 +395,24 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     onText: (t) => setInput(t),
     onFinal: (t) => send(t),
   });
+
+  // The newest answer, for voice mode to read aloud as it streams.
+  const lastAssistant = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant') ?? null, [messages]);
+  const voiceAnswer = useMemo<VoiceAnswer | null>(() => {
+    const last = messages[messages.length - 1];
+    // The request failed before any answer began: report that rather than wait forever.
+    if (status === 'error' && last?.role === 'user') return { id: `failed-${last.id}`, text: '', final: true, failed: true };
+    if (!lastAssistant) return null;
+    const text = lastAssistant.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+    return { id: lastAssistant.id, text, final: status === 'ready' || status === 'error', failed: status === 'error' };
+  }, [messages, lastAssistant, status]);
+  const voice = useVoiceMode({
+    onUtterance: (t) => send(t),
+    onInterrupt: () => stop(),
+    answer: voiceAnswer,
+    lastAnswerId: lastAssistant?.id ?? null,
+  });
+  voiceOn.current = voice.active;
 
   const starters = useStarters(state);
 
@@ -578,6 +599,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           </button>
         </div>
       )}
+      {voice.active ? (
+        <VoiceBar voice={voice} />
+      ) : (
       <form
         className="composer"
         onSubmit={(e) => {
@@ -634,6 +658,20 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <IconMic />
           </button>
         )}
+        {voice.supported && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Talk with the coach hands-free"
+            title="Talk with the coach hands-free"
+            onClick={() => {
+              dictation.stop();
+              void voice.start();
+            }}
+          >
+            <IconTalk />
+          </button>
+        )}
         {busy ? (
           <button type="button" className="icon-btn icon-btn--primary" aria-label="Stop the answer" onClick={() => stop()}>
             <IconStop />
@@ -644,9 +682,93 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           </button>
         )}
       </form>
+      )}
       {photoNote && <p className="composer__note" role="status">{photoNote}</p>}
       {dictation.error && <p className="composer__note" role="status">{dictation.error}</p>}
     </section>
+  );
+}
+
+const PHASE_LABEL: Record<VoicePhase, string> = {
+  off: '',
+  listening: 'Listening',
+  hearing: 'Hearing you',
+  transcribing: 'Working out what you said',
+  thinking: 'Thinking',
+  speaking: 'Speaking',
+  paused: 'Paused',
+};
+
+function VoiceBar({ voice }: { voice: ReturnType<typeof useVoiceMode> }) {
+  const { phase, partial, level, error, rate, bargeIn, lastLatency } = voice;
+  const talking = phase === 'speaking' || phase === 'thinking';
+  const hint =
+    phase === 'listening'
+      ? 'Ask anything. Pause when you are done.'
+      : phase === 'speaking'
+        ? bargeIn
+          ? 'Talk over the coach to interrupt.'
+          : 'Press Stop to interrupt.'
+        : phase === 'paused'
+          ? (error ?? 'Mic resting. Press Talk.')
+          : phase === 'thinking'
+            ? 'Got it.'
+            : '';
+  return (
+    <div className="voice" role="group" aria-label="Voice conversation">
+      <div className="voice__main">
+        <span
+          className="voice__orb"
+          data-phase={phase}
+          style={{ ['--lvl' as string]: Math.min(1, level * 12).toFixed(2) }}
+          aria-hidden="true"
+        />
+        <div className="voice__text">
+          <p className="voice__state" role="status">
+            {PHASE_LABEL[phase]}
+          </p>
+          <p className="voice__line">{partial && phase !== 'paused' ? `“${partial}”` : hint}</p>
+        </div>
+        <div className="voice__actions">
+          {talking ? (
+            <button type="button" className="btn btn--sm" onClick={voice.interrupt}>
+              <IconStop width={16} height={16} /> Stop
+            </button>
+          ) : phase === 'paused' ? (
+            <button type="button" className="btn btn--sm btn--primary" onClick={voice.resume}>
+              <IconMic width={16} height={16} /> Talk
+            </button>
+          ) : phase === 'hearing' ? (
+            <button type="button" className="btn btn--sm" onClick={voice.sendNow}>
+              <IconSend width={16} height={16} /> Done
+            </button>
+          ) : null}
+          <button type="button" className="icon-btn" aria-label="End voice conversation" title="End voice conversation" onClick={voice.end}>
+            <IconClose />
+          </button>
+        </div>
+      </div>
+      <details className="voice__opts">
+        <summary>
+          Voice settings
+          {lastLatency?.firstAudioMs != null && (
+            <span className="voice__lat">Last reply began {(lastLatency.firstAudioMs / 1000).toFixed(1)} s after you stopped</span>
+          )}
+        </summary>
+        <label className="voice__opt">
+          <span>Voice speed</span>
+          <select value={rate} onChange={(e) => voice.setRate(Number(e.target.value))}>
+            <option value={0.85}>Slower</option>
+            <option value={1}>Normal</option>
+            <option value={1.15}>Faster</option>
+          </select>
+        </label>
+        <label className="voice__opt">
+          <input type="checkbox" checked={bargeIn} onChange={(e) => voice.setBargeIn(e.target.checked)} />
+          <span>Interrupt by talking (best with headphones)</span>
+        </label>
+      </details>
+    </div>
   );
 }
 
