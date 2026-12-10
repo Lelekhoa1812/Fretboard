@@ -23,6 +23,7 @@ import {
 import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import { IconCheck } from '../icons';
 import { unitsFor } from '@/lib/lessons/curriculum';
+import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
 
@@ -182,7 +183,7 @@ function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string,
 
 function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
   const { revealNeck } = useShell();
-  const { dispatch } = useWorkbench();
+  const { state, dispatch } = useWorkbench();
   const plan = p.plan;
   if (!plan) {
     return (
@@ -251,14 +252,19 @@ function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
           </li>
         ))}
       </ol>
-      <button
-        className="btn btn--ghost btn--sm"
-        onClick={() => {
-          if (confirm(`Remove “${plan.title}”? Ticked items are cleared too.`)) clearPlan();
-        }}
-      >
-        Remove plan
-      </button>
+      <span className="plancard__actions">
+        <button className="btn btn--secondary btn--sm" onClick={() => printHandout(planHandout(plan, state.instrument, state.tuning))}>
+          Print plan
+        </button>
+        <button
+          className="btn btn--ghost btn--sm"
+          onClick={() => {
+            if (confirm(`Remove “${plan.title}”? Ticked items are cleared too.`)) clearPlan();
+          }}
+        >
+          Remove plan
+        </button>
+      </span>
     </section>
   );
 }

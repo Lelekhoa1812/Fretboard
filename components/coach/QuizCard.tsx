@@ -1,7 +1,27 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import type { Quiz } from '@/lib/quiz/generate';
+import { useEffect, useRef, useState } from 'react';
+import type { Quiz, QuizItem } from '@/lib/quiz/generate';
+import { playNotes } from '@/lib/audio/synth';
+import { IconPlay } from '../icons';
+
+/** Play and replay controls for an ear-training question. */
+function Listen({ item, small = false }: { item: QuizItem; small?: boolean }) {
+  if (!item.audio) return null;
+  const a = item.audio;
+  return (
+    <span className="quiz__listen">
+      <button className={`btn btn--secondary ${small ? 'btn--sm' : ''}`} onClick={() => playNotes(a.midis, a.style)} aria-label={small ? 'Play the sound again' : undefined}>
+        <IconPlay width={14} height={14} /> {small ? 'Hear' : 'Play the sound'}
+      </button>
+      {a.style === 'chord' && !small && (
+        <button className="link" onClick={() => playNotes(a.midis, 'arpeggio')}>
+          Note by note
+        </button>
+      )}
+    </span>
+  );
+}
 
 type Answer = { choice: string; correct: boolean };
 
@@ -27,6 +47,14 @@ export function QuizCard({
   const current = items.findIndex((it) => !answers[it.id]);
   const finished = current === -1;
   const right = items.filter((it) => answers[it.id]?.correct).length;
+  // After the first answer the user has interacted, so the next ear question can play itself.
+  useEffect(() => {
+    const it = items[current];
+    if (current > 0 && it?.audio) {
+      const id = setTimeout(() => playNotes(it.audio!.midis, it.audio!.style), 600);
+      return () => clearTimeout(id);
+    }
+  }, [current, items]);
 
   const choose = (id: string, choice: string, answer: string) => {
     if (answers[id] || revealed) return;
@@ -44,7 +72,7 @@ export function QuizCard({
         <ol className="quiz__review">
           {items.map((it) => (
             <li key={it.id}>
-              <p className="quiz__q">{it.prompt}</p>
+              <p className="quiz__q">{it.prompt} <Listen item={it} small /></p>
               <p className="quiz__a">
                 <strong>{it.answer}</strong> · {it.explain}
               </p>
@@ -65,7 +93,7 @@ export function QuizCard({
         <ol className="quiz__review">
           {items.map((it) => (
             <li key={it.id} className={answers[it.id].correct ? 'quiz__ok' : 'quiz__miss'}>
-              <p className="quiz__q">{it.prompt}</p>
+              <p className="quiz__q">{it.prompt} <Listen item={it} small /></p>
               <p className="quiz__a">
                 {answers[it.id].correct ? '✓ ' : `✗ You chose ${answers[it.id].choice}. `}
                 <strong>{it.answer}</strong> · {it.explain}
@@ -79,7 +107,7 @@ export function QuizCard({
             onClick={() =>
               onDone(
                 `I finished the quiz: ${right} of ${items.length}. I missed: ${misses
-                  .map((m) => `"${m.prompt}" (I chose ${answers[m.id].choice}, the answer is ${m.answer})`)
+                  .map((m) => `"${m.prompt}" (I chose ${answers[m.id].choice}, the answer is ${m.answer}${m.audio ? `; ${m.explain.split('.')[0]}` : ''})`)
                   .join('; ')}. Help me understand why, and give me a quick way to remember it.`,
               )
             }
@@ -100,6 +128,7 @@ export function QuizCard({
       <p className="quiz__q" id={`${quiz.id}-${it.id}`}>
         {it.prompt}
       </p>
+      <Listen item={it} />
       <div className="quiz__options" role="group" aria-labelledby={`${quiz.id}-${it.id}`}>
         {it.options.map((o) => (
           <button key={o} className="option quiz__option" onClick={() => choose(it.id, o, it.answer)}>

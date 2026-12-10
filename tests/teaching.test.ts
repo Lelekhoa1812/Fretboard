@@ -165,3 +165,69 @@ describe('teaching tools', () => {
     expect(w.lesson).toHaveLength(160);
   });
 });
+
+describe('ear training', () => {
+  it('interval questions play the notes they ask about', async () => {
+    const { generateQuiz, seeded, EAR_INTERVALS } = await import('@/lib/quiz/generate');
+    for (let seed = 1; seed <= 40; seed++)
+      for (const level of ['easy', 'medium', 'hard'] as const) {
+        const q = generateQuiz({ topic: 'ear_intervals', level, count: 5, rng: seeded(seed) });
+        for (const it of q.items) {
+          const [a, b] = it.audio!.midis;
+          expect(EAR_INTERVALS[Math.abs(b - a)].name).toBe(it.answer);
+          if (level === 'easy') expect(it.audio!.style).toBe('up');
+          expect(it.options).toContain(it.answer);
+        }
+      }
+  });
+
+  it('chord questions play the chord they name', async () => {
+    const { generateQuiz, seeded } = await import('@/lib/quiz/generate');
+    const { CHORD_QUALITIES } = await import('@/lib/theory/chords');
+    const { parseInterval } = await import('@/lib/theory/notes');
+    for (let seed = 1; seed <= 40; seed++) {
+      const q = generateQuiz({ topic: 'ear_chords', level: 'hard', count: 5, rng: seeded(seed) });
+      for (const it of q.items) {
+        const quality = CHORD_QUALITIES.find((c) => c.name === it.answer)!;
+        const m = it.audio!.midis;
+        expect(m.map((x) => x - m[0])).toEqual(quality.formula.map((t) => parseInterval(t).semitones));
+      }
+    }
+  });
+
+  it('mixed quizzes stay silent', async () => {
+    const { generateQuiz, seeded } = await import('@/lib/quiz/generate');
+    for (let seed = 1; seed <= 20; seed++) expect(generateQuiz({ topic: 'mixed', count: 8, rng: seeded(seed) }).items.every((it) => !it.audio)).toBe(true);
+  });
+});
+
+describe('handouts', () => {
+  it('a lesson handout writes out fingerings, scales and counts, and escapes text', async () => {
+    const { lessonHandout } = await import('@/lib/lessons/handout');
+    const html = lessonHandout({
+      title: 'Blues <basics>',
+      level: 'beginner',
+      objective: 'Play a shuffle',
+      minutes: 15,
+      steps: [
+        { title: 'E7', text: 'Play E7.', show: { chord: 'E7' } },
+        { title: 'Scale', text: 'Box 1.', show: { root: 'A', scale: 'pentatonicMinor' } },
+        { title: 'Shuffle', text: 'Swing it.', groove: 'blues-shuffle', chords: ['A7', 'D7'], check: 'ear_chords' },
+      ],
+    });
+    expect(html).toContain('Blues &lt;basics&gt;');
+    expect(html).toMatch(/E7: 0 2 0 1 0 0|E7: 0 2 2 1 3 0|E7: \d/);
+    expect(html).toContain('A, C, D, E, G'.split(', ')[1]);
+    expect(html).toContain('Count: 1 down, let up');
+    expect(html).toContain('Practice checklist');
+    expect(html).not.toContain('<script');
+  });
+
+  it('a plan handout lists every day and item', async () => {
+    const { planHandout } = await import('@/lib/lessons/handout');
+    const html = planHandout({ title: 'Week', goal: 'Barre chords', minutesPerDay: 20, days: [{ label: 'Day 1', focus: 'F', items: [{ title: 'F barre', minutes: 10, show: { chord: 'F' } }] }] });
+    expect(html).toContain('Day 1');
+    expect(html).toContain('F barre');
+    expect(html).toMatch(/F: 1 3 3 2 1 1/);
+  });
+});

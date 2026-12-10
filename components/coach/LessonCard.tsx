@@ -17,6 +17,7 @@ import { RhythmPlayer, voiceChords } from './RhythmPlayer';
 import { getTuning } from '@/lib/theory/instruments';
 import { strum } from '@/lib/audio/synth';
 import type { Level } from '@/lib/theory/rhythm';
+import { lessonHandout, printHandout } from '@/lib/lessons/handout';
 
 interface Step {
   title: string;
@@ -160,7 +161,10 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
       </div>
 
       <div className="lesson__nav">
-        <button className="btn btn--ghost btn--sm" disabled={i === 0} onClick={() => go(i - 1)}>Back</button>
+        <span className="lesson__navleft">
+          <button className="btn btn--ghost btn--sm" disabled={i === 0} onClick={() => go(i - 1)}>Back</button>
+          <button className="link" onClick={() => printHandout(lessonHandout({ ...lesson, level }, state.instrument, state.tuning))}>Print handout</button>
+        </span>
         {i < steps.length - 1 ? (
           <button className="btn btn--primary btn--sm" onClick={() => go(i + 1)}>Next step</button>
         ) : finished ? (

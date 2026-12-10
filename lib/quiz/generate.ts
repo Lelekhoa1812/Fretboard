@@ -18,7 +18,7 @@ import { SCALE_BY_ID, buildScale, diatonicChords, scaleOnPc } from '../theory/sc
  * contain a theory mistake.
  */
 
-export const QUIZ_TOPICS = ['neck_notes', 'find_on_string', 'intervals', 'chord_spelling', 'scale_degrees', 'key_chords', 'mixed'] as const;
+export const QUIZ_TOPICS = ['neck_notes', 'find_on_string', 'intervals', 'chord_spelling', 'scale_degrees', 'key_chords', 'ear_intervals', 'ear_chords', 'mixed'] as const;
 export type QuizTopic = (typeof QUIZ_TOPICS)[number];
 export type QuizLevel = 'easy' | 'medium' | 'hard';
 type Kind = Exclude<QuizTopic, 'mixed'>;
@@ -34,6 +34,8 @@ export interface QuizItem {
   answer: string;
   /** Shown after answering, right or wrong. */
   explain: string;
+  /** Ear training: what to play (MIDI notes) and how. The question is answered by listening. */
+  audio?: { midis: number[]; style: 'up' | 'down' | 'together' | 'chord' };
 }
 
 export interface Quiz {
@@ -56,6 +58,27 @@ export interface QuizOptions {
 }
 
 const NATURAL_PCS = [0, 2, 4, 5, 7, 9, 11];
+
+/** Intervals by ear are named by size, so a tritone has one name. */
+export const EAR_INTERVALS: Record<number, { name: string; short: string }> = {
+  1: { name: 'minor 2nd', short: 'm2' }, 2: { name: 'major 2nd', short: 'M2' }, 3: { name: 'minor 3rd', short: 'm3' },
+  4: { name: 'major 3rd', short: 'M3' }, 5: { name: 'perfect 4th', short: 'P4' }, 6: { name: 'tritone', short: 'TT' },
+  7: { name: 'perfect 5th', short: 'P5' }, 8: { name: 'minor 6th', short: 'm6' }, 9: { name: 'major 6th', short: 'M6' },
+  10: { name: 'minor 7th', short: 'm7' }, 11: { name: 'major 7th', short: 'M7' }, 12: { name: 'octave', short: 'P8' },
+};
+
+const EAR: Record<QuizLevel, { semis: number[]; styles: Array<'up' | 'down' | 'together'>; chords: string[] }> = {
+  easy: { semis: [3, 4, 5, 7, 12], styles: ['up'], chords: ['maj', 'm', '7'] },
+  medium: { semis: [2, 3, 4, 5, 7, 8, 9, 10, 12], styles: ['up', 'down'], chords: ['maj', 'm', '7', 'maj7', 'm7', 'dim'] },
+  hard: { semis: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], styles: ['up', 'down', 'together'], chords: ['maj7', 'm7', '7', 'm7b5', 'dim7', 'aug', 'sus4', 'm6'] },
+};
+
+/** What to listen for in each chord quality: the usual first descriptions teachers give. */
+const CHORD_SOUND: Record<string, string> = {
+  maj: 'bright and settled', m: 'darker and sadder than major', '7': 'bluesy, with a pull to move on', maj7: 'soft and dreamy, with a close rub at the top',
+  m7: 'mellow and smooth', dim: 'tense and unstable', m7b5: 'dark and unsettled, but softer than diminished', dim7: 'very tense, every note the same distance apart',
+  aug: 'eerie and rising, with no settled fifth', sus4: 'open and unresolved, wanting to fall to major', m6: 'bittersweet, a little jazzy',
+};
 const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
 
 const LEVELS: Record<QuizLevel, { maxFret: number; chords: string[]; scales: string[]; intervals: string[]; naturalOnly: boolean }> = {
@@ -209,6 +232,43 @@ export function generateQuiz(opts: QuizOptions): Quiz {
       };
     },
 
+    ear_intervals() {
+      const ear = EAR[level];
+      const semis = pick(rng, ear.semis);
+      const style = pick(rng, ear.styles);
+      const low = 48 + Math.floor(rng() * 12);
+      const iv = EAR_INTERVALS[semis];
+      const how = style === 'up' ? 'going up' : style === 'down' ? 'going down' : 'played together';
+      return {
+        skill: `ear-interval:${iv.short}`,
+        skillLabel: `Hearing a ${iv.name}`,
+        prompt: `Listen: which interval is this (${how})?`,
+        options: withOptions(rng, iv.name, ear.semis.filter((x) => x !== semis).sort((a, b) => Math.abs(a - semis) - Math.abs(b - semis)).slice(0, 5).map((x) => EAR_INTERVALS[x].name)),
+        answer: iv.name,
+        explain: `The notes were ${label(mod12(low))} and ${label(mod12(low + semis))}, ${semis} semitone${semis === 1 ? '' : 's'} apart: a ${iv.name}. Sing the lower note, then slide up to the higher one to feel the distance.`,
+        audio: { midis: style === 'down' ? [low + semis, low] : [low, low + semis], style: style === 'together' ? 'together' : 'up' },
+      };
+    },
+
+    ear_chords() {
+      const ear = EAR[level];
+      const qid = pick(rng, ear.chords);
+      const quality = CHORD_QUALITIES.find((q) => q.id === qid)!;
+      const low = 48 + Math.floor(rng() * 8);
+      const midis = quality.formula.map((t) => low + parseInterval(t).semitones);
+      const others = ear.chords.filter((c) => c !== qid).map((c) => CHORD_QUALITIES.find((q) => q.id === c)!.name);
+      const chord = chordOnPc(mod12(low), quality, pref);
+      return {
+        skill: `ear-chord:${qid}`,
+        skillLabel: `Hearing ${quality.name} chords`,
+        prompt: 'Listen: what kind of chord is this?',
+        options: withOptions(rng, quality.name, others),
+        answer: quality.name,
+        explain: `It was ${chord.label} (${chord.tones.map((t) => t.interval).join(' ')}). A ${quality.name} chord sounds ${CHORD_SOUND[qid] ?? 'distinctive'}.`,
+        audio: { midis, style: 'chord' },
+      };
+    },
+
     key_chords() {
       const type = SCALE_BY_ID.get(pick(rng, ['major', 'minor']))!;
       const scale = scaleOnPc(rootPc(), type, pref);
@@ -231,8 +291,9 @@ export function generateQuiz(opts: QuizOptions): Quiz {
   for (let i = 0, guard = 0; items.length < count && guard < count * 12; guard++) {
     const kind = kinds[i % kinds.length];
     const item = build[kind]();
-    if (seen.has(item.prompt) || item.options.length < 3) continue;
-    seen.add(item.prompt);
+    const key = item.audio ? `${item.prompt}:${item.audio.midis.join(',')}` : item.prompt;
+    if (seen.has(key) || item.options.length < 3) continue;
+    seen.add(key);
     items.push({ id: `q${items.length + 1}`, kind, ...item });
     i++;
   }

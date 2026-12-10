@@ -23,6 +23,7 @@ import { QuizCard } from './QuizCard';
 import { LessonCard, type Lesson } from './LessonCard';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
+import { planHandout, printHandout } from '@/lib/lessons/handout';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
 import { useVoiceMode, type VoiceAnswer, type VoicePhase } from './useVoiceMode';
@@ -1007,6 +1008,7 @@ function ChordOptions({ options }: { options: { symbol: string; why: string; voi
 /** A proposed plan. It reaches the Practice tab only when the user adds it. */
 function PlanCard({ input }: { input: Record<string, any> }) {
   const { toast } = useShell();
+  const { state } = useWorkbench();
   const [added, setAdded] = useState(false);
   const days = (input.days ?? []) as { label: string; focus: string; items: { title: string; minutes: number }[] }[];
   const add = () => {
@@ -1026,9 +1028,14 @@ function PlanCard({ input }: { input: Record<string, any> }) {
           </li>
         ))}
       </ul>
-      <button className="btn btn--secondary btn--sm" disabled={added} onClick={add}>
-        {added ? 'Added to Practice ✓' : 'Add to Practice'}
-      </button>
+      <span className="plancard__actions">
+        <button className="btn btn--secondary btn--sm" disabled={added} onClick={add}>
+          {added ? 'Added to Practice ✓' : 'Add to Practice'}
+        </button>
+        <button className="link" onClick={() => printHandout(planHandout(input as Parameters<typeof planHandout>[0], state.instrument, state.tuning))}>
+          Print
+        </button>
+      </span>
     </section>
   );
 }

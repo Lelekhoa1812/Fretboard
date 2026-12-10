@@ -231,7 +231,7 @@ export function buildTools(initial: Workspace) {
         topic: z
           .enum(QUIZ_TOPICS)
           .describe(
-            'neck_notes = name the note at a fret; find_on_string = find a note on a string; intervals = name the interval between two notes; chord_spelling = pick the notes of a chord; scale_degrees = the nth note of a scale; key_chords = the chord for a Roman numeral in a key; mixed = a bit of everything',
+            'neck_notes = name the note at a fret; find_on_string = find a note on a string; intervals = name the interval between two notes; chord_spelling = pick the notes of a chord; scale_degrees = the nth note of a scale; key_chords = the chord for a Roman numeral in a key; ear_intervals = hear two notes and name the interval (ear training); ear_chords = hear a chord and name its quality, major, minor, seventh and so on (ear training); mixed = a bit of everything except ear training',
           ),
         count: z.number().int().min(3).max(8).default(5),
         level: z.enum(['easy', 'medium', 'hard']).default('medium'),

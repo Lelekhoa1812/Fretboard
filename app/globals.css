@@ -2946,3 +2946,22 @@ tspan.acc {
   color: var(--ink-3);
   line-height: 1.4;
 }
+
+.quiz__listen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.quiz__q .quiz__listen {
+  margin-left: var(--s-2);
+  vertical-align: middle;
+}
+
+.lesson__navleft,
+.plancard__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+}

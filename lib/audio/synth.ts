@@ -143,3 +143,13 @@ export function pluck(midi: number) {
 export function now(): number {
   return audio().currentTime;
 }
+
+/** Ear-training playback: notes one after another (up or down as given), together, or strummed. */
+export function playNotes(midis: number[], style: 'up' | 'down' | 'together' | 'chord' | 'arpeggio') {
+  stopAll();
+  const c = audio();
+  const t = c.currentTime + 0.05;
+  if (style === 'together') strum(midis, { when: t, gapMs: 0 });
+  else if (style === 'chord') strum(midis, { when: t, gapMs: 30 });
+  else midis.forEach((m, i) => strum([m], { when: t + i * (style === 'arpeggio' ? 0.45 : 0.8), gapMs: 0 }));
+}
