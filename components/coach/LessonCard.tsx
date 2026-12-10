@@ -140,7 +140,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
         <p className="lesson__count">Step {i + 1} of {steps.length}</p>
         <h5 className="lesson__steptitle">{step.title}</h5>
         <p className="lesson__text">{typeset(step.text)}</p>
-        {(showLabel || (step.chords?.length && !groove) || step.check) && (
+        {(
           <div className="lesson__actions">
             {showLabel && <button className="btn btn--secondary btn--sm" onClick={show}>{typeset(showLabel)}</button>}
             {step.chords?.length && !groove ? (
@@ -149,6 +149,9 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
               </button>
             ) : null}
             {step.check && !checking && <button className="btn btn--secondary btn--sm" onClick={() => setChecking(true)}>Check yourself</button>}
+            <button className="link" onClick={() => onSend(`I'm stuck on step ${i + 1} of the lesson "${lesson.title}" (${step.title}). Can you explain it another way, more simply?`)}>
+              Stuck? Ask the coach
+            </button>
           </div>
         )}
         {groove && (

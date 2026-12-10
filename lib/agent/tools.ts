@@ -2,7 +2,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
 import { INSTRUMENTS, getTuning } from '../theory/instruments';
-import { intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseNote, pc } from '../theory/notes';
+import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
@@ -269,6 +269,56 @@ export function buildTools(initial: Workspace) {
           .min(1)
           .max(3),
       }),
+    }),
+
+    barre_shape: tool({
+      description:
+        'Movable guitar shapes up the neck, exactly: the E-shape (root on the 6th string) and A-shape (root on the 5th string) barre chords in major, minor, 7 and m7, and two-string power chords. Give roots to find where each chord sits, or frets to name what the shape makes there. Use it whenever you teach barre chords, moving a shape, or "what chord is this shape at fret N"; never work these out yourself. Standard tuning (or half step down) only.',
+      inputSchema: z.object({
+        shape: z.enum(['E', 'Em', 'E7', 'Em7', 'A', 'Am', 'A7', 'Am7', 'power6', 'power5']),
+        roots: z.array(z.string().max(4)).max(6).optional().describe('Chord roots to place the shape on, e.g. ["F", "G", "A"]'),
+        frets: z.array(z.number().int().min(0).max(15)).max(6).optional().describe('Or: barre frets to put the shape at'),
+      }),
+      execute: async ({ shape, roots, frets }) => {
+        if (ws.instrument !== 'guitar' || !['standard', 'halfDown'].includes(ws.tuning)) {
+          return { error: 'barre_shape works in standard guitar tuning only. For other tunings use chord_voicings.' };
+        }
+        const GRIPS: Record<string, { grip: (number | null)[]; suffix: string; rootString: 0 | 1; name: string }> = {
+          E: { grip: [0, 2, 2, 1, 0, 0], suffix: '', rootString: 0, name: 'E-shape major' },
+          Em: { grip: [0, 2, 2, 0, 0, 0], suffix: 'm', rootString: 0, name: 'E-shape minor' },
+          E7: { grip: [0, 2, 0, 1, 0, 0], suffix: '7', rootString: 0, name: 'E-shape dominant 7' },
+          Em7: { grip: [0, 2, 0, 0, 0, 0], suffix: 'm7', rootString: 0, name: 'E-shape minor 7' },
+          A: { grip: [null, 0, 2, 2, 2, 0], suffix: '', rootString: 1, name: 'A-shape major' },
+          Am: { grip: [null, 0, 2, 2, 1, 0], suffix: 'm', rootString: 1, name: 'A-shape minor' },
+          A7: { grip: [null, 0, 2, 0, 2, 0], suffix: '7', rootString: 1, name: 'A-shape dominant 7' },
+          Am7: { grip: [null, 0, 2, 0, 1, 0], suffix: 'm7', rootString: 1, name: 'A-shape minor 7' },
+          power6: { grip: [0, 2, 2, null, null, null], suffix: '5', rootString: 0, name: 'power chord, root on the 6th string' },
+          power5: { grip: [null, 0, 2, 2, null, null], suffix: '5', rootString: 1, name: 'power chord, root on the 5th string' },
+        };
+        const g = GRIPS[shape];
+        const open = currentTuning().strings[g.rootString];
+        const at: number[] = [];
+        for (const f of frets ?? []) at.push(f);
+        for (const r of roots ?? []) {
+          const n = parseNote(r);
+          if (!n) return { error: `"${r}" is not a note name.` };
+          at.push(mod12(pc(n) - open));
+        }
+        if (!at.length) return { error: 'Give roots or frets.' };
+        const openRoot = bestRootSpelling(mod12(open), parseChordSymbol('C' + g.suffix)!.quality.formula.map(parseInterval), ws.accidentals);
+        return {
+          shape: g.name,
+          rootString: g.rootString === 0 ? '6th (low E) string' : '5th (A) string',
+          template: { chord: parseChordSymbol(noteId(openRoot) + g.suffix)!.symbol, frets: g.grip.map((x) => (x === null ? 'x' : String(x))).join('-'), note: 'the open chord the shape comes from; the barre replaces the nut' },
+          positions: at.map((b) => {
+            const q = parseChordSymbol('C' + g.suffix)!.quality;
+            const root = bestRootSpelling(mod12(open + b), q.formula.map(parseInterval), ws.accidentals);
+            const c = parseChordSymbol(noteId(root) + g.suffix)!;
+            const fr = g.grip.map((x) => (x === null ? null : x + b));
+            return { barreFret: b, chord: c.symbol, written: c.label, frets: fr.map((x) => (x === null ? 'x' : String(x))).join('-'), note: b === 0 ? 'open position, no barre' : `first finger barres fret ${b}` };
+          }),
+        };
+      },
     }),
 
     style_guide: tool({

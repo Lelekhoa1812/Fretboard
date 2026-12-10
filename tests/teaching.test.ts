@@ -4,7 +4,7 @@ import { STYLES, realiseNumeral } from '@/lib/theory/styles';
 import { LEVELS, UNITS, nextLevel, quizLevelFor, unitsFor } from '@/lib/lessons/curriculum';
 import { QUIZ_TOPICS } from '@/lib/quiz/generate';
 import { SCALE_BY_ID } from '@/lib/theory/scales';
-import { QUALITY_BY_ID } from '@/lib/theory/chords';
+import { QUALITY_BY_ID, parseChordSymbol } from '@/lib/theory/chords';
 import { parseNote, rootChoices } from '@/lib/theory/notes';
 import { buildTools } from '@/lib/agent/tools';
 import { workspaceSchema } from '@/lib/agent/context';
@@ -229,5 +229,32 @@ describe('handouts', () => {
     expect(html).toContain('Day 1');
     expect(html).toContain('F barre');
     expect(html).toMatch(/F: 1 3 3 2 1 1/);
+  });
+});
+
+describe('barre_shape', () => {
+  const tools = buildTools(ws);
+  it('places shapes on roots and names shapes at frets', async () => {
+    const e = await exec(tools.barre_shape, { shape: 'E', roots: ['F', 'G', 'A'] });
+    expect(e.positions.map((p: any) => p.frets)).toEqual(['1-3-3-2-1-1', '3-5-5-4-3-3', '5-7-7-6-5-5']);
+    expect(e.template).toMatchObject({ chord: 'E', frets: '0-2-2-1-0-0' });
+    const a = await exec(tools.barre_shape, { shape: 'A', frets: [3] });
+    expect(a.positions[0]).toMatchObject({ chord: 'C', frets: 'x-3-5-5-5-3' });
+    const am = await exec(tools.barre_shape, { shape: 'Am', roots: ['B'] });
+    expect(am.positions[0]).toMatchObject({ chord: 'Bm', frets: 'x-2-4-4-3-2' });
+    expect(await exec(buildTools(workspaceSchema.parse({ tuning: 'dropD' })).barre_shape, { shape: 'E', frets: [1] })).toHaveProperty('error');
+  });
+
+  it('agrees with the chord identifier at every fret', async () => {
+    for (const shape of ['E', 'Em', 'E7', 'Em7', 'A', 'Am', 'A7', 'Am7', 'power6', 'power5']) {
+      const out = await exec(tools.barre_shape, { shape, frets: [1, 2, 3, 4, 5, 6] });
+      const out2 = await exec(tools.barre_shape, { shape, frets: [7, 8, 9, 10, 11, 12] });
+      for (const p of [...out.positions, ...out2.positions]) {
+        const frets = p.frets.split('-').map((f: string) => (f === 'x' ? null : Number(f)));
+        const named = await exec(tools.chord_from_frets, { frets });
+        const key = (sym: string) => { const c = parseChordSymbol(sym)!; return `${c.tones[0].pc}:${c.quality.id}`; };
+        expect(named.candidates.map((c: any) => key(c.symbol)), `${shape} at ${p.barreFret}`).toContain(key(p.chord));
+      }
+    }
   });
 });

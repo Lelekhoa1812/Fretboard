@@ -160,6 +160,8 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     }
     case 'show_progression':
       return out ? `Loaded “${out.progression.title}” into the player` : 'Loading a progression';
+    case 'barre_shape':
+      return `Worked out the ${input?.shape ?? ''} shape up the neck`;
     case 'style_guide':
       return `Looked up how ${input?.style ?? 'the style'} is played`;
     case 'lesson_path':
