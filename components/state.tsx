@@ -145,8 +145,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
+    root.classList.add('no-transition');
     if (state.theme === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', state.theme);
+    const t = setTimeout(() => root.classList.remove('no-transition'), 120);
+    return () => clearTimeout(t);
   }, [state.theme]);
 
   const value = useMemo(() => ({ state, dispatch }), [state]);

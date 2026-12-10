@@ -1,5 +1,7 @@
 'use client';
 
+import { useShell } from '../shell';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
@@ -25,6 +27,7 @@ const QUALITIES = LISTEN_QUALITIES.map((id) => getQuality(id)!);
 const semis = (t: string) => parseInterval(t).semitones;
 
 export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined) => void }) {
+  const { revealNeck } = useShell();
   const { state, dispatch } = useWorkbench();
   const [mode, setMode] = useState<Mode>('tuner');
   const [mic, setMic] = useState<MicState>('off');
@@ -193,9 +196,10 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
                   </p>
                   <button
                     className="btn btn--secondary btn--sm"
-                    onClick={() =>
-                      dispatch({ type: 'set', patch: { view: 'chords', rootPc: heard.rootPc, chordQuality: heard.quality, voicingId: null, caption: `Heard: ${heard.label}`, range: null, coachNotes: null } })
-                    }
+                    onClick={() => {
+                      dispatch({ type: 'set', patch: { view: 'chords', rootPc: heard.rootPc, chordQuality: heard.quality, voicingId: null, caption: `Heard: ${heard.label}`, range: null, coachNotes: null } });
+                      revealNeck();
+                    }}
                   >
                     Show on fretboard
                   </button>

@@ -80,7 +80,20 @@ export function findVoicings(chord: Chord, tuning: Tuning, opts: VoicingOptions 
     });
   }
 
-  const all = [...found.values()].sort((a, b) => b.score - a.score);
+  // Power chords are played as compact two- or three-string shapes; fuller
+  // versions are the exception. Everything else prefers fuller voicings.
+  const compact = chord.quality.id === '5';
+  const sounding = (v: Voicing) => v.frets.filter((f) => f !== null).length;
+  // Idiomatic power-chord shape: three adjacent strings from a low root, all open or all fretted.
+  const shapeCost = (v: Voicing) => {
+    const idx = v.frets.map((f, i) => (f === null ? -1 : i)).filter((i) => i >= 0);
+    const gaps = idx[idx.length - 1] - idx[0] + 1 - idx.length;
+    const played = v.frets.filter((f): f is number => f !== null);
+    const mixed = played.some((f) => f === 0) && played.some((f) => f > 0) ? 1 : 0;
+    return Math.abs(idx.length - 3) * 100 + gaps * 10 + mixed * 5 + idx[0];
+  };
+  const all = [...found.values()].sort((a, b) => (compact ? shapeCost(a) - shapeCost(b) : 0) || b.score - a.score);
+  const redundant = (v: Voicing, picked: Voicing[]) => picked.some((p) => (compact ? isSubsetVoicing(p, v) : isSubsetVoicing(v, p)));
   // Diversify: keep the best voicing per region of the neck, then fill.
   const picked: Voicing[] = [];
   const regionTaken = new Map<number, number>();
@@ -88,14 +101,14 @@ export function findVoicings(chord: Chord, tuning: Tuning, opts: VoicingOptions 
     const region = Math.floor(v.baseFret / 3);
     const n = regionTaken.get(region) ?? 0;
     if (n >= 1) continue;
-    if (picked.some((p) => isSubsetVoicing(v, p))) continue;
+    if (redundant(v, picked)) continue;
     picked.push(v);
     regionTaken.set(region, n + 1);
     if (picked.length >= limit) break;
   }
   for (const v of all) {
     if (picked.length >= limit) break;
-    if (!picked.includes(v) && !picked.some((p) => isSubsetVoicing(v, p))) picked.push(v);
+    if (!picked.includes(v) && !redundant(v, picked)) picked.push(v);
   }
   return picked.sort((a, b) => a.baseFret - b.baseFret || b.score - a.score);
 }

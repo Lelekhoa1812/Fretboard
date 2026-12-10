@@ -140,3 +140,24 @@ export const PITCH_NAMES_FOR_DISPLAY = (pref: AccidentalPreference) => rootChoic
 /** MIDI note number to frequency (A4 = 440 by default). */
 export const midiToHz = (midi: number, a4 = 440) => a4 * Math.pow(2, (midi - 69) / 12);
 export const hzToMidi = (hz: number, a4 = 440) => 69 + 12 * Math.log2(hz / a4);
+
+const DEGREE_NAMES = ['unison', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
+
+/**
+ * The spelled interval from one note up to another, named by letter distance
+ * (C→E♭ is a minor third, C→D♯ an augmented second), within one octave.
+ */
+export function intervalBetween(from: Note, to: Note): { name: string; short: string; semitones: number } {
+  const degree = ((LETTERS.indexOf(to.letter) - LETTERS.indexOf(from.letter) + 7) % 7) + 1;
+  const semitones = mod12(pc(to) - pc(from));
+  let diff = semitones - MAJOR_DEGREE_SEMIS[degree - 1];
+  if (diff > 6) diff -= 12;
+  if (diff < -6) diff += 12;
+  const perfect = degree === 1 || degree === 4 || degree === 5;
+  const quality = perfect
+    ? diff === 0 ? 'perfect' : diff < 0 ? (diff === -1 ? 'diminished' : 'doubly diminished') : diff === 1 ? 'augmented' : 'doubly augmented'
+    : diff === 0 ? 'major' : diff === -1 ? 'minor' : diff === -2 ? 'diminished' : diff === 1 ? 'augmented' : diff < -2 ? 'doubly diminished' : 'doubly augmented';
+  const abbr: Record<string, string> = { perfect: 'P', major: 'M', minor: 'm', diminished: 'd', augmented: 'A', 'doubly diminished': 'dd', 'doubly augmented': 'AA' };
+  const name = degree === 1 && quality === 'perfect' ? 'unison' : `${quality} ${DEGREE_NAMES[degree - 1]}`;
+  return { name, short: `${abbr[quality]}${degree}`, semitones };
+}

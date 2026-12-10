@@ -1,5 +1,7 @@
 'use client';
 
+import { useShell } from '../shell';
+
 import { useMemo, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
 import { parseNote, pc } from '@/lib/theory/notes';
@@ -132,6 +134,7 @@ function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string,
 }
 
 function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
+  const { revealNeck } = useShell();
   const { dispatch } = useWorkbench();
   const plan = p.plan;
   if (!plan) {
@@ -150,6 +153,7 @@ function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
 
   const show = (it: PlanItem) => {
     if (!it.show) return;
+    revealNeck();
     if (it.show.chord) {
       const c = parseChordSymbol(it.show.chord);
       if (c) dispatch({ type: 'set', patch: { view: 'chords', rootPc: pc(c.root), chordQuality: c.quality.id, voicingId: null, range: null, caption: it.title, coachNotes: null } });

@@ -8,6 +8,7 @@ import { Explorer } from './explore/Explorer';
 import { ListenPanel } from './listen/ListenPanel';
 import { PracticePanel } from './practice/PracticePanel';
 import { IconCalendar, IconClose, IconCoach, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
+import { ShellProvider } from './shell';
 import { WorkbenchProvider, useWorkbench } from './state';
 
 type Tab = 'explore' | 'coach' | 'listen' | 'practice';
@@ -71,10 +72,14 @@ function Shell() {
     setPrefill((p) => ({ text: 'Make me a one-week practice plan, about 20 minutes a day, for ', n: (p?.n ?? 0) + 1 }));
   }, [openPanel]);
 
-  // Coach directives that change the neck should be visible on phones too.
+  // Anything that changes the neck from a side panel must bring the neck into view on phones.
+  const showNeck = useCallback(() => {
+    if (!window.matchMedia('(min-width: 1024px)').matches) setTab('explore');
+  }, []);
   const onHeard = useCallback((h: string | undefined) => setHeard(h), []);
 
   return (
+    <ShellProvider showNeck={showNeck}>
     <div className="app" data-wide={wide || undefined}>
       <a className="skip" href="#main">Skip to the fretboard</a>
       <Header onSettings={() => setSettingsOpen(true)} />
@@ -104,6 +109,7 @@ function Shell() {
       {!wide && <BottomNav tab={tab} setTab={setTab} />}
       {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
     </div>
+    </ShellProvider>
   );
 }
 
@@ -190,11 +196,11 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <>
           <fieldset className="field">
-            <legend className="field__label">Spell black keys as</legend>
+            <legend className="field__label">Accidentals</legend>
             <div className="seg" role="radiogroup">
               {(['flats', 'sharps'] as const).map((a) => (
                 <button key={a} role="radio" aria-checked={state.accidentals === a} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { accidentals: a } })}>
-                  {a === 'flats' ? 'Flats (B♭)' : 'Sharps (A♯)'}
+                  {a === 'flats' ? 'Flats (B♭, E♭)' : 'Sharps (A♯, D♯)'}
                 </button>
               ))}
             </div>
@@ -209,16 +215,6 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
               ))}
             </select>
           </label>
-          <fieldset className="field">
-            <legend className="field__label">Theme</legend>
-            <div className="seg" role="radiogroup">
-              {(['system', 'light', 'dark'] as const).map((t) => (
-                <button key={t} role="radio" aria-checked={state.theme === t} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { theme: t } })}>
-                  {t === 'system' ? 'Match device' : t === 'light' ? 'Light' : 'Dark'}
-                </button>
-              ))}
-            </div>
-          </fieldset>
         </>
       )}
     </div>

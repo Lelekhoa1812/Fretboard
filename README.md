@@ -18,10 +18,13 @@ Live: https://fretboard-ten.vercel.app
 
 `app/api/coach/route.ts` streams an AI SDK 7 agent (`lib/agent/coach.ts`) through FreeRouter, an OpenAI-compatible gateway.
 
-- **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`. Display tools return directives that the browser applies once per tool call.
+- **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `fretboard_notes`, `interval`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`. Display tools return directives that the browser applies once per tool call. `show_on_fretboard` only accepts fingerings the voicing engine produces, and `set_instrument` changes the instrument for the rest of the same answer.
 - **No keyword routing.** The model decides which tools to call from the instructions in `lib/agent/instructions.ts`; nothing parses the user's words.
-- **Model chain** (`lib/agent/models.ts`): a fallback model that tries each model in order and fails over before the first token arrives (15 s per attempt). The default order comes from the live eval and measured latency; override it with `COACH_MODELS`.
-- **Limits.** Six steps, 1,400 output tokens, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 40 messages of history, and a per-instance rate limit (`COACH_RATE_PER_MINUTE`, default 20).
+- **Model chain** (`lib/agent/models.ts`): a fallback model that tries each model in order and fails over before the first content arrives (15 s per attempt). An empty response counts as a failure. The default order comes from the live eval and measured latency; override it with `COACH_MODELS`.
+- **Circuit breaker** (`lib/agent/health.ts`): a model that times out, rate-limits or returns a server error cools down for 20 s, doubling up to 5 minutes and honouring `Retry-After`, so other requests try healthy models first. Errors caused by one request (a 400) do not count.
+- **Concurrency gate** (`lib/server/gate.ts`): at most `COACH_MAX_CONCURRENT` runs (default 6) stream at once per instance, with up to `COACH_MAX_QUEUE` (24) waiting for at most `COACH_QUEUE_WAIT_MS` (25 s). Beyond that the route answers 503 with `Retry-After`, and the client counts down before it lets you retry.
+- **Context.** The system instructions never change; what is on screen goes in a `<workspace>` data block before your latest message. Old tool traffic and reasoning are pruned from the history.
+- **Limits.** Six steps (the last one must write the answer), 3,000 output tokens per step, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 96 KB request bodies, 40 messages of history, and a per-instance rate limit (`COACH_RATE_PER_MINUTE`, default 20).
 
 ## Running it
 
@@ -54,7 +57,7 @@ npm test
 
 Unit tests cover spelling, chord and scale construction, diatonic harmony, related keys, chord identification, voicing validity on every quality and root, and the pitch and chord detectors on synthetic audio.
 
-The live eval sends 14 tasks to the real coach and checks tool calls and answers deterministically. It needs the `.env` above:
+The live eval sends 19 tasks (including a follow-up turn, a Spanish question, drop D and two injection attempts) to the real coach and checks tool calls and answers deterministically. It needs the `.env` above:
 
 ```bash
 LIVE=1 npx vitest run tests/live/coach.live.test.ts

@@ -2,7 +2,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
 import { INSTRUMENTS, getTuning } from '../theory/instruments';
-import { noteId, parseNote, pc } from '../theory/notes';
+import { intervalBetween, mod12, noteFromPc, noteId, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { findVoicings, type Voicing } from '../theory/voicings';
 import type { Workspace } from './context';
@@ -43,15 +43,17 @@ const chordFacts = (c: Chord) => ({
 
 export const voicingSummary = (v: Voicing) => ({
   id: v.id,
-  frets: v.id,
   baseFret: v.baseFret,
   bassInterval: v.bassInterval,
   tags: v.tags,
   notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
 });
 
-export function buildTools(workspace: Workspace) {
-  const currentTuning = () => getTuning(workspace.instrument, workspace.tuning);
+export function buildTools(initial: Workspace) {
+  // One run's view of the workspace. set_instrument updates it, so later tool
+  // calls in the same answer use the new instrument.
+  const ws = { ...initial };
+  const currentTuning = () => getTuning(ws.instrument, ws.tuning);
 
   return {
     lookup_chord: tool({
@@ -118,7 +120,7 @@ export function buildTools(workspace: Workspace) {
         const b = bass ? parseNote(bass) : null;
         const matches = identifyChord(
           parsed.map((n) => pc(n!)),
-          { bassPc: b ? pc(b) : undefined, pref: workspace.accidentals },
+          { bassPc: b ? pc(b) : undefined, pref: ws.accidentals },
         );
         return {
           candidates: matches.slice(0, 4).map((m) => ({ symbol: m.chord.symbol, written: m.chord.label, name: m.chord.name, fit: Number(m.score.toFixed(2)) })),
@@ -147,6 +149,43 @@ export function buildTools(workspace: Workspace) {
       },
     }),
 
+    fretboard_notes: tool({
+      description:
+        "Note names at each fret of one or all strings on the user's current instrument and tuning. Use it for questions such as which notes are on a string, where a note sits, or what a capo changes.",
+      inputSchema: z.object({
+        string: z.number().int().min(1).max(6).optional().describe('String number counted from the highest-pitched string = 1, as players say it. Omit for all strings.'),
+        fromFret: z.number().int().min(0).max(24).default(0),
+        toFret: z.number().int().min(0).max(24).default(12),
+      }),
+      execute: async ({ string, fromFret, toFret }) => {
+        const t = currentTuning();
+        const n = t.strings.length;
+        if (string && string > n) return { error: `${t.name} has ${n} strings.` };
+        const [a, b] = fromFret <= toFret ? [fromFret, toFret] : [toFret, fromFret];
+        const indices = string ? [n - string] : t.strings.map((_, i) => n - 1 - i);
+        return {
+          tuning: t.name,
+          strings: indices.map((i) => ({
+            string: n - i,
+            open: noteId(noteFromPc(mod12(t.strings[i]), ws.accidentals)),
+            frets: Array.from({ length: b - a + 1 }, (_, k) => `${a + k}:${noteId(noteFromPc(mod12(t.strings[i] + a + k), ws.accidentals))}`).join(' '),
+          })),
+        };
+      },
+    }),
+
+    interval: tool({
+      description: 'The spelled interval from one note up to another (C to E♭ = minor third, C to D♯ = augmented second), with its size in semitones.',
+      inputSchema: z.object({ from: z.string().min(1).max(4), to: z.string().min(1).max(4) }),
+      execute: async ({ from, to }) => {
+        const a = rootOrError(from);
+        if ('error' in a) return a;
+        const b = rootOrError(to);
+        if ('error' in b) return b;
+        return { from: noteId(a), to: noteId(b), ...intervalBetween(a, b) };
+      },
+    }),
+
     show_on_fretboard: tool({
       description:
         "Put ONE thing on the user's fretboard: a chord (optionally a specific voicing id), a scale, or a set of notes, optionally within a fret range. The result includes the exact notes, so you do not need a separate lookup. To offer several chords to compare, use show_chord_options instead.",
@@ -171,6 +210,9 @@ export function buildTools(workspace: Workspace) {
           }
           if (input.voicingId && input.voicingId.split('-').length !== currentTuning().strings.length) {
             return { error: `voicingId must list ${currentTuning().strings.length} strings for the current instrument.` };
+          }
+          if (input.voicingId && !findVoicings(c, currentTuning(), { limit: 400, maxFret: 24 }).some((v) => v.id === input.voicingId)) {
+            return { error: `"${input.voicingId}" is not a fingering of ${c.symbol} on ${currentTuning().name}. Use an id from chord_voicings, or leave voicingId out.` };
           }
           return {
             applied: true,
@@ -250,7 +292,8 @@ export function buildTools(workspace: Workspace) {
     }),
 
     set_instrument: tool({
-      description: 'Switch the instrument and/or tuning shown on the fretboard.',
+      description:
+        'Switch the instrument and/or tuning shown on the fretboard. Call it on its own, before any other tool that depends on the instrument, so their results use the new one.',
       inputSchema: z.object({
         instrument: z.enum(instrumentIds),
         tuning: z.string().max(20).optional().describe(
@@ -259,7 +302,10 @@ export function buildTools(workspace: Workspace) {
       }),
       execute: async ({ instrument, tuning }) => {
         const inst = INSTRUMENTS.find((i) => i.id === instrument)!;
-        const t = inst.tunings.find((x) => x.id === tuning) ?? inst.tunings[0];
+        const t = tuning ? inst.tunings.find((x) => x.id === tuning) : inst.tunings[0];
+        if (!t) return { error: `${inst.name} has no tuning "${tuning}". Available: ${inst.tunings.map((x) => `${x.id} (${x.name})`).join(', ')}.` };
+        ws.instrument = inst.id;
+        ws.tuning = t.id;
         return { applied: true, instrument: inst.id, tuning: t.id, tuningName: t.name };
       },
     }),
@@ -281,7 +327,7 @@ export function buildTools(workspace: Workspace) {
                   z.object({
                     title: z.string().max(80),
                     minutes: z.number().int().min(1).max(120),
-                    detail: z.string().max(300),
+                    detail: z.string().max(160),
                     show: z
                       .object({ chord: z.string().max(24).optional(), root: z.string().max(4).optional(), scale: z.enum(scaleIds).optional() })
                       .optional()
@@ -289,16 +335,17 @@ export function buildTools(workspace: Workspace) {
                   }),
                 )
                 .min(1)
-                .max(8),
+                .max(4),
             }),
           )
           .min(1)
-          .max(14),
+          .max(7),
       }),
       execute: async (plan) => {
         const bad = plan.days.flatMap((d) => d.items).filter((i) => i.show?.chord && !parseChordSymbol(i.show.chord));
         if (bad.length) return { error: `Unreadable chord symbols in plan: ${bad.map((b) => b.show!.chord).join(', ')}` };
-        return { applied: true, plan };
+        // The client reads the plan from the call's input; echoing it back would double it in the history.
+        return { applied: true, title: plan.title, days: plan.days.length, items: plan.days.reduce((a, d) => a + d.items.length, 0) };
       },
     }),
   };

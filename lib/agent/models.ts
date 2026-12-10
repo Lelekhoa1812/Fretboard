@@ -5,6 +5,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
+import { isTransient, orderByHealth, recordFailure, recordSuccess, retryAfterMs } from './health';
 
 /**
  * FreeRouter is an OpenAI-compatible gateway. Free-tier upstreams come and go
@@ -47,19 +48,31 @@ export interface FallbackEvents {
   onModelSelected?: (modelId: string) => void;
 }
 
-const CONTENT_PARTS = new Set<LanguageModelV4StreamPart['type']>([
-  'text-delta',
-  'reasoning-delta',
-  'tool-input-start',
-  'finish',
-]);
+// A model has committed once it produces something the user or the agent loop
+// can use. A bare `finish` with nothing before it is an empty answer, which
+// free upstreams sometimes return with HTTP 200; that moves to the next model.
+const CONTENT_PARTS = new Set<LanguageModelV4StreamPart['type']>(['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-call']);
+
+class EmptyResponseError extends Error {
+  constructor() {
+    super('empty response');
+    this.name = 'EmptyResponseError';
+  }
+}
+
+function noteFailure(modelId: string, err: unknown) {
+  if (err instanceof EmptyResponseError || isTransient(err)) recordFailure(modelId, { retryAfterMs: retryAfterMs(err) });
+}
 
 export function fallbackModel(
   modelIds: string[],
-  opts: { firstContentMs?: number } & FallbackEvents = {},
+  opts: { firstContentMs?: number; resolve?: (id: string) => LanguageModelV4 } & FallbackEvents = {},
 ): LanguageModelV4 {
-  const provider = freeRouter();
-  const models = modelIds.map((id) => provider.chatModel(id));
+  const resolve = opts.resolve ?? ((p) => (id: string) => p.chatModel(id))(freeRouter());
+  const byId = new Map(modelIds.map((id) => [id, resolve(id)]));
+  // Recomputed for every call (every agent step), so a model that just failed
+  // for another visitor is skipped rather than costing this one a timeout.
+  const ordered = () => orderByHealth(modelIds).map((id) => byId.get(id)!);
   const firstContentMs = opts.firstContentMs ?? 15_000;
 
   return {
@@ -70,14 +83,19 @@ export function fallbackModel(
 
     async doGenerate(options: LanguageModelV4CallOptions) {
       let lastError: unknown;
-      for (const m of models) {
+      for (const m of ordered()) {
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
+        const t0 = Date.now();
         try {
           const result = await m.doGenerate(options);
+          if (!result.content.length) throw new EmptyResponseError();
+          recordSuccess(m.modelId, Date.now() - t0);
           opts.onModelSelected?.(m.modelId);
           return result;
         } catch (err) {
+          if (options.abortSignal?.aborted) throw err;
           lastError = err;
+          noteFailure(m.modelId, err);
           opts.onAttemptFailed?.(m.modelId, describe(err));
         }
       }
@@ -86,11 +104,13 @@ export function fallbackModel(
 
     async doStream(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
       let lastError: unknown;
-      for (const m of models) {
+      for (const m of ordered()) {
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
+        const t0 = Date.now();
         const attempt = new AbortController();
         const onOuterAbort = () => attempt.abort(options.abortSignal?.reason);
         options.abortSignal?.addEventListener('abort', onOuterAbort, { once: true });
+        const detach = () => options.abortSignal?.removeEventListener('abort', onOuterAbort);
         try {
           const result = await withTimeout(
             m.doStream({ ...options, abortSignal: attempt.signal }),
@@ -99,12 +119,14 @@ export function fallbackModel(
           );
           const reader = result.stream.getReader();
           const buffered: LanguageModelV4StreamPart[] = [];
-          // Read until the model produces real content or fails.
+          // Read until the model produces real content or fails, within one overall deadline.
+          const deadline = Date.now() + firstContentMs;
           for (;;) {
-            const next = await withTimeout(reader.read(), firstContentMs, attempt);
-            if (next.done) throw new Error('stream ended without content');
+            const next = await withTimeout(reader.read(), Math.max(1, deadline - Date.now()), attempt);
+            if (next.done) throw new EmptyResponseError();
             const part = next.value;
             if (part.type === 'error') throw part.error;
+            if (part.type === 'finish') throw new EmptyResponseError();
             if (part.type === 'response-metadata') {
               buffered.push({ ...part, modelId: m.modelId });
               continue;
@@ -112,27 +134,42 @@ export function fallbackModel(
             buffered.push(part);
             if (CONTENT_PARTS.has(part.type)) break;
           }
+          recordSuccess(m.modelId, Date.now() - t0);
           opts.onModelSelected?.(m.modelId);
           const stream = new ReadableStream<LanguageModelV4StreamPart>({
             start(controller) {
               for (const p of buffered) controller.enqueue(p);
             },
             async pull(controller) {
-              const { done, value } = await reader.read();
-              if (done) controller.close();
-              else controller.enqueue(value);
+              try {
+                const { done, value } = await reader.read();
+                if (done) {
+                  detach();
+                  controller.close();
+                  return;
+                }
+                // A model that fails after it has started is still unhealthy.
+                if (value.type === 'error' && isTransient(value.error)) recordFailure(m.modelId, { retryAfterMs: retryAfterMs(value.error) });
+                controller.enqueue(value);
+              } catch (err) {
+                detach();
+                if (!options.abortSignal?.aborted && isTransient(err)) recordFailure(m.modelId, { retryAfterMs: retryAfterMs(err) });
+                controller.error(err);
+              }
             },
             cancel(reason) {
+              detach();
               attempt.abort(reason);
               return reader.cancel(reason);
             },
           });
           return { ...result, stream };
         } catch (err) {
-          options.abortSignal?.removeEventListener('abort', onOuterAbort);
+          detach();
           if (options.abortSignal?.aborted) throw err;
           attempt.abort();
           lastError = err;
+          noteFailure(m.modelId, err);
           opts.onAttemptFailed?.(m.modelId, describe(err));
         }
       }

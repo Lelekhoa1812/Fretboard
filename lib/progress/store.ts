@@ -227,7 +227,8 @@ export function coachSummary(p: ProgressData) {
     .reverse()
     .filter((e) => e.type !== 'coach')
     .slice(0, 6)
-    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type));
+    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type))
+    .map((s) => s.slice(0, 80));
   return {
     level: p.level ?? undefined,
     streakDays: streak(p),

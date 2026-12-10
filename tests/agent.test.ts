@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { streamText } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { fallbackModel } from '@/lib/agent/models';
+import { orderByHealth, resetHealth } from '@/lib/agent/health';
+import { buildTools } from '@/lib/agent/tools';
+import { prepareMessages } from '@/lib/agent/coach';
+import { intervalBetween, parseNote } from '@/lib/theory/notes';
+
+const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+const stream = (parts: LanguageModelV4StreamPart[]) =>
+  new ReadableStream<LanguageModelV4StreamPart>({
+    start(c) {
+      for (const p of parts) c.enqueue(p);
+      c.close();
+    },
+  });
+const textParts = (t: string): LanguageModelV4StreamPart[] => [
+  { type: 'stream-start', warnings: [] },
+  { type: 'text-start', id: '1' },
+  { type: 'text-delta', id: '1', delta: t },
+  { type: 'text-end', id: '1' },
+  { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage } as LanguageModelV4StreamPart,
+];
+const model = (id: string, impl: () => Promise<{ stream: ReadableStream<LanguageModelV4StreamPart> }>) => new MockLanguageModelV4({ modelId: id, doStream: impl as never });
+const failing = (status: number) => async () => {
+  throw Object.assign(new Error(`HTTP ${status}`), { statusCode: status });
+};
+
+async function run(models: Record<string, MockLanguageModelV4>, order: string[]) {
+  const served: string[] = [];
+  const failed: string[] = [];
+  const m = fallbackModel(order, {
+    resolve: (id) => models[id],
+    firstContentMs: 500,
+    onModelSelected: (id) => served.push(id),
+    onAttemptFailed: (id) => failed.push(id),
+  });
+  const r = streamText({ model: m, prompt: 'hi', maxRetries: 0 });
+  return { text: await r.text, served, failed };
+}
+
+describe('fallback model', () => {
+  beforeEach(() => resetHealth());
+
+  it('moves to the next model when one fails before content, and cools the failed one', async () => {
+    const out = await run({ a: model('a', failing(503)), b: model('b', async () => ({ stream: stream(textParts('ok')) })) }, ['a', 'b']);
+    expect(out).toMatchObject({ text: 'ok', served: ['b'], failed: ['a'] });
+    expect(orderByHealth(['a', 'b'])).toEqual(['b', 'a']);
+  });
+
+  it('treats an empty 200 response as a failure', async () => {
+    const empty = model('a', async () => ({ stream: stream([{ type: 'stream-start', warnings: [] }, { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage } as LanguageModelV4StreamPart]) }));
+    const out = await run({ a: empty, b: model('b', async () => ({ stream: stream(textParts('real')) })) }, ['a', 'b']);
+    expect(out.text).toBe('real');
+    expect(out.failed).toEqual(['a']);
+  });
+
+  it('does not cool a model for a request-specific 400', async () => {
+    const out = await run({ a: model('a', failing(400)), b: model('b', async () => ({ stream: stream(textParts('ok')) })) }, ['a', 'b']);
+    expect(out.text).toBe('ok');
+    expect(orderByHealth(['a', 'b'])).toEqual(['a', 'b']);
+  });
+
+  it('times out a model that never produces content', async () => {
+    const hang = model('a', async () => ({ stream: new ReadableStream<LanguageModelV4StreamPart>({ start: (c) => c.enqueue({ type: 'stream-start', warnings: [] }) }) }));
+    const out = await run({ a: hang, b: model('b', async () => ({ stream: stream(textParts('late but fine')) })) }, ['a', 'b']);
+    expect(out.text).toBe('late but fine');
+  });
+});
+
+describe('coach tools', () => {
+  const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+  const exec = (t: any, input: any) => t.execute(input, { toolCallId: 't', messages: [] });
+
+  it('rejects a fingering the engine did not produce', async () => {
+    const tools = buildTools(ws);
+    expect(await exec(tools.show_on_fretboard, { kind: 'chord', chord: 'Bm', voicingId: 'x-0-0-0-0-0' })).toHaveProperty('error');
+    expect(await exec(tools.show_on_fretboard, { kind: 'chord', chord: 'Bm', voicingId: 'x-2-4-4-3-2' })).toHaveProperty('applied', true);
+  });
+
+  it('set_instrument changes the instrument for later calls in the same run', async () => {
+    const tools = buildTools(ws);
+    await exec(tools.set_instrument, { instrument: 'ukulele' });
+    const out = await exec(tools.show_on_fretboard, { kind: 'chord', chord: 'G' });
+    expect(out.voicings[0].id.split('-')).toHaveLength(4);
+  });
+
+  it('refuses an unknown tuning instead of silently using standard', async () => {
+    expect(await exec(buildTools(ws).set_instrument, { instrument: 'guitar', tuning: 'drop-d' })).toHaveProperty('error');
+    expect(await exec(buildTools(ws).set_instrument, { instrument: 'guitar', tuning: 'dropD' })).toMatchObject({ tuning: 'dropD' });
+  });
+
+  it('reads notes off a string', async () => {
+    const out = await exec(buildTools(ws).fretboard_notes, { string: 6, fromFret: 0, toFret: 5 });
+    expect(out.strings[0].frets).toBe('0:E 1:F 2:Gb 3:G 4:Ab 5:A');
+  });
+
+  it('names intervals by spelling', () => {
+    const iv = (a: string, b: string) => intervalBetween(parseNote(a)!, parseNote(b)!).name;
+    expect(iv('C', 'Eb')).toBe('minor third');
+    expect(iv('C', 'D#')).toBe('augmented second');
+    expect(iv('F#', 'C')).toBe('diminished fifth');
+    expect(iv('A', 'A')).toBe('unison');
+  });
+});
+
+describe('coach history', () => {
+  it('drops incomplete tool calls and puts the workspace before the latest user turn', async () => {
+    const out = await prepareMessages(
+      [
+        { id: 'a0', role: 'assistant', parts: [{ type: 'text', text: 'stray' }] },
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'show C' }] },
+        { id: 'a1', role: 'assistant', parts: [{ type: 'tool-show_on_fretboard', toolCallId: 'c1', state: 'input-available', input: { kind: 'chord', chord: 'C' } } as never] },
+        { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'and G?' }] },
+      ],
+      { instrument: 'guitar', tuning: 'standard', accidentals: 'flats', view: 'chords' },
+    );
+    expect(out[0].role).toBe('user');
+    expect(JSON.stringify(out)).not.toContain('stray');
+    expect(JSON.stringify(out)).not.toContain('tool-call');
+    const last = out.length - 1;
+    expect(String(out[last - 1].content)).toContain('<workspace>');
+    expect(JSON.stringify(out[last].content)).toContain('and G?');
+  });
+});
+
+describe('power chord voicings', () => {
+  it('offers the compact drop-D shape and the movable two-string shape', async () => {
+    const { findVoicings } = await import('@/lib/theory/voicings');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const dropD = findVoicings(parseChordSymbol('D5')!, getTuning('guitar', 'dropD'), { limit: 6 }).map((v) => v.id);
+    expect(dropD).toContain('0-0-0-x-x-x');
+    const std = findVoicings(parseChordSymbol('G5')!, getTuning('guitar', 'standard'), { limit: 6 }).map((v) => v.id);
+    expect(std.some((id) => id.startsWith('3-5-5') || id.startsWith('3-5-x'))).toBe(true);
+  });
+});

@@ -27,7 +27,7 @@ export const viewport: Viewport = {
 };
 
 // Applies the saved theme before first paint so there is no flash.
-const themeScript = `try{var s=JSON.parse(localStorage.getItem('fretboard.workbench.v2')||'{}');if(s.theme==='light'||s.theme==='dark')document.documentElement.setAttribute('data-theme',s.theme)}catch(e){}`;
+const themeScript = `document.documentElement.classList.add('no-transition');try{var s=JSON.parse(localStorage.getItem('fretboard.workbench.v2')||'{}');if(s.theme==='light'||s.theme==='dark')document.documentElement.setAttribute('data-theme',s.theme)}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

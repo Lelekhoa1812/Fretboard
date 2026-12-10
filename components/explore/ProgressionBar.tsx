@@ -1,5 +1,8 @@
 'use client';
 
+import { useShell } from '../shell';
+import { typeset } from '../Typeset';
+
 import { useEffect, useRef, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
@@ -14,6 +17,7 @@ import { useWorkbench } from '../state';
  * close to the previous one, so the hand moves as little as possible.
  */
 export function ProgressionBar() {
+  const { toast } = useShell();
   const { state, dispatch } = useWorkbench();
   const [playing, setPlaying] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -77,16 +81,38 @@ export function ProgressionBar() {
           {prog.title}
           {prog.key && <span className="prog__key"> in {prog.key}</span>}
         </h2>
-        <button className="icon-btn" aria-label="Remove progression" onClick={() => { setPlaying(false); dispatch({ type: 'set', patch: { progression: null, caption: null } }); }}>
+        <button
+          className="icon-btn"
+          aria-label="Remove progression"
+          onClick={() => {
+            setPlaying(false);
+            const before = prog;
+            dispatch({ type: 'set', patch: { progression: null, caption: null } });
+            toast('Progression removed', { label: 'Undo', run: () => dispatch({ type: 'set', patch: { progression: before } }) });
+          }}
+        >
           <IconClose />
         </button>
       </div>
       <ol className="prog__chords">
         {prog.chords.map((c, i) => (
-          <li key={`${c}${i}`}>
+          <li key={`${c}${i}`} className="prog__item">
             <button className="prog__chord" aria-current={state.progressionIndex === i && state.caption?.startsWith(prog.title) ? 'step' : undefined} onClick={() => select(i, true)}>
-              {parseChordSymbol(c)?.label ?? c}
+              {typeset(parseChordSymbol(c)?.label ?? c)}
             </button>
+            {prog.chords.length > 1 && (
+              <button
+                className="prog__drop"
+                aria-label={`Remove ${parseChordSymbol(c)?.label ?? c} (chord ${i + 1})`}
+                onClick={() => {
+                  setPlaying(false);
+                  const chords = prog.chords.filter((_, j) => j !== i);
+                  dispatch({ type: 'set', patch: { progression: { ...prog, chords }, progressionIndex: Math.min(state.progressionIndex, chords.length - 1) } });
+                }}
+              >
+                <IconClose width={12} height={12} />
+              </button>
+            )}
           </li>
         ))}
       </ol>

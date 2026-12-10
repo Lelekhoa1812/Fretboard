@@ -1,18 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHORD_QUALITIES, parseChordSymbol } from '@/lib/theory/chords';
 import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
 import { noteFromPc, noteLabel, pc as pcOf } from '@/lib/theory/notes';
 import { SCALE_TYPES } from '@/lib/theory/scales';
 import type { Voicing } from '@/lib/theory/voicings';
 import { computeDisplay, degreeName, keyChords, typesetInterval, type Display } from '@/lib/display';
+import { scaleOnPc, SCALE_BY_ID } from '@/lib/theory/scales';
 import { strum } from '@/lib/audio/synth';
 import { logEvent } from '@/lib/progress/store';
 import { Fretboard } from '../Fretboard';
 import { IconPlay, IconPlus, IconReset } from '../icons';
 import { useWorkbench, type View } from '../state';
 import { ProgressionBar } from './ProgressionBar';
+import { useShell } from '../shell';
+import { Acc, typeset } from '../Typeset';
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'chords', label: 'Chords' },
@@ -47,12 +50,11 @@ export function Explorer() {
   return (
     <section className="explorer" aria-labelledby="focus-title">
       <div className="explorer__bar">
-        <div className="seg" role="tablist" aria-label="What to explore">
+        <div className="seg" role="group" aria-label="What to explore">
           {VIEWS.map((v) => (
             <button
               key={v.id}
-              role="tab"
-              aria-selected={state.view === v.id}
+              aria-pressed={state.view === v.id}
               className="seg__item"
               onClick={() => dispatch({ type: 'view', view: v.id })}
             >
@@ -67,7 +69,7 @@ export function Explorer() {
 
       <Pickers display={display} />
 
-      <div className="neck-wrap" data-orientation={orientation}>
+      <NeckWrap orientation={orientation}>
         <Fretboard
           display={display}
           orientation={orientation}
@@ -78,7 +80,7 @@ export function Explorer() {
             strum([tuning.strings[s] + f], { gapMs: 0 });
           }}
         />
-      </div>
+      </NeckWrap>
 
       {state.view === 'chords' && display.voicings && <Voicings display={display} />}
       {state.view === 'keys' && <KeyTable />}
@@ -91,9 +93,9 @@ export function Explorer() {
 function LabelToggle() {
   const { state, dispatch } = useWorkbench();
   return (
-    <div className="seg seg--quiet" role="radiogroup" aria-label="Label note-heads with">
+    <div className="seg seg--quiet" role="group" aria-label="Label note-heads with">
       {(['notes', 'intervals'] as const).map((l) => (
-        <button key={l} role="radio" aria-checked={state.labels === l} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { labels: l } })}>
+        <button key={l} aria-pressed={state.labels === l} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { labels: l } })}>
           {l === 'notes' ? 'Names' : 'Degrees'}
         </button>
       ))}
@@ -108,8 +110,13 @@ function TitleBlock({ display }: { display: Display }) {
     <header className="title">
       <div className="title__main">
         <h1 id="focus-title" className="title__name">
-          {display.symbol ? <span className="title__symbol">{display.symbol}</span> : null}
-          <span className={display.symbol ? 'title__long' : 'title__symbol'}>{display.title}</span>
+          {display.symbol ? (
+            <>
+              <span className="title__symbol">{typeset(display.symbol)}</span>
+              <span className="sr-only">, </span>
+            </>
+          ) : null}
+          <span className={display.symbol ? 'title__long' : 'title__symbol'}>{typeset(display.title)}</span>
         </h1>
         <p className="title__sub">
           {display.subtitle}
@@ -120,12 +127,12 @@ function TitleBlock({ display }: { display: Display }) {
           )}
         </p>
       </div>
-      {display.legend.length > 0 && (
+      {(
         <ol className="legend" aria-label="Notes and degrees">
           {display.legend.map((l, i) => (
             <li key={i} className={`legend__item legend__item--${l.role}`}>
               {l.interval && <span className="legend__deg" aria-hidden>{typesetInterval(l.interval)}</span>}
-              <span className="legend__note">{l.label}</span>
+              <span className="legend__note">{typeset(l.label)}</span>
               {l.interval && <span className="sr-only">, {degreeName(l.interval)}</span>}
             </li>
           ))}
@@ -150,12 +157,16 @@ function Pickers({ display }: { display: Display }) {
   const { state, dispatch } = useWorkbench();
   const roots = Array.from({ length: 12 }, (_, i) => i);
   const rootLabel = (p: number) => {
-    if (display.chord && p === display.chord.tones[0].pc) return noteLabel(display.chord.root);
+    if (p === state.rootPc && display.chord && p === display.chord.tones[0].pc) return noteLabel(display.chord.root);
+    if (p === state.rootPc && (state.view === 'scales' || state.view === 'keys')) {
+      const t = SCALE_BY_ID.get(state.view === 'keys' ? state.keyScale : state.scaleType);
+      if (t) return noteLabel(scaleOnPc(p, t, state.accidentals).root);
+    }
     return noteLabel(noteFromPc(p, state.accidentals));
   };
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
   const frets = Math.min(state.frets, inst.maxFrets);
-  const positions = [[0, 4], [2, 6], [4, 8], [5, 9], [7, 11], [9, 13], [12, 16]].filter(([a]) => a < frets) as [number, number][];
+  const positions = [[0, 4], [2, 6], [4, 8], [5, 9], [7, 11], [9, 13], [12, 16]].filter(([, b]) => b <= frets) as [number, number][];
 
   if (state.view === 'notes') {
     return (
@@ -164,7 +175,7 @@ function Pickers({ display }: { display: Display }) {
           <legend className="pickers__label">Notes</legend>
           {roots.map((p) => (
             <button key={p} className="root" aria-pressed={state.notePcs.includes(p)} onClick={() => dispatch({ type: 'toggleNote', pc: p })}>
-              {noteLabel(noteFromPc(p, state.accidentals))}
+              <Acc>{noteLabel(noteFromPc(p, state.accidentals))}</Acc>
             </button>
           ))}
         </fieldset>
@@ -178,7 +189,7 @@ function Pickers({ display }: { display: Display }) {
         <legend className="pickers__label">{state.view === 'keys' ? 'Tonic' : 'Root'}</legend>
         {roots.map((p) => (
           <button key={p} className="root" aria-pressed={state.rootPc === p} onClick={() => dispatch({ type: 'root', pc: p })}>
-            {rootLabel(p)}
+            <Acc>{rootLabel(p)}</Acc>
           </button>
         ))}
       </fieldset>
@@ -234,17 +245,19 @@ function Pickers({ display }: { display: Display }) {
             <span>Seventh chords</span>
           </label>
         )}
-        {state.view !== 'keys' && !state.voicingId && (
+        {state.view !== 'keys' && (
           <label className="field">
             <span className="field__label">Hand position</span>
             <select
               className="select"
-              value={state.range ? state.range.join('-') : 'all'}
+              disabled={!!state.voicingId}
+              value={state.voicingId ? 'shape' : state.range ? state.range.join('-') : 'all'}
               onChange={(e) => {
                 const v = e.target.value;
                 dispatch({ type: 'set', patch: { range: v === 'all' ? null : (v.split('-').map(Number) as [number, number]) } });
               }}
             >
+              {state.voicingId && <option value="shape">Set by the fingering</option>}
               <option value="all">Whole neck</option>
               {positions.map(([a, b]) => (
                 <option key={a} value={`${a}-${b}`}>
@@ -304,7 +317,10 @@ export function ChordBox({ voicing, strings }: { voicing: Voicing; strings: numb
   const top = 18;
   const w = left * 2 + gap * (strings - 1);
   const h = top + rowH * rows + 8;
-  const start = voicing.baseFret <= 2 && voicing.frets.some((f) => f === 0) ? 1 : voicing.baseFret;
+  const fretted = voicing.frets.filter((f): f is number => f !== null && f > 0);
+  const hasOpen = voicing.frets.some((f) => f === 0);
+  // With an open string the diagram must start at the nut; otherwise at the lowest fretted fret.
+  const start = hasOpen || !fretted.length || Math.min(...fretted) <= 2 ? 1 : Math.min(...fretted);
   const showNut = start === 1;
   return (
     <svg viewBox={`0 0 ${w + 12} ${h}`} width={w + 12} height={h} aria-hidden className="box">
@@ -315,12 +331,12 @@ export function ChordBox({ voicing, strings }: { voicing: Voicing; strings: numb
         <line key={s} y1={top} y2={top + rowH * rows} x1={left + s * gap} x2={left + s * gap} className="box__string" />
       ))}
       {!showNut && (
-        <text x={left + gap * (strings - 1) + 6} y={top + rowH * 0.7} className="box__pos">{start}</text>
+        <text x={left + gap * (strings - 1) + 12} y={top + rowH * 0.7} className="box__pos">{start}</text>
       )}
       {voicing.barre && voicing.barre.to - voicing.barre.from >= 1 && (
         <rect
-          x={left + voicing.barre.from * gap - 5}
-          width={(voicing.barre.to - voicing.barre.from) * gap + 10}
+          x={left + voicing.barre.from * gap - 3}
+          width={(voicing.barre.to - voicing.barre.from) * gap + 6}
           y={top + (voicing.barre.fret - start) * rowH + rowH / 2 - 5}
           height={10}
           rx={5}
@@ -341,6 +357,7 @@ export function ChordBox({ voicing, strings }: { voicing: Voicing; strings: numb
 
 function KeyTable() {
   const { state, dispatch } = useWorkbench();
+  const { revealNeck, toast } = useShell();
   const chords = keyChords(state);
   if (!chords.length) return null;
   return (
@@ -359,17 +376,18 @@ function KeyTable() {
           {chords.map((d) => (
             <tr key={d.degree}>
               <td className="ktable__roman">{d.roman}</td>
-              <td className="ktable__chord">{d.chord.label}</td>
+              <td className="ktable__chord">{typeset(d.chord.label)}</td>
               <td className="ktable__fn">{d.function}</td>
               <td className="ktable__act">
                 <button
                   className="btn btn--ghost btn--sm"
-                  onClick={() =>
+                  onClick={() => {
                     dispatch({
                       type: 'set',
                       patch: { view: 'chords', rootPc: pcOf(d.chord.root), chordQuality: d.chord.quality.id, voicingId: null, caption: `${d.roman} in ${noteLabel(noteFromPc(state.rootPc, state.accidentals))}`, range: null },
-                    })
-                  }
+                    });
+                    revealNeck();
+                  }}
                 >
                   Show
                 </button>
@@ -378,6 +396,8 @@ function KeyTable() {
                   aria-label={`Add ${d.chord.label} to progression`}
                   onClick={() => {
                     const prev = state.progression;
+                    const n = Math.min(16, (prev?.chords.length ?? 0) + 1);
+                    toast(`Added ${d.chord.label} · ${n} chord${n === 1 ? '' : 's'} in the progression`);
                     dispatch({
                       type: 'set',
                       patch: {
@@ -392,7 +412,7 @@ function KeyTable() {
                     });
                   }}
                 >
-                  <IconPlus width={16} height={16} />
+                  <IconPlus width={16} height={16} /> Add
                 </button>
               </td>
             </tr>
@@ -406,12 +426,13 @@ function KeyTable() {
 function NotesTools({ display }: { display: Display }) {
   const { state, dispatch } = useWorkbench();
   const has = state.notePcs.length + state.tapped.length > 0;
+  if (!has) return null;
   return (
     <section className="notes-tools" aria-live="polite">
       {display.identified && display.identified.length > 0 ? (
         <p className="notes-tools__id">
-          These notes read as <strong>{display.identified[0].label}</strong>
-          {display.identified.length > 1 && <> (or {display.identified.slice(1).map((i) => i.label).join(', ')})</>}.{' '}
+          These notes read as <strong>{typeset(display.identified[0].label)}</strong>
+          {display.identified.length > 1 && <> (or {typeset(display.identified.slice(1).map((i) => i.label).join(', '))})</>}.{' '}
           <button
             className="link"
             onClick={() => {
@@ -423,7 +444,7 @@ function NotesTools({ display }: { display: Display }) {
           </button>
         </p>
       ) : (
-        <p className="notes-tools__hint">Tap frets on the neck to build a shape, or choose note names above. Two or more notes are named as a chord.</p>
+        <p className="notes-tools__hint">Add another note and Fretboard names the chord.</p>
       )}
       {has && (
         <button className="btn btn--ghost btn--sm" onClick={() => dispatch({ type: 'clearNotes' })}>
@@ -440,3 +461,32 @@ function groupBy<T>(xs: T[], key: (x: T) => string): [string, T[]][] {
   return [...m.entries()];
 }
 
+
+/** Scroll container for the horizontal neck that fades its edge while more frets are off-screen. */
+function NeckWrap({ orientation, children }: { orientation: 'horizontal' | 'vertical'; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  const [atEnd, setAtEnd] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => {
+      setOverflow(el.scrollWidth > el.clientWidth + 2);
+      setAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 4);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    el.addEventListener('scroll', check, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', check);
+    };
+  }, []);
+  return (
+    <div ref={ref} className="neck-wrap" data-orientation={orientation} data-overflow={overflow || undefined} data-scrolled-end={atEnd || undefined}>
+      {children}
+    </div>
+  );
+}

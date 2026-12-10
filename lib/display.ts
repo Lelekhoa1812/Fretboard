@@ -10,7 +10,7 @@ import type { WorkbenchState } from '@/components/state';
  * same logic serves the UI, the coach context and the tests.
  */
 
-export type MarkRole = 'root' | 'tone' | 'scale' | 'note';
+export type MarkRole = 'root' | 'tone' | 'scale' | 'note' | 'tapped';
 
 export interface Mark {
   string: number;
@@ -160,21 +160,24 @@ function notesDisplay(s: WorkbenchState, strings: number[], frets: number): Disp
   }));
   for (const p of tappedPositions) {
     if (!marks.some((m) => m.string === p.string && m.fret === p.fret)) {
-      marks.push({ string: p.string, fret: p.fret, role: 'root', label: noteLabel(noteFromPc(p.pc, s.accidentals)) });
+      marks.push({ string: p.string, fret: p.fret, role: 'tapped', label: noteLabel(noteFromPc(p.pc, s.accidentals)) });
     } else {
       const m = marks.find((m) => m.string === p.string && m.fret === p.fret)!;
-      m.role = 'root';
+      m.role = 'tapped';
     }
   }
-  const sorted = [...pcs];
+  // Read the notes from the bass up: tapped positions by pitch, then names picked above.
+  const byPitch = [...tappedPositions].sort((a, b) => a.midi - b.midi).map((p) => p.pc);
+  const sorted = [...new Set([...byPitch, ...s.notePcs])];
+  void pcs;
   const bass = tappedPositions.length ? tappedPositions.reduce((a, b) => (a.midi <= b.midi ? a : b)).pc : undefined;
   const identified = sorted.length >= 2
     ? identifyChord(sorted, { bassPc: bass, pref: s.accidentals }).slice(0, 3).map((m) => ({ symbol: m.chord.symbol, label: m.chord.label, name: m.chord.name }))
     : [];
   const labels = sorted.map((p) => noteLabel(noteFromPc(p, s.accidentals)));
   return {
-    title: labels.length ? labels.join(' · ') : 'Pick notes',
-    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add notes to name a chord' : 'Tap note names or frets to light them up',
+    title: labels.length ? labels.join(' · ') : 'Notes',
+    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add another note to name a chord' : 'Tap frets on the neck or note names below',
     legend: labels.map((l) => ({ label: l, role: 'note' })),
     marks: clip(marks, s.range),
     muted: [],

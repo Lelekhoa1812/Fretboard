@@ -1,26 +1,34 @@
 import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from 'ai';
-import { metric } from '@vercel/functions';
+import { ipAddress, metric } from '@vercel/functions';
 import { z } from 'zod';
 import { runCoach } from '@/lib/agent/coach';
 import { workspaceSchema } from '@/lib/agent/context';
 import { MissingConfigError } from '@/lib/agent/models';
+import { coachGate, GateFullError } from '@/lib/server/gate';
 import { allow } from '@/lib/server/rate-limit';
 
 export const maxDuration = 120;
 
+// Parts are checked loosely here (the SDK validates their shape when it
+// converts them); the byte cap below bounds what any request can cost.
+const partSchema = z
+  .object({ type: z.string().max(60), text: z.string().max(8000).optional() })
+  .passthrough();
+
 const bodySchema = z.object({
   messages: z
-    .array(z.object({ id: z.string().max(100), role: z.enum(['user', 'assistant']), parts: z.array(z.any()).max(60) }).passthrough())
+    .array(z.object({ id: z.string().max(100), role: z.enum(['user', 'assistant']), parts: z.array(partSchema).max(60) }).passthrough())
     .min(1)
     .max(40),
   workspace: workspaceSchema.default({ instrument: 'guitar', tuning: 'standard', accidentals: 'flats', view: 'chords' }),
 });
 
 const MAX_USER_CHARS = 4000;
+const MAX_BODY_BYTES = 96_000;
 
 export async function POST(req: Request) {
   const started = Date.now();
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
   if (!allow(ip)) {
     metric('coach.request', 1, { outcome: 'rate_limited' });
     return Response.json(
@@ -29,9 +37,17 @@ export async function POST(req: Request) {
     );
   }
 
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MAX_BODY_BYTES) {
+    return Response.json({ error: 'This conversation is too long. Start a new one to keep going.' }, { status: 413 });
+  }
   let body: z.infer<typeof bodySchema>;
   try {
-    body = bodySchema.parse(await req.json());
+    const raw = await req.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return Response.json({ error: 'This conversation is too long. Start a new one to keep going.' }, { status: 413 });
+    }
+    body = bodySchema.parse(JSON.parse(raw));
   } catch {
     return Response.json({ error: 'The request was not in the expected format.' }, { status: 400 });
   }
@@ -41,9 +57,37 @@ export async function POST(req: Request) {
     .filter((p) => p.type === 'text')
     .map((p) => p.text ?? '')
     .join('');
-  if (last.role !== 'user' || lastText.length > MAX_USER_CHARS) {
+  if (last.role !== 'user') {
+    return Response.json({ error: 'The last message must come from you.' }, { status: 400 });
+  }
+  if (lastText.length > MAX_USER_CHARS) {
     return Response.json({ error: `Messages are limited to ${MAX_USER_CHARS} characters.` }, { status: 400 });
   }
+
+  // Wait for a slot; the slot is released when the run ends, fails or the client leaves.
+  let release: () => void;
+  try {
+    release = await coachGate.acquire(req.signal);
+  } catch (err) {
+    if (err instanceof GateFullError) {
+      metric('coach.request', 1, { outcome: 'busy' });
+      return Response.json(
+        { error: 'The coach is busy with other players right now. Try again in half a minute.' },
+        { status: 503, headers: { 'Retry-After': '30' } },
+      );
+    }
+    throw err;
+  }
+  const safety = setTimeout(release, (maxDuration + 10) * 1000);
+  const done = () => {
+    clearTimeout(safety);
+    release();
+  };
+  if (req.signal.aborted) {
+    done();
+    return new Response(null, { status: 499 });
+  }
+  req.signal.addEventListener('abort', done, { once: true });
 
   try {
     let model = '';
@@ -54,8 +98,11 @@ export async function POST(req: Request) {
       onEvent: (e) => {
         if (e.type === 'model') model = e.detail;
         if (e.type === 'fallback') console.warn('[coach] fallback', e.detail);
+        // A provider error chunk mid-stream does not end the run, so it does not release the slot.
         if (e.type === 'error') console.error('[coach] error', e.detail);
+        if (e.type === 'abort') done();
         if (e.type === 'end') {
+          done();
           console.info('[coach] end', e.detail);
           metric('coach.latency_ms', Date.now() - started, { model: model || 'none' });
           metric('coach.request', 1, { outcome: 'ok', model: model || 'none' });
@@ -67,6 +114,9 @@ export async function POST(req: Request) {
       stream: toUIMessageStream({
         stream: result.stream,
         originalMessages: body.messages as UIMessage[],
+        sendReasoning: false,
+        // Fires on every ending: finish, abort, timeout and the client cancelling the body.
+        onEnd: () => done(),
         messageMetadata: ({ part }) => {
           if (part.type === 'finish') return { model, ms: Date.now() - started };
           return undefined;
@@ -79,6 +129,7 @@ export async function POST(req: Request) {
       }),
     });
   } catch (err) {
+    done();
     if (err instanceof MissingConfigError) {
       return Response.json({ error: 'The coach is not configured on this server.' }, { status: 503 });
     }

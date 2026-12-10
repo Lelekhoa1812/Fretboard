@@ -1,0 +1,83 @@
+/**
+ * Per-model circuit breaker shared by every request on this instance.
+ *
+ * Free upstreams fail in streaks (quota windows, overloaded providers). When a
+ * model fails, it cools down with exponential backoff, honouring Retry-After
+ * when the gateway sends one, and the chain tries healthy models first. A
+ * cooled model is still tried last, so the coach never refuses to answer just
+ * because every model failed recently.
+ */
+
+interface Health {
+  failures: number;
+  cooldownUntil: number;
+  lastOkMs?: number;
+}
+
+const BASE_COOLDOWN_MS = 20_000;
+const MAX_COOLDOWN_MS = 5 * 60_000;
+const state = new Map<string, Health>();
+
+const get = (id: string): Health => {
+  let h = state.get(id);
+  if (!h) {
+    h = { failures: 0, cooldownUntil: 0 };
+    state.set(id, h);
+  }
+  return h;
+};
+
+/** Healthy models in their configured order, then cooling ones, soonest-available first. */
+export function orderByHealth(ids: string[], now = Date.now()): string[] {
+  const ready = ids.filter((id) => get(id).cooldownUntil <= now);
+  const cooling = ids.filter((id) => get(id).cooldownUntil > now).sort((a, b) => get(a).cooldownUntil - get(b).cooldownUntil);
+  return [...ready, ...cooling];
+}
+
+export function recordSuccess(id: string, firstContentMs: number) {
+  const h = get(id);
+  h.failures = 0;
+  h.cooldownUntil = 0;
+  h.lastOkMs = firstContentMs;
+}
+
+export function recordFailure(id: string, opts: { retryAfterMs?: number } = {}, now = Date.now()) {
+  const h = get(id);
+  // Concurrent requests hitting the same outage count once, so a short blip
+  // does not escalate straight to the maximum cooldown.
+  if (h.cooldownUntil > now) return;
+  h.failures += 1;
+  const backoff = Math.min(MAX_COOLDOWN_MS, BASE_COOLDOWN_MS * 2 ** (h.failures - 1));
+  h.cooldownUntil = now + Math.max(backoff, Math.min(opts.retryAfterMs ?? 0, MAX_COOLDOWN_MS));
+}
+
+/**
+ * Whether an error says something about the model's availability (rate limit,
+ * outage, timeout, network) rather than about this one request (bad input,
+ * context too long, content filter). Only the former should cool a model for
+ * every visitor.
+ */
+export function isTransient(err: unknown): boolean {
+  const s = (err as { statusCode?: number } | null)?.statusCode;
+  return s == null || s === 408 || s === 409 || s === 425 || s === 429 || s >= 500;
+}
+
+/** Retry-After from an AI SDK APICallError, if present. */
+export function retryAfterMs(err: unknown): number | undefined {
+  const headers = (err as { responseHeaders?: Record<string, string> } | null)?.responseHeaders;
+  const raw = headers?.['retry-after'] ?? headers?.['Retry-After'];
+  if (!raw) return undefined;
+  const secs = Number(raw);
+  if (Number.isFinite(secs)) return secs * 1000;
+  const at = Date.parse(raw);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
+export function healthSnapshot(now = Date.now()) {
+  return [...state.entries()].map(([id, h]) => ({ id, failures: h.failures, coolingForMs: Math.max(0, h.cooldownUntil - now), lastOkMs: h.lastOkMs }));
+}
+
+/** Test helper. */
+export function resetHealth() {
+  state.clear();
+}

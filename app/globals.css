@@ -11,6 +11,7 @@
   --ink-3: #6a6f7b;
   --rule: #d9d9d0;
   --rule-strong: #b9b9ae;
+  --fret: #8f8f85;
   --accent: #22408c;
   --accent-ink: #ffffff;
   --accent-wash: #e6ebf6;
@@ -62,6 +63,7 @@
   --ink-3: #8b8c88;
   --rule: #2a2e35;
   --rule-strong: #3d424b;
+  --fret: #5b616b;
   --accent: #9db3f0;
   --accent-ink: #0d1530;
   --accent-wash: #1c2540;
@@ -82,6 +84,7 @@
     --ink-3: #8b8c88;
     --rule: #2a2e35;
     --rule-strong: #3d424b;
+    --fret: #5b616b;
     --accent: #9db3f0;
     --accent-ink: #0d1530;
     --accent-wash: #1c2540;
@@ -494,7 +497,8 @@ button:disabled {
 }
 
 .icon-btn--primary:disabled {
-  background: var(--sunk);
+  background: none;
+  border-color: var(--rule-strong);
   color: var(--ink-3);
 }
 
@@ -647,6 +651,12 @@ button:disabled {
   gap: var(--s-4);
 }
 
+.instfields .seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+
 .instfields--compact {
   display: flex;
   gap: var(--s-2);
@@ -738,6 +748,7 @@ button:disabled {
 }
 
 .title__sub {
+  min-height: 1.5em;
   margin-top: var(--s-2);
   display: flex;
   flex-wrap: wrap;
@@ -756,6 +767,7 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
+  min-height: 52px;
 }
 
 .legend__item {
@@ -878,6 +890,21 @@ button:disabled {
   justify-content: center;
 }
 
+.neck-wrap[data-overflow] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+
+.neck-wrap[data-overflow][data-scrolled-end] {
+  mask-image: none;
+}
+
+.neck--vertical {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
 .neck {
   display: inline-block;
 }
@@ -897,8 +924,41 @@ button:disabled {
 }
 
 .neck__fret {
-  stroke: var(--rule-strong);
-  stroke-width: 1;
+  stroke: var(--fret);
+  stroke-width: 1.25;
+}
+
+.neck__inlay {
+  fill: none;
+  stroke: var(--fret);
+  stroke-width: 1.25;
+}
+
+.neck__barre {
+  fill: var(--ink);
+  opacity: 0.85;
+}
+
+.neck__names {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 2;
+  height: 26px;
+  margin: 0 auto -4px;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+}
+
+.neck__name {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-3);
+}
+
+.neck__name--muted {
+  color: var(--ink-3);
 }
 
 .neck__nut {
@@ -924,7 +984,7 @@ button:disabled {
 }
 
 .neck__muted {
-  fill: var(--signal);
+  fill: var(--ink-3);
   font-size: 13px;
   font-weight: 700;
 }
@@ -932,6 +992,7 @@ button:disabled {
 .neck__hit {
   fill: transparent;
   cursor: pointer;
+  outline: none;
 }
 
 .neck__hit:hover {
@@ -957,6 +1018,22 @@ button:disabled {
 .head--root .head__shape {
   fill: var(--accent);
   stroke: var(--accent);
+}
+
+.head__ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.head--tapped .head__shape {
+  fill: var(--raised);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.head--tapped .head__label {
+  fill: var(--accent);
 }
 
 .head--root .head__label {
@@ -1003,7 +1080,7 @@ button:disabled {
 
 .voicings__list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: var(--s-2);
 }
 
@@ -1040,7 +1117,8 @@ button:disabled {
   font-family: var(--font-num);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
 .vcard__tags {
@@ -1082,7 +1160,7 @@ button:disabled {
 }
 
 .box__mute {
-  fill: var(--signal);
+  fill: var(--ink-3);
   font-size: 11px;
   font-weight: 700;
 }
@@ -2008,5 +2086,139 @@ button:disabled {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- accidentals ---------- */
+
+.acc {
+  font-family: var(--font-music), var(--font-display), serif;
+  font-size: 0.92em;
+  line-height: 0;
+  margin-left: 0.02em;
+  position: relative;
+  top: -0.08em;
+}
+
+tspan.acc {
+  font-family: var(--font-music), serif;
+}
+
+/* ---------- toast ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s-4));
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  max-width: calc(100vw - 32px);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+  font-size: var(--text-sm);
+  animation: toast-in var(--t-med) var(--ease);
+}
+
+.app[data-wide] .toast {
+  bottom: var(--s-5);
+  left: calc((100% - var(--side-w)) / 2);
+}
+
+.toast .btn {
+  color: var(--paper);
+}
+
+.toast .btn:hover {
+  background: color-mix(in srgb, var(--paper) 14%, transparent);
+  color: var(--paper);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+/* ---------- touch ---------- */
+
+@media (pointer: coarse) {
+  .seg__item,
+  .root,
+  .btn,
+  .btn--sm,
+  .icon-btn,
+  .prog__chord,
+  .pitem__check {
+    min-height: 44px;
+  }
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .link {
+    min-height: 44px;
+    padding: 0 2px;
+  }
+}
+
+/* No animated colour change while the theme switches or on first paint. */
+.no-transition *,
+.no-transition *::before,
+.no-transition *::after {
+  transition: none !important;
+}
+
+/* ---------- phone: get the neck above the fold ---------- */
+
+@media (max-width: 719px) {
+  .explorer {
+    gap: var(--s-4);
+  }
+  /* View tabs take the full width; the label toggle sits under them on the right. */
+  .explorer__bar {
+    justify-content: flex-end;
+    gap: var(--s-2);
+  }
+  .explorer__bar > .seg:first-child {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  /* One swipeable row of roots instead of two wrapped rows. */
+  .roots,
+  .roots[class] {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-auto-columns: 48px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    margin-inline: calc(var(--s-4) * -1);
+    padding-inline: var(--s-4);
+  }
+  .roots::-webkit-scrollbar {
+    display: none;
+  }
+  .roots .root {
+    scroll-snap-align: start;
+  }
+  .pickers__row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s-3);
+  }
+  .pickers__row .field {
+    min-width: 0;
+  }
+  .title__sub {
+    margin-top: var(--s-1);
   }
 }

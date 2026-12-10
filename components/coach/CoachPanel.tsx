@@ -1,5 +1,7 @@
 'use client';
 
+import { useShell } from '../shell';
+
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,9 +30,26 @@ interface ToolPart {
 }
 
 const isToolPart = (p: { type: string }): p is ToolPart => p.type.startsWith('tool-');
+const partKey = (messageId: string, p: ToolPart) => `${messageId}:${p.toolCallId}`;
+
+/**
+ * What is safe to keep: complete tool calls only (a stopped answer can leave a
+ * call without a result, which the next request cannot send), no reasoning,
+ * and only well-formed messages.
+ */
+function sanitise(messages: unknown): UIMessage[] {
+  if (!Array.isArray(messages)) return [];
+  return messages
+    .filter((m): m is UIMessage => !!m && typeof m === 'object' && typeof (m as UIMessage).id === 'string' && Array.isArray((m as UIMessage).parts) && ((m as UIMessage).role === 'user' || (m as UIMessage).role === 'assistant'))
+    .map((m) => ({
+      ...m,
+      parts: m.parts.filter((p) => p.type !== 'reasoning' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error')),
+    }))
+    .filter((m) => m.parts.length > 0);
+}
 
 /** Applies a tool result to the workbench. Returns a one-line receipt. */
-function applyTool(name: string, out: Record<string, any>, state: WorkbenchState, dispatch: (a: Action) => void): void {
+function applyTool(name: string, out: Record<string, any>, state: WorkbenchState, dispatch: (a: Action) => void, input?: Record<string, any>): void {
   if (!out || out.error || !out.applied) return;
   if (name === 'show_on_fretboard') {
     const d = out.display;
@@ -54,7 +73,7 @@ function applyTool(name: string, out: Record<string, any>, state: WorkbenchState
   } else if (name === 'set_instrument') {
     dispatch({ type: 'set', patch: { instrument: out.instrument, tuning: out.tuning, voicingId: null } });
   } else if (name === 'save_practice_plan') {
-    savePlan(out.plan);
+    if (input?.days) savePlan(input as Parameters<typeof savePlan>[0]);
   }
   void state;
 }
@@ -73,7 +92,7 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     case 'set_instrument':
       return out ? `Switched to ${out.tuningName}` : 'Switching instrument';
     case 'save_practice_plan':
-      return out ? `Saved “${out.plan.title}” to Practice` : 'Writing a practice plan';
+      return out ? `Saved “${out.title ?? input?.title ?? 'plan'}” to Practice` : 'Writing a practice plan';
     case 'lookup_chord':
       return `Checked ${(input?.symbols as string[] | undefined)?.join(', ') ?? 'chord'}`;
     case 'lookup_scale':
@@ -82,6 +101,10 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return `Worked out the chords of ${input?.tonic ?? ''} ${input?.scale ?? 'major'}`;
     case 'identify_chord':
       return 'Named the chord';
+    case 'fretboard_notes':
+      return 'Read the notes off the neck';
+    case 'interval':
+      return `Measured ${input?.from ?? ''} to ${input?.to ?? ''}`;
     case 'chord_voicings':
       return `Found fingerings for ${input?.symbol ?? 'the chord'}`;
     default:
@@ -93,10 +116,12 @@ function useStarters(state: WorkbenchState) {
   return useMemo(() => {
     const d = computeDisplay(state);
     const name = d.symbol ?? d.title;
+    // "C major (Ionian)" reads awkwardly in a question; keep the plain key name.
+    const key = d.title.replace(/\s*\(.*\)$/, '');
     if (state.view === 'chords')
       return [`Where does ${name} usually show up in songs?`, `Give me three colourful substitutes for ${name}`, `Write a ii–V–I that ends on ${name}`, 'Make me a 20-minute practice plan for this week'];
     if (state.view === 'scales' || state.view === 'keys')
-      return [`Which chords sound best under ${d.title}?`, `Show me ${d.title} in one hand position`, `Write a progression in ${d.title} I can solo over`, 'Make me a 20-minute practice plan for this week'];
+      return [`Which chords sound best under ${key}?`, `Show me ${key} in one hand position`, `Write a progression in ${key} I can solo over`, 'Make me a 20-minute practice plan for this week'];
     return ['What chord am I holding?', 'Show me every C on the neck', 'Teach me the notes on the low E string', 'Make me a 20-minute practice plan for this week'];
   }, [state]);
 }
@@ -111,17 +136,26 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const restored = useRef(false);
+  const lastResponse = useRef<{ status: number; retryAfter: number }>({ status: 200, retryAfter: 0 });
+  const [waitUntil, setWaitUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
 
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: '/api/coach',
+        fetch: async (url, init) => {
+          const res = await fetch(url, init);
+          lastResponse.current = { status: res.status, retryAfter: Number(res.headers.get('retry-after') ?? 0) };
+          return res;
+        },
         prepareSendMessagesRequest: ({ messages }) => {
           const s = stateRef.current;
           const d = computeDisplay(s);
           return {
             body: {
-              messages: messages.slice(-24),
+              messages: sanitise(messages.slice(-24)),
               workspace: {
                 instrument: s.instrument,
                 tuning: s.tuning,
@@ -147,18 +181,20 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   // Restore the last conversation; its tool results were already applied.
   useEffect(() => {
     try {
-      const saved: UIMessage[] = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]');
-      for (const m of saved) for (const p of m.parts) if (isToolPart(p)) applied.current.add(p.toolCallId);
+      const saved = sanitise(JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]'));
+      for (const m of saved) for (const p of m.parts) if (isToolPart(p)) applied.current.add(partKey(m.id, p));
       if (saved.length) setMessages(saved);
     } catch {
-      /* nothing saved */
+      /* nothing saved, or unreadable */
     }
+    restored.current = true;
   }, [setMessages]);
 
   useEffect(() => {
+    if (!restored.current) return;
     if (status === 'ready' || status === 'error') {
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(messages.slice(-30)));
+        localStorage.setItem(STORE_KEY, JSON.stringify(sanitise(messages.slice(-30))));
       } catch {
         /* storage full */
       }
@@ -170,9 +206,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     const last = messages[messages.length - 1];
     if (!last || last.role !== 'assistant') return;
     for (const p of last.parts) {
-      if (!isToolPart(p) || p.state !== 'output-available' || applied.current.has(p.toolCallId)) continue;
-      applied.current.add(p.toolCallId);
-      applyTool(p.type.slice(5), p.output ?? {}, stateRef.current, dispatch);
+      if (!isToolPart(p) || p.state !== 'output-available' || applied.current.has(partKey(last.id, p))) continue;
+      applied.current.add(partKey(last.id, p));
+      applyTool(p.type.slice(5), p.output ?? {}, stateRef.current, dispatch, p.input);
     }
   }, [messages, dispatch]);
 
@@ -181,6 +217,21 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   }, [messages.length, status]);
 
   const busy = status === 'submitted' || status === 'streaming';
+
+  // After a 429 or 503, hold retries until the server's Retry-After has passed.
+  useEffect(() => {
+    if (!error) return;
+    const { status: code, retryAfter } = lastResponse.current;
+    if ((code === 429 || code === 503) && retryAfter > 0) setWaitUntil(Date.now() + retryAfter * 1000);
+  }, [error]);
+  useEffect(() => {
+    if (waitUntil <= Date.now()) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [waitUntil]);
+  const waitSecs = Math.max(0, Math.ceil((waitUntil - now) / 1000));
+  const errorCode = error ? lastResponse.current.status : 200;
+  const retryable = !(errorCode === 400 || errorCode === 413);
   const send = useCallback(
     (text: string) => {
       const t = text.trim();
@@ -247,10 +298,24 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {status === 'submitted' && <p className="coach__thinking">Thinking…</p>}
         {error && (
           <div className="coach__error" role="alert">
-            <p>{friendlyError(error)}</p>
-            <button className="btn btn--secondary btn--sm" onClick={() => regenerate()}>
-              Try again
-            </button>
+            <p>{friendlyError(error, errorCode)}</p>
+            {retryable ? (
+              <button className="btn btn--secondary btn--sm" disabled={waitSecs > 0} onClick={() => regenerate()}>
+                {waitSecs > 0 ? `Try again in ${waitSecs} s` : 'Try again'}
+              </button>
+            ) : (
+              <button
+                className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  setMessages([]);
+                  applied.current.clear();
+                  clearError();
+                  localStorage.removeItem(STORE_KEY);
+                }}
+              >
+                Start a new conversation
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -307,10 +372,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   );
 }
 
-function friendlyError(err: Error): string {
+function friendlyError(err: Error, status: number): string {
   const msg = err.message || '';
-  if (/429|Too many/i.test(msg)) return 'You are sending messages quickly. Wait a minute, then try again.';
-  if (/not configured/i.test(msg)) return 'The coach is not configured on this server yet.';
+  if (status === 429) return 'You are sending messages quickly. Wait a minute, then try again.';
   try {
     const j = JSON.parse(msg);
     if (j.error) return j.error;
@@ -335,16 +399,13 @@ function Message({ message }: { message: UIMessage }) {
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ReactMarkdown>{p.text}</ReactMarkdown>
+              <ReactMarkdown disallowedElements={["img"]} unwrapDisallowed>{p.text}</ReactMarkdown>
             </div>
           ) : null;
         }
         if (isToolPart(p)) return <ToolView key={p.toolCallId} part={p} />;
         return null;
       })}
-      {message.metadata && typeof message.metadata === 'object' && 'model' in (message.metadata as object) ? (
-        <p className="msg__meta">Answered by {String((message.metadata as { model: string }).model)}</p>
-      ) : null}
     </div>
   );
 }
@@ -352,6 +413,7 @@ function Message({ message }: { message: UIMessage }) {
 function ToolView({ part }: { part: ToolPart }) {
   const name = part.type.slice(5);
   const { state, dispatch } = useWorkbench();
+  const { revealNeck } = useShell();
   const done = part.state === 'output-available';
   if (name === 'show_chord_options' && done && part.output?.options) {
     return <ChordOptions options={part.output.options} />;
@@ -365,7 +427,10 @@ function ToolView({ part }: { part: ToolPart }) {
       {done ? <IconCheck width={16} height={16} /> : <span className="receipt__dot" aria-hidden />}
       <span>{done ? text : `${text}…`}</span>
       {reapply && (
-        <button className="link" onClick={() => applyTool(name, part.output!, state, dispatch)}>
+        <button className="link" onClick={() => {
+            applyTool(name, part.output!, state, dispatch, part.input);
+            revealNeck();
+          }}>
           Show again
         </button>
       )}
@@ -375,20 +440,22 @@ function ToolView({ part }: { part: ToolPart }) {
 
 function ChordOptions({ options }: { options: { symbol: string; why: string; voicingId?: string }[] }) {
   const { state, dispatch } = useWorkbench();
+  const { revealNeck } = useShell();
   const tuning = getTuning(state.instrument, state.tuning);
   return (
     <ul className="options">
-      {options.map((o) => {
+      {options.map((o, i) => {
         const c = parseChordSymbol(o.symbol);
         if (!c) return null;
         const v = findVoicings(c, tuning, { limit: 10 }).find((x) => x.id === o.voicingId) ?? findVoicings(c, tuning, { limit: 1 })[0];
         return (
-          <li key={o.symbol}>
+          <li key={`${o.symbol}:${i}`}>
             <button
               className="option"
               onClick={() => {
                 dispatch({ type: 'set', patch: { view: 'chords', rootPc: pc(c.root), chordQuality: c.quality.id, voicingId: v?.id ?? null, range: null, caption: o.why, coachNotes: null } });
                 if (v) strum(v.notes.map((n) => n.midi));
+                revealNeck();
               }}
             >
               {v && <ChordBox voicing={v} strings={v.frets.length} />}
