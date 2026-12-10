@@ -21,6 +21,9 @@ export const DEFAULT_COACH_MODELS = [
   // and fr-quality slower still, so they are the fallbacks. (gemini-3.1-flash-lite
   // was withdrawn from the gateway; gemini-3.5-flash and 3.6-flash passed only
   // 6 and 4 of 26, mostly by skipping the tools.)
+  // Head to head on 12 tasks, 2026-12-11: fr-fast passed 11/12 (median 23 s),
+  // fr-quality 7/12 (median 25 s, three runs with no output at all), so fr-fast
+  // stays ahead of fr-quality.
   'google/gemini-3.5-flash-lite',
   'fr-fast',
   'fr-quality',
