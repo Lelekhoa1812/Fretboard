@@ -69,3 +69,6 @@ export const IconSpeaker = (p: SVGProps<SVGSVGElement>) => (
 export const IconReset = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><path d="M4.5 10a5.5 5.5 0 1 0 1.6-3.9M4.5 3.5v3h3" /></svg>
 );
+export const IconImage = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.5" cy="8.5" r="1.25" /><path d="m4 15 4.5-4.5 3 3 2-2L17 15" /></svg>
+);

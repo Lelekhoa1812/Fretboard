@@ -25,6 +25,10 @@ const bodySchema = z.object({
 
 const MAX_USER_CHARS = 4000;
 const MAX_BODY_BYTES = 96_000;
+// One downscaled photo is allowed on the latest message only, so the cap is higher then.
+const MAX_BODY_BYTES_WITH_IMAGE = 260_000;
+const MAX_IMAGE_CHARS = 180_000;
+const IMAGE_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export async function POST(req: Request) {
   const started = Date.now();
@@ -38,13 +42,13 @@ export async function POST(req: Request) {
   }
 
   const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > MAX_BODY_BYTES) {
+  if (declared > MAX_BODY_BYTES_WITH_IMAGE) {
     return Response.json({ error: 'This conversation is too long. Start a new one to keep going.' }, { status: 413 });
   }
   let body: z.infer<typeof bodySchema>;
   try {
     const raw = await req.text();
-    if (raw.length > MAX_BODY_BYTES) {
+    if (raw.length > MAX_BODY_BYTES_WITH_IMAGE || (raw.length > MAX_BODY_BYTES && !raw.includes('data:image/'))) {
       return Response.json({ error: 'This conversation is too long. Start a new one to keep going.' }, { status: 413 });
     }
     body = bodySchema.parse(JSON.parse(raw));
@@ -59,6 +63,13 @@ export async function POST(req: Request) {
     .join('');
   if (last.role !== 'user') {
     return Response.json({ error: 'The last message must come from you.' }, { status: 400 });
+  }
+  // Images: only on the latest message, at most one, and only small image data URLs.
+  // Older turns drop theirs (the coach has already read them, and they cost tokens).
+  for (const m of body.messages.slice(0, -1)) m.parts = m.parts.filter((p) => p.type !== 'file');
+  const files = last.parts.filter((p) => p.type === 'file') as Array<{ url?: unknown; mediaType?: unknown }>;
+  if (files.length > 1 || files.some((f) => typeof f.url !== 'string' || f.url.length > MAX_IMAGE_CHARS || !IMAGE_URL.test(f.url))) {
+    return Response.json({ error: 'Attach one small photo (JPEG, PNG or WebP).' }, { status: 400 });
   }
   if (lastText.length > MAX_USER_CHARS) {
     return Response.json({ error: `Messages are limited to ${MAX_USER_CHARS} characters.` }, { status: 400 });

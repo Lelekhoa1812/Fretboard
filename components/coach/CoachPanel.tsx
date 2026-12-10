@@ -16,7 +16,8 @@ import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan }
 import { recordAnswers } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
-import { IconCheck, IconMic, IconReset, IconSend, IconStop } from '../icons';
+import { IconCheck, IconImage, IconMic, IconReset, IconSend, IconStop } from '../icons';
+import { downscaleImage } from '@/lib/image';
 import { QuizCard } from './QuizCard';
 import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
@@ -67,13 +68,25 @@ const partKey = (messageId: string, p: ToolPart) => `${messageId}:${p.toolCallId
  * call without a result, which the next request cannot send), no reasoning,
  * and only well-formed messages.
  */
+/** Sanitised history, plus the photo on the latest message (older photos are not resent). */
+function withLastPhoto(messages: UIMessage[]): UIMessage[] {
+  const clean = sanitise(messages);
+  const last = messages[messages.length - 1];
+  const files = last?.role === 'user' ? last.parts.filter((p) => p.type === 'file') : [];
+  if (!files.length) return clean;
+  const i = clean.findIndex((m) => m.id === last.id);
+  if (i < 0) return clean;
+  clean[i] = { ...clean[i], parts: [...clean[i].parts, ...files] };
+  return clean;
+}
+
 function sanitise(messages: unknown): UIMessage[] {
   if (!Array.isArray(messages)) return [];
   return messages
     .filter((m): m is UIMessage => !!m && typeof m === 'object' && typeof (m as UIMessage).id === 'string' && Array.isArray((m as UIMessage).parts) && ((m as UIMessage).role === 'user' || (m as UIMessage).role === 'assistant'))
     .map((m) => ({
       ...m,
-      parts: m.parts.filter((p) => p.type !== 'reasoning' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error')),
+      parts: m.parts.filter((p) => p.type !== 'reasoning' && p.type !== 'file' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error')),
     }))
     .filter((m) => m.parts.length > 0);
 }
@@ -166,6 +179,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const restored = useRef(false);
   const lastResponse = useRef<{ status: number; retryAfter: number }>({ status: 200, retryAfter: 0 });
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoNote, setPhotoNote] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<Saved[]>([]);
   const [waitUntil, setWaitUntil] = useState(0);
@@ -185,7 +201,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           const d = computeDisplay(s);
           return {
             body: {
-              messages: sanitise(messages.slice(-24)),
+              messages: withLastPhoto(messages.slice(-24)),
               workspace: {
                 instrument: s.instrument,
                 tuning: s.tuning,
@@ -266,13 +282,16 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   const send = useCallback(
     (text: string) => {
       const t = text.trim();
-      if (!t || busy) return;
+      if ((!t && !photo) || busy) return;
       clearError();
-      sendMessage({ text: t });
+      if (photo) sendMessage({ text: t || 'What can you tell me about this?', files: [{ type: 'file', mediaType: 'image/jpeg', url: photo }] });
+      else sendMessage({ text: t });
       logEvent({ type: 'coach', chars: t.length });
       setInput('');
+      setPhoto(null);
+      setPhotoNote('');
     },
-    [busy, sendMessage, clearError],
+    [busy, photo, sendMessage, clearError],
   );
 
   /** Moves the current conversation into saved history (replacing any copy of itself). */
@@ -431,6 +450,16 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
       <p className="sr-only" role="status">
         {status === 'submitted' ? 'The coach is thinking' : status === 'streaming' ? 'The coach is answering' : error ? 'The coach could not answer' : ''}
       </p>
+      {photo && (
+        <div className="attach">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photo} alt="Photo to send" className="attach__img" />
+          <p className="attach__note">This photo is sent to the AI provider with your message. It is not stored.</p>
+          <button className="link" onClick={() => setPhoto(null)}>
+            Remove
+          </button>
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -457,6 +486,25 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             }
           }}
         />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            const url = await downscaleImage(f);
+            if (url) {
+              setPhoto(url);
+              setPhotoNote('');
+            } else setPhotoNote('That file could not be used as a photo. Try a JPEG or PNG.');
+          }}
+        />
+        <button type="button" className="icon-btn" aria-label="Attach a photo of a chord chart or tab" onClick={() => fileRef.current?.click()}>
+          <IconImage />
+        </button>
         {dictation.supported && (
           <button
             type="button"
@@ -473,11 +521,12 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <IconStop />
           </button>
         ) : (
-          <button type="submit" className="icon-btn icon-btn--primary" aria-label="Send" disabled={!input.trim()}>
+          <button type="submit" className="icon-btn icon-btn--primary" aria-label="Send" disabled={!input.trim() && !photo}>
             <IconSend />
           </button>
         )}
       </form>
+      {photoNote && <p className="composer__note" role="status">{photoNote}</p>}
       {dictation.error && <p className="composer__note" role="status">{dictation.error}</p>}
     </section>
   );
@@ -512,8 +561,13 @@ function Message({
 }) {
   if (message.role === 'user') {
     const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+    const photos = message.parts.filter((p): p is Extract<typeof p, { type: 'file' }> => p.type === 'file');
     return (
       <div className="msg msg--user">
+        {photos.map((f, i) => (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={i} src={f.url} alt="Photo you sent" className="msg__photo" />
+        ))}
         <p>{text}</p>
         {onEdit && (
           <button className="link msg__edit" onClick={onEdit}>
