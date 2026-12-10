@@ -63,7 +63,7 @@ AUDIO_DIR=/path/to/guitar-acoustic npx vitest run tests/real-audio.test.ts tests
 
 Strummed chords are built by mixing real notes 15 to 35 ms apart. Results while tuning: right root 54 of 88 and exact name 31 before, 80 and 70 after (the true chord is in the top three for 85); the tuner tracker has no octave errors and 96 percent of readings within 5 cents. Two limits remain: seventh chords can read as triads when the seventh string is quiet, and sus4 shares notes with an inverted sus2.
 
-For photos, `tests/live/charts.live.test.ts` sends public-domain chord diagrams (Wikimedia Commons) to the coach and scores whether the frets it writes down match the diagram (`CHART_DIR=/path LIVE=1`). With the transcribe-first instruction it wrote a reading for 20 of 20 and was right for 9 of 20, which is why the reading is shown as an editable card.
+For photos, `tests/live/charts.live.test.ts` sends public-domain chord diagrams (Wikimedia Commons) to the coach and scores whether the frets it writes down match the diagram (`CHART_DIR=/path LIVE=1`). With the transcribe-first instruction it wrote a reading for 20 of 20 and was right for 9 of 20; spelling out how to read the grid (columns are strings, wires are frets, thick bar is the nut) raised that to 14 of 20 in one run (a second run was cut short by an upstream outage), which is why the reading is shown as an editable card.
 
 ## Checks
 
