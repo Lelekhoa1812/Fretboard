@@ -13,7 +13,7 @@ import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
 import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan } from '@/lib/progress/store';
-import { recordAnswers } from '@/lib/progress/mastery';
+import { isDue, recordAnswers, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
 import { IconCheck, IconImage, IconMic, IconReset, IconSend, IconStop } from '../icons';
@@ -154,7 +154,17 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
 }
 
 function useStarters(state: WorkbenchState) {
+  const mastery = useMastery();
   return useMemo(() => {
+    // The skill the learner most needs to revisit, from graded quiz answers.
+    const [, due] = reviewOrder(mastery)[0] ?? [];
+    const review = due && (isDue(due) || due.right / due.seen < 0.75) ? [`Quiz me again: ${due.label}`] : [];
+    return [...review, ...base(state)].slice(0, 4);
+  }, [state, mastery]);
+}
+
+function base(state: WorkbenchState) {
+  return (() => {
     const d = computeDisplay(state);
     const name = d.symbol ?? d.title;
     // "C major (Ionian)" reads awkwardly in a question; keep the plain key name.
@@ -164,7 +174,7 @@ function useStarters(state: WorkbenchState) {
     if (state.view === 'scales' || state.view === 'keys')
       return [`Which chords sound best under ${key}?`, `Show me ${key} in one hand position`, `Write a progression in ${key} I can solo over`, 'Make me a 20-minute practice plan for this week'];
     return ['What chord am I holding?', 'Show me every C on the neck', 'Teach me the notes on the low E string', 'Make me a 20-minute practice plan for this week'];
-  }, [state]);
+  })();
 }
 
 export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { text: string; n: number } }) {
@@ -397,7 +407,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask about anything on the neck. The coach can see what you have open, explain it, and put chords, scales and progressions on the fretboard for you.
+              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, or read a photo of a chord chart. It teaches guitar, bass and ukulele theory; it can be wrong, so check anything important against the neck.
             </p>
             <ul className="starters">
               {starters.map((s) => (
