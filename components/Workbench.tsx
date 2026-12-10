@@ -130,7 +130,17 @@ function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
 function Header({ onSettings }: { onSettings: () => void }) {
   const { state, dispatch } = useWorkbench();
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
-  const dark = state.theme === 'dark' || (state.theme === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  // The system preference is only known in the browser, so it is read after mount: the first
+  // render matches the server's and the button label corrects itself straight after.
+  const [systemDark, setSystemDark] = useState(true);
+  useEffect(() => {
+    const q = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemDark(q.matches);
+    const on = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  const dark = state.theme === 'dark' || (state.theme === 'system' && systemDark);
   return (
     <header className="topbar">
       <a className="brand" href="/" aria-label="Fretboard home">

@@ -451,6 +451,8 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   for (const m of c.messages) for (const p of m.parts) if (isToolPart(p)) applied.current.add(partKey(m.id, p));
                   const rest = readHistory().filter((x) => x.id !== c.id);
                   writeHistory(rest);
+                  // Open means current, not saved: drop the server copy too, or the next pull brings it back.
+                  if (syncKey()) removeRemote(c.id).catch(() => {});
                   setMessages(c.messages);
                   setShowHistory(false);
                 }}
