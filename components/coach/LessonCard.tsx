@@ -13,6 +13,7 @@ import { typeset } from '../Typeset';
 import { useShell } from '../shell';
 import { useWorkbench } from '../state';
 import { QuizCard } from './QuizCard';
+import { ChordCheck } from './ChordCheck';
 import { RhythmPlayer, voiceChords } from './RhythmPlayer';
 import { getTuning } from '@/lib/theory/instruments';
 import { strum } from '@/lib/audio/synth';
@@ -101,6 +102,10 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   };
 
   const groove = step.groove ? GROOVE_BY_ID.get(step.groove) : undefined;
+  // Chords the learner can play for the listener to check (not on bass, where the listener can't name chords).
+  const toCheck = state.instrument.startsWith('bass')
+    ? []
+    : (step.show?.chord ? [step.show.chord] : (step.chords ?? [])).filter((c) => parseChordSymbol(c)).slice(0, 6);
   const showLabel = step.show?.chord
     ? `Show ${parseChordSymbol(step.show.chord)?.label ?? step.show.chord}`
     : step.show?.scale && step.show.root
@@ -160,6 +165,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
             rhythm={{ id: groove.id, name: groove.name, meter: groove.meter, perBeat: groove.perBeat, pattern: groove.pattern, swing: groove.swing, bpm: step.bpm ?? Math.round((groove.bpm[0] + groove.bpm[1]) / 2), chords: step.chords }}
           />
         )}
+        {toCheck.length > 0 && interactive && <ChordCheck key={`${i}:${toCheck.join(',')}`} chords={toCheck} onAsk={onSend} />}
         {checking && quiz && <QuizCard key={`${i}`} quiz={quiz} onDone={() => undefined} record={recordAnswers} interactive />}
       </div>
 

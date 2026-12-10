@@ -412,7 +412,7 @@ export function buildTools(initial: Workspace) {
 
     start_lesson: tool({
       description:
-        'Teach a short interactive lesson as a lesson card the user steps through at their own pace. Each step teaches one idea and can put something on the fretboard, load a groove or chords to play along with, and end with an app-graded check. Use it when the user asks to be taught something, for a lesson, or to be walked through a topic. Three to five steps: explain, show, play, check. The lesson appears as a card right here in the chat, with Back and Next buttons (it is not in the Practice tab). After calling it, write one or two lines introducing the lesson and stop; do not repeat or summarise the steps.',
+        'Teach a short interactive lesson as a lesson card the user steps through at their own pace. Each step teaches one idea and can put something on the fretboard, load a groove or chords to play along with, and end with an app-graded check. A step that shows a chord (show.chord) or lists chords also lets the user play them into the microphone and have the app check them, so put the chord to play in the step itself. Use it when the user asks to be taught something, for a lesson, or to be walked through a topic. Three to five steps: explain, show, play, check. The lesson appears as a card right here in the chat, with Back and Next buttons (it is not in the Practice tab). After calling it, write one or two lines introducing the lesson and stop; do not repeat or summarise the steps.',
       inputSchema: z.object({
         title: z.string().max(80),
         level: z.enum(levelIds),

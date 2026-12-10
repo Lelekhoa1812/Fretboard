@@ -2965,3 +2965,48 @@ tspan.acc {
   align-items: center;
   gap: var(--s-3);
 }
+
+.check {
+  margin-top: var(--s-3);
+}
+
+.check__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.check__msg {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.check__msg--ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.check__meter {
+  display: inline-block;
+  width: 56px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.check__meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 80ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .check__meter > span {
+    transition: none;
+  }
+}
