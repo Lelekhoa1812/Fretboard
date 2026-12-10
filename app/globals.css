@@ -3010,3 +3010,104 @@ tspan.acc {
     transition: none;
   }
 }
+
+.changes {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s-4);
+  margin-top: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+}
+
+.changes__head {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.changes__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.changes__goal,
+.changes__tip {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.changes__chords {
+  display: flex;
+  gap: var(--s-3);
+}
+
+.changes__chord {
+  flex: 1;
+  min-height: 56px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-music);
+  font-size: 1.375rem;
+  cursor: pointer;
+}
+
+.changes__chord:hover {
+  border-color: var(--accent);
+}
+
+.changes__chord:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.changes__chord.is-next {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.changes__run {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.changes__clock {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.changes__num {
+  font-family: var(--font-num);
+  font-size: 2.5rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.changes__unit {
+  color: var(--ink-2);
+}
+
+.changes__time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.lesson__shapes {
+  list-style: none;
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}

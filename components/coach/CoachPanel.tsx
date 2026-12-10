@@ -21,6 +21,8 @@ import { downscaleImage } from '@/lib/image';
 import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, syncKey } from '@/lib/history-sync';
 import { QuizCard } from './QuizCard';
 import { LessonCard, type Lesson } from './LessonCard';
+import { ChangesCard } from './ChangesCard';
+import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
 import { planHandout, printHandout } from '@/lib/lessons/handout';
@@ -170,6 +172,8 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return out ? null : 'Writing out the rhythm';
     case 'start_lesson':
       return out ? null : 'Preparing a lesson';
+    case 'chord_changes':
+      return out ? null : 'Setting up the changes drill';
     case 'set_instrument':
       return out ? `Switched to ${out.tuningName}` : 'Switching instrument';
     case 'save_practice_plan':
@@ -947,6 +951,14 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   }
   if (name === 'show_rhythm' && done && part.output?.rhythm) {
     return <RhythmPlayer rhythm={part.output.rhythm as Rhythm} />;
+  }
+  if (name === 'chord_changes' && done && part.output?.applied && Array.isArray(part.input?.chords)) {
+    return (
+      <>
+        <ChangesCard chords={part.input!.chords as [string, string]} onAsk={onSend} interactive={last} />
+        {typeof part.input?.tip === 'string' && <p className="changes__tip">{typeset(part.input.tip as string)}</p>}
+      </>
+    );
   }
   if (name === 'start_lesson' && done && !part.output?.error && part.input) {
     return <LessonCard lesson={part.input as unknown as Lesson} onSend={onSend} interactive={last} />;

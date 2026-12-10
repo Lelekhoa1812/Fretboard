@@ -137,3 +137,42 @@ describe('related keys', () => {
   it('G♯ Phrygian → parent E major', () => expect(rel('G#', 'phrygian')[0]).toBe('parent major: E major'));
   it('harmonic minor has only a parallel key', () => expect(rel('A', 'harmonicMinor')).toEqual(['parallel major: A major']));
 });
+
+describe('commonVoicing: the shapes teachers show first', () => {
+  it.each([
+    ['C', 'x32010'], ['D', 'xx0232'], ['A', 'x02220'], ['G', '320003'], ['E', '022100'], ['Am', 'x02210'], ['Em', '022000'], ['Dm', 'xx0231'],
+    ['E7', '020100'], ['D7', 'xx0212'], ['Fmaj7', 'xx3210'], ['F', '133211'], ['Bm', 'x24432'], ['F#m', '244222'], ['Bb', 'x1333x'], ['C#m', 'x46654'],
+  ])('%s is %s', async (sym, shape) => {
+    const { commonVoicing } = await import('@/lib/theory/voicings');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const v = commonVoicing(parseChordSymbol(sym)!, getTuning('guitar', 'standard'))!;
+    expect(v.frets.map((f) => (f === null ? 'x' : f)).join('')).toBe(shape);
+  });
+});
+
+describe('standard shapes carry method-book fingerings', () => {
+  it.each([
+    ['Am', 'x02310'], ['E', '023100'], ['D', 'xx0132'], ['C', 'x32010'], ['F', '134211'], ['Bm', 'x13421'], ['Bb', 'x1333x'],
+  ])('%s is fingered %s', async (sym, want) => {
+    const { commonVoicing } = await import('@/lib/theory/voicings');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const v = commonVoicing(parseChordSymbol(sym)!, getTuning('guitar', 'standard'))!;
+    expect(v.fingers.map((f) => (f === null ? 'x' : f)).join('')).toBe(want);
+    // every fretted note has a finger, every open string 0
+    v.frets.forEach((f, i) => expect(f === null ? v.fingers[i] === null : f === 0 ? v.fingers[i] === 0 : (v.fingers[i] ?? 0) > 0).toBe(true));
+  });
+
+  it('every fingering in the table matches its shape', async () => {
+    const mod = await import('@/lib/theory/voicings');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const t = getTuning('guitar', 'standard');
+    for (const sym of ['C', 'D', 'E', 'G', 'A', 'Am', 'Em', 'Dm', 'E7', 'A7', 'D7', 'G7', 'C7', 'B7', 'Cmaj7', 'Fmaj7', 'Amaj7', 'Dmaj7', 'Gmaj7', 'Am7', 'Em7', 'Dm7', 'Asus2', 'Asus4', 'Dsus2', 'Dsus4', 'Esus4', 'E5', 'A5', 'D5', 'Cadd9', 'G6', 'D6', 'A6']) {
+      const v = mod.standardShape(parseChordSymbol(sym)!, t);
+      expect(v, sym).toBeTruthy();
+      v!.frets.forEach((f, i) => expect(f === null ? v!.fingers[i] === null : f === 0 ? v!.fingers[i] === 0 : (v!.fingers[i] ?? 0) > 0, `${sym} string ${i}`).toBe(true));
+    }
+  });
+});

@@ -110,7 +110,14 @@ export function findVoicings(chord: Chord, tuning: Tuning, opts: VoicingOptions 
     if (picked.length >= limit) break;
     if (!picked.includes(v) && !redundant(v, picked)) picked.push(v);
   }
-  return picked.sort((a, b) => a.baseFret - b.baseFret || b.score - a.score);
+  picked.sort((a, b) => a.baseFret - b.baseFret || b.score - a.score);
+  // The shape method books teach is always offered, first, when it fits the window.
+  const std = opts.window || opts.minStrings ? null : standardShape(chord, tuning);
+  if (std && Math.max(...std.frets.map((f) => f ?? 0)) <= maxFret) {
+    const rest = picked.filter((v) => v.id !== std.id);
+    return [std, ...rest].slice(0, limit);
+  }
+  return picked;
 }
 
 function pcOfNote(chord: Chord): number {
@@ -153,6 +160,8 @@ function evaluate(
   rootInBass: boolean,
   minStrings: number,
   maxSpan: number,
+  /** Allow one finger to cover adjacent strings at the same fret above the first barre (as in the A-shape major). */
+  secondBarre = false,
 ): Voicing | null {
   const sounding = frets.map((f, i) => (f === null ? -1 : i)).filter((i) => i >= 0);
   if (sounding.length < minStrings) return null;
@@ -200,7 +209,12 @@ function evaluate(
   const rest = fretted
     .filter((i) => fingers[i] === -1)
     .sort((a, b) => frets[a]! - frets[b]! || a - b);
-  for (const i of rest) {
+  for (const [n, i] of rest.entries()) {
+    const prev = rest[n - 1];
+    if (secondBarre && prev !== undefined && frets[prev] === frets[i] && Math.abs(prev - i) === 1 && fingers[prev]! > 1) {
+      fingers[i] = fingers[prev];
+      continue;
+    }
     const ideal = 1 + (frets[i]! - minF);
     const finger = Math.max(nextFinger, Math.min(ideal, 4));
     if (finger > 4) return null;
@@ -275,4 +289,106 @@ export function neckPositions(tuning: Tuning, frets: number, pcs: Set<number>): 
     }
   });
   return out;
+}
+
+/**
+ * Standard open shapes in standard guitar tuning, keyed by "rootPc:quality".
+ * These are the shapes every method book teaches first; the engine's own
+ * ranking prefers fuller or higher voicings, which suits exploring but not a
+ * first lesson.
+ */
+const OPEN_SHAPES: Record<string, string> = {
+  '0:maj': 'x32010', '2:maj': 'xx0232', '4:maj': '022100', '7:maj': '320003', '9:maj': 'x02220',
+  '9:m': 'x02210', '4:m': '022000', '2:m': 'xx0231',
+  '4:7': '020100', '9:7': 'x02020', '2:7': 'xx0212', '7:7': '320001', '0:7': 'x32310', '11:7': 'x21202',
+  '0:maj7': 'x32000', '5:maj7': 'xx3210', '9:maj7': 'x02120', '2:maj7': 'xx0222', '7:maj7': '320002',
+  '9:m7': 'x02010', '4:m7': '022030', '2:m7': 'xx0211',
+  '9:sus2': 'x02200', '9:sus4': 'x02230', '2:sus2': 'xx0230', '2:sus4': 'xx0233', '4:sus4': '022200',
+  '4:5': '022xxx', '9:5': 'x022xx', '2:5': 'xx023x',
+  '0:add9': 'x32030', '7:6': '320000', '2:6': 'xx0202', '9:6': 'x02222',
+};
+
+/** Method-book fingerings for the shapes above (1 index … 4 little, 0 open, x muted), keyed by shape. */
+const OPEN_FINGERS: Record<string, string> = {
+  x32010: 'x32010', xx0232: 'xx0132', '022100': '023100', '320003': '210003', x02220: 'x01230', x02210: 'x02310', '022000': '023000', xx0231: 'xx0231',
+  '020100': '020100', x02020: 'x02030', xx0212: 'xx0213', '320001': '320001', x32310: 'x32410', x21202: 'x21304',
+  x32000: 'x32000', xx3210: 'xx3210', x02120: 'x02130', xx0222: 'xx0111', '320002': '210003',
+  x02010: 'x02010', '022030': '012030', xx0211: 'xx0211',
+  x02200: 'x01200', x02230: 'x01230', xx0230: 'xx0130', xx0233: 'xx0134', '022200': '023400',
+  '022xxx': '012xxx', x022xx: 'x012xx', xx023x: 'xx013x',
+  x32030: 'x21030', '320000': '210000', xx0202: 'xx0102', x02222: 'x01111',
+};
+
+/** Fingerings for the barre grips, by quality and shape. */
+const BARRE_FINGERS: Record<string, { E: string; A: string }> = {
+  maj: { E: '134211', A: 'x1333x' },
+  m: { E: '134111', A: 'x13421' },
+  '7': { E: '131211', A: 'x13141' },
+  m7: { E: '131111', A: 'x13121' },
+  '5': { E: '134xxx', A: 'x134xx' },
+};
+
+/** E-shape (root on the 6th string) and A-shape (root on the 5th) barre grips. */
+const BARRE: Record<string, { E: (number | null)[]; A: (number | null)[] }> = {
+  maj: { E: [0, 2, 2, 1, 0, 0], A: [null, 0, 2, 2, 2, 0] },
+  m: { E: [0, 2, 2, 0, 0, 0], A: [null, 0, 2, 2, 1, 0] },
+  '7': { E: [0, 2, 0, 1, 0, 0], A: [null, 0, 2, 0, 2, 0] },
+  m7: { E: [0, 2, 0, 0, 0, 0], A: [null, 0, 2, 0, 1, 0] },
+  '5': { E: [0, 2, 2, null, null, null], A: [null, 0, 2, 2, null, null] },
+};
+
+const STANDARD = [40, 45, 50, 55, 59, 64];
+const same = (a: (number | null)[], b: (number | null)[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** The standard open or barre shape for a chord in standard guitar tuning, if there is one, with its method-book fingering. */
+export function standardShape(chord: Chord, tuning: Tuning): Voicing | null {
+  if (chord.bass || !same(tuning.strings, STANDARD)) return null;
+  const rootPc = chord.tones[0].pc;
+  const want: { frets: (number | null)[]; fingers?: string }[] = [];
+  const open = OPEN_SHAPES[`${rootPc}:${chord.quality.id}`];
+  if (open) want.push({ frets: [...open].map((ch) => (ch === 'x' ? null : Number(ch))), fingers: OPEN_FINGERS[open] });
+  const grip = BARRE[chord.quality.id];
+  if (grip) {
+    const e = (rootPc - 4 + 12) % 12 || 12;
+    const a = (rootPc - 9 + 12) % 12 || 12;
+    const shift = (g: (number | null)[], f: number) => g.map((x) => (x === null ? null : x + f));
+    // The A-shape major is usually played with a ring-finger barre and the top string left out.
+    const aGrip = chord.quality.id === 'maj' ? [null, 0, 2, 2, 2, null] : grip.A;
+    const fingers = BARRE_FINGERS[chord.quality.id];
+    const both = [
+      { frets: shift(grip.E, e), fingers: fingers?.E },
+      { frets: shift(aGrip, a), fingers: fingers?.A },
+    ];
+    want.push(...both.sort((x, y) => Math.max(...x.frets.map((v) => v ?? 0)) - Math.max(...y.frets.map((v) => v ?? 0))));
+  }
+  for (const w of want) {
+    const v = voicingAt(chord, tuning, w.frets);
+    if (!v) continue;
+    const tags = [...new Set([...(v.tags ?? []), 'standard'])];
+    if (!w.fingers) return { ...v, tags };
+    const fingers = [...w.fingers].map((ch) => (ch === 'x' ? null : Number(ch)));
+    return { ...v, tags, fingers, notes: v.notes.map((n) => ({ ...n, finger: fingers[n.string] ?? n.finger })) };
+  }
+  return null;
+}
+
+/** The shape a teacher would show first: the standard shape on guitar, else the voicing with the lowest top fret. */
+export function commonVoicing(chord: Chord, tuning: Tuning): Voicing | undefined {
+  const std = standardShape(chord, tuning);
+  if (std) return std;
+  const vs = findVoicings(chord, tuning, { maxFret: 12, limit: 300 });
+  const top = (v: Voicing) => Math.max(...v.frets.map((f) => f ?? 0));
+  return [...vs].sort((a, b) => top(a) - top(b) || b.score - a.score)[0];
+}
+
+/** Evaluate one exact shape for a chord (null if it does not spell the chord or cannot be fingered). */
+export function voicingAt(chord: Chord, tuning: Tuning, frets: (number | null)[]): Voicing | null {
+  if (frets.length !== tuning.strings.length) return null;
+  const tonePcs = new Map<number, (typeof chord.tones)[number]>();
+  for (const t of chord.tones) if (!tonePcs.has(t.pc)) tonePcs.set(t.pc, t);
+  const required = chord.tones.filter((t) => !t.optional).map((t) => t.pc);
+  const bassPc = chord.bass ? pcOfNote(chord) : chord.tones[0].pc;
+  const fretted = frets.filter((f): f is number => f !== null && f > 0);
+  const span = fretted.length ? Math.max(4, Math.max(...fretted) - Math.min(...fretted) + 1) : 4;
+  return evaluate(frets, tuning.strings, chord, tonePcs, required, bassPc, true, 2, span, true);
 }

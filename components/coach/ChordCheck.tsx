@@ -32,14 +32,14 @@ export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: 
 
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef(0);
+  const rafRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const targetRef = useRef(target);
   targetRef.current = target;
   const prefRef = useRef(state.accidentals);
   prefRef.current = state.accidentals;
 
   const stop = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
+    clearInterval(rafRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     void ctxRef.current?.close();
@@ -70,13 +70,9 @@ export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: 
 
     const buf = new Float32Array(analyser.fftSize);
     let smoothed: number[] | null = null;
-    let last = 0;
     const began = performance.now();
     let held: { key: string; since: number } | null = null;
     const loop = (t: number) => {
-      rafRef.current = requestAnimationFrame(loop);
-      if (t - last < 90) return;
-      last = t;
       if (t - began > GIVE_UP_MS) {
         stop();
         setPhase('timeout');
@@ -107,7 +103,8 @@ export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: 
         else setMisses((m) => m + 1);
       }
     };
-    rafRef.current = requestAnimationFrame(loop);
+    // A timer, not animation frames: listening must go on when the window is covered or in the background.
+    rafRef.current = setInterval(() => loop(performance.now()), 90);
   }, [stop]);
 
   const next = () => {

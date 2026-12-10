@@ -216,7 +216,7 @@ describe('handouts', () => {
       ],
     });
     expect(html).toContain('Blues &lt;basics&gt;');
-    expect(html).toMatch(/E7: 0 2 0 1 0 0|E7: 0 2 2 1 3 0|E7: \d/);
+    expect(html).toMatch(/E7: 0 2 0 1 0 0|E7: 0 2 2 1 3 0/);
     expect(html).toContain('A, C, D, E, G'.split(', ')[1]);
     expect(html).toContain('Count: 1 down, let up');
     expect(html).toContain('Practice checklist');
@@ -256,5 +256,31 @@ describe('barre_shape', () => {
         expect(named.candidates.map((c: any) => key(c.symbol)), `${shape} at ${p.barreFret}`).toContain(key(p.chord));
       }
     }
+  });
+});
+
+describe('chord_changes', () => {
+  it('validates the pair, finds shared fingers and recalls past scores', async () => {
+    const w = workspaceSchema.parse({ practice: { changes: ['C–Am: best 31, last 28 a minute'] } });
+    const t = buildTools(w);
+    const out = await exec(t.chord_changes, { chords: ['C', 'Am'] });
+    expect(out).toMatchObject({ applied: true, pair: 'C–Am', past: 'C–Am: best 31, last 28 a minute' });
+    expect(out.sharedFretted.length).toBeGreaterThanOrEqual(2); // index on B string fret 1, middle on D string fret 2
+    expect(out.moves).toContain('index finger stays on string 2 fret 1');
+    const gc = await exec(t.chord_changes, { chords: ['G', 'C'] });
+    expect(gc.sharedFretted).toMatch(/^none/);
+    expect(await exec(t.chord_changes, { chords: ['C', 'Q'] })).toHaveProperty('error');
+    expect(await exec(t.chord_changes, { chords: ['G', 'G'] })).toHaveProperty('error');
+  });
+
+  it('progress keeps the best score per pair for the coach', async () => {
+    const { bestChanges, coachSummary } = await import('@/lib/progress/store');
+    const p = { version: 1 as const, level: null, events: [
+      { type: 'changes' as const, pair: 'G–Em', count: 20, t: 1 },
+      { type: 'changes' as const, pair: 'G–Em', count: 27, t: 2 },
+      { type: 'changes' as const, pair: 'G–Em', count: 24, t: 3 },
+    ], minutes: {}, plan: null } as never;
+    expect(bestChanges(p)).toEqual({ 'G–Em': 27 });
+    expect(coachSummary(p).changes).toEqual(['G–Em: best 27, last 24 a minute']);
   });
 });

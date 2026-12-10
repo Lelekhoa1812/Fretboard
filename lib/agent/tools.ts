@@ -4,7 +4,7 @@ import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '..
 import { INSTRUMENTS, getTuning } from '../theory/instruments';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
-import { findVoicings, type Voicing } from '../theory/voicings';
+import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
@@ -321,6 +321,55 @@ export function buildTools(initial: Workspace) {
       },
     }),
 
+    chord_changes: tool({
+      description:
+        'Start the one-minute changes drill: the user switches between two chords for a minute while the app counts clean changes through the microphone (or by tapping) and keeps their best score per pair. It appears as a card here in the chat. Use it when the user struggles to change between two chords quickly, asks for a chord-change exercise, or a lesson or plan needs change practice. The workspace practice.changes field lists past scores; use them to encourage and to pick the pair to drill (the slowest one).',
+      inputSchema: z.object({
+        chords: z.array(z.string().max(12)).length(2).describe('The two chords, e.g. ["G", "C"]'),
+        tip: z.string().max(200).optional().describe('One short tip for this particular change, such as a shared or pivot finger'),
+      }),
+      execute: async ({ chords }) => {
+        const parsed = chords.map((c) => parseChordSymbol(c));
+        const bad = chords.filter((_, n) => !parsed[n]);
+        if (bad.length) return { error: `Not a chord name: ${bad.join(', ')}` };
+        if (parsed[0]!.symbol === parsed[1]!.symbol) return { error: 'Give two different chords.' };
+        const tuning = currentTuning();
+        const voicings = parsed.map((c) => commonVoicing(c!, tuning));
+        const shapes = parsed.map((c, n) => {
+          const v = voicings[n];
+          return { chord: c!.symbol, frets: v ? v.frets.map((f) => (f === null ? 'x' : String(f))).join('-') : null };
+        });
+        // Where each fretting finger is in each shape, as players say it (string 1 = highest).
+        const where = (v: (typeof voicings)[number], finger: number) => {
+          if (!v) return null;
+          const at = v.frets.map((f, i) => (v.fingers[i] === finger && f ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean);
+          return at.length ? at.join(' and ') : null;
+        };
+        const moves = [1, 2, 3, 4]
+          .map((f) => {
+            const from = where(voicings[0], f);
+            const to = where(voicings[1], f);
+            if (!from && !to) return null;
+            const name = ['', 'index', 'middle', 'ring', 'little'][f];
+            return from === to ? `${name} finger stays on ${from}` : `${name} finger: ${from ?? 'not used'} → ${to ?? 'lifted'}`;
+          })
+          .filter(Boolean);
+        const pair = `${parsed[0]!.symbol}–${parsed[1]!.symbol}`;
+        const past = ws.practice?.changes?.find((x) => x.startsWith(`${pair}:`));
+        // Fingers that stay on the same string and fret in both shapes: the anchor to keep down.
+        const [a, b] = shapes.map((s) => s.frets?.split('-'));
+        const common = a && b ? a.map((f, i) => (f !== 'x' && f !== '0' && f === b[i] ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean) : [];
+        return {
+          applied: true,
+          pair,
+          shapes,
+          moves,
+          sharedFretted: common.length ? common : 'none: no finger stays on the same string and fret, so the whole hand moves as one shape',
+          past: past ?? null,
+          note: 'Describe the change only from moves and sharedFretted; do not claim any other shared fingers. The card counts and keeps the best score; the minute starts when the first chord rings.',
+        };
+      },
+    }),
     style_guide: tool({
       description:
         'How a genre or style is played: its typical progressions realised in a key, scales for soloing, chord colours, grooves (strumming/picking patterns), techniques and a practice step for each level. Call it for any question about playing in a style or genre (blues, rock, jazz, funk, reggae, country, folk, pop, metal, bossa nova, soul, punk) before explaining, then show a progression or groove from it.',
@@ -453,7 +502,16 @@ export function buildTools(initial: Workspace) {
         }
         if (problems.length) return { error: `Fix and call again: ${problems.join('; ')}. ${chordSymbolDoc}` };
         // The card reads the lesson from the call's input; echoing it back would double it in the history.
-        return { applied: true, title: lesson.title, steps: lesson.steps.length };
+        // The shapes the card shows, so any fingering the coach writes matches them.
+        const syms = [...new Set(lesson.steps.flatMap((st) => [st.show?.chord, ...(st.chords ?? [])]).filter((x): x is string => !!x))].slice(0, 8);
+        const shapes = Object.fromEntries(
+          syms.flatMap((sym) => {
+            const c = parseChordSymbol(sym);
+            const v = c && commonVoicing(c, currentTuning());
+            return v ? [[c!.symbol, { frets: v.frets.map((f) => (f === null ? 'x' : f)).join('-'), fingers: v.fingers.map((f) => (f === null ? 'x' : f)).join('-') }]] : [];
+          }),
+        );
+        return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The card shows these shapes and fingerings (lowest string first; fingers 1 index to 4 little). If you mention a fingering, use these exactly.' };
       },
     }),
 

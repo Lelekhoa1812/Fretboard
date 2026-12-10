@@ -2,7 +2,7 @@ import { parseChordSymbol } from '../theory/chords';
 import { getTuning, type Tuning } from '../theory/instruments';
 import { parseNote, noteLabel } from '../theory/notes';
 import { SCALE_BY_ID, buildScale } from '../theory/scales';
-import { findVoicings } from '../theory/voicings';
+import { commonVoicing } from '../theory/voicings';
 import { GROOVE_BY_ID, describePattern } from '../theory/rhythm';
 
 /**
@@ -26,7 +26,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 function chordLine(symbol: string, tuning: Tuning): string | null {
   const c = parseChordSymbol(symbol);
   if (!c) return null;
-  const v = findVoicings(c, tuning, { limit: 1, maxFret: 12 })[0];
+  const v = commonVoicing(c, tuning);
   return v ? `${c.label}: ${v.frets.map((f) => (f === null ? 'x' : f)).join(' ')} (lowest string first)` : c.label;
 }
 

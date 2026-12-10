@@ -32,6 +32,8 @@ export const workspaceSchema = z.object({
       skills: z.array(clip(80)).transform((a) => a.slice(0, 6)).optional(),
       /** Learning-path unit ids the user has finished as lessons. */
       lessons: z.array(clip(40)).transform((a) => a.slice(0, 40)).optional(),
+      /** One-minute-changes scores per chord pair, e.g. "G–Em: best 32, last 28 a minute". */
+      changes: z.array(clip(60)).transform((a) => a.slice(0, 8)).optional(),
     })
     .optional(),
 });

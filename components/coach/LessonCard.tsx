@@ -14,8 +14,10 @@ import { useShell } from '../shell';
 import { useWorkbench } from '../state';
 import { QuizCard } from './QuizCard';
 import { ChordCheck } from './ChordCheck';
+import { ChangesCard } from './ChangesCard';
 import { RhythmPlayer, voiceChords } from './RhythmPlayer';
 import { getTuning } from '@/lib/theory/instruments';
+import { commonVoicing } from '@/lib/theory/voicings';
 import { strum } from '@/lib/audio/synth';
 import type { Level } from '@/lib/theory/rhythm';
 import { lessonHandout, printHandout } from '@/lib/lessons/handout';
@@ -51,6 +53,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   const { revealNeck } = useShell();
   const [i, setI] = useState(0);
   const [checking, setChecking] = useState(false);
+  const [drilling, setDrilling] = useState(false);
   const [finished, setFinished] = useState(false);
   const steps = lesson.steps ?? [];
   const step = steps[i];
@@ -59,6 +62,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   const go = (n: number) => {
     setI(n);
     setChecking(false);
+    setDrilling(false);
     setCurrentLesson(`"${lesson.title}" (${level}), step ${n + 1} of ${steps.length}: ${steps[n]?.title ?? ''}`);
   };
 
@@ -102,6 +106,20 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   };
 
   const groove = step.groove ? GROOVE_BY_ID.get(step.groove) : undefined;
+  // The engine's shape and fingering for each chord in the step, so the card is right whatever the text says.
+  const fingerName = ['open', 'index', 'middle', 'ring', 'little'];
+  const shapeLines = state.instrument.startsWith('bass')
+    ? []
+    : [...new Set([step.show?.chord, ...(step.chords ?? [])].filter((x): x is string => !!x))].slice(0, 6).flatMap((sym) => {
+        const c = parseChordSymbol(sym);
+        const v = c && commonVoicing(c, getTuning(state.instrument, state.tuning));
+        if (!v) return [];
+        const n = v.frets.length;
+        const parts = v.frets
+          .map((f, i) => (f && v.fingers[i] ? `${fingerName[v.fingers[i]!]} on string ${n - i} fret ${f}` : null))
+          .filter(Boolean);
+        return [`${c!.label}: ${v.frets.map((f) => (f === null ? 'x' : f)).join(' ')}${parts.length ? ` · ${parts.join(', ')}` : ''}`];
+      });
   // Chords the learner can play for the listener to check (not on bass, where the listener can't name chords).
   const toCheck = state.instrument.startsWith('bass')
     ? []
@@ -145,6 +163,13 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
         <p className="lesson__count">Step {i + 1} of {steps.length}</p>
         <h5 className="lesson__steptitle">{step.title}</h5>
         <p className="lesson__text">{typeset(step.text)}</p>
+        {shapeLines.length > 0 && (
+          <ul className="lesson__shapes" aria-label="Shapes">
+            {shapeLines.map((l) => (
+              <li key={l}>{typeset(l)}</li>
+            ))}
+          </ul>
+        )}
         {(
           <div className="lesson__actions">
             {showLabel && <button className="btn btn--secondary btn--sm" onClick={show}>{typeset(showLabel)}</button>}
@@ -165,6 +190,12 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
             rhythm={{ id: groove.id, name: groove.name, meter: groove.meter, perBeat: groove.perBeat, pattern: groove.pattern, swing: groove.swing, bpm: step.bpm ?? Math.round((groove.bpm[0] + groove.bpm[1]) / 2), chords: step.chords }}
           />
         )}
+        {toCheck.length === 2 && interactive && !drilling && (
+          <button className="link" onClick={() => setDrilling(true)}>
+            Time your changes (one minute)
+          </button>
+        )}
+        {drilling && toCheck.length === 2 && <ChangesCard key={`d${i}`} chords={[toCheck[0], toCheck[1]]} onAsk={onSend} />}
         {toCheck.length > 0 && interactive && <ChordCheck key={`${i}:${toCheck.join(',')}`} chords={toCheck} onAsk={onSend} />}
         {checking && quiz && <QuizCard key={`${i}`} quiz={quiz} onDone={() => undefined} record={recordAnswers} interactive />}
       </div>

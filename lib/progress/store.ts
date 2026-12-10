@@ -15,7 +15,8 @@ export type PracticeEvent =
   | { type: 'tuned'; note: string }
   | { type: 'coach'; chars: number }
   | { type: 'plan_item'; plan: string; item: string; done: boolean }
-  | { type: 'lesson'; title: string; level: string; unit?: string };
+  | { type: 'lesson'; title: string; level: string; unit?: string }
+  | { type: 'changes'; pair: string; count: number };
 
 export type LoggedEvent = PracticeEvent & { t: number };
 
@@ -235,13 +236,20 @@ export function milestones(p: ProgressData): Milestone[] {
   ];
 }
 
+/** Best one-minute-changes score per chord pair, e.g. { "G–Em": 32 }. */
+export function bestChanges(p: ProgressData): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const e of p.events) if (e.type === 'changes') out[e.pair] = Math.max(out[e.pair] ?? 0, e.count);
+  return out;
+}
+
 /** Compact summary sent to the coach. */
 export function coachSummary(p: ProgressData) {
   const recent = [...p.events]
     .reverse()
     .filter((e) => e.type !== 'coach')
     .slice(0, 6)
-    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type === 'lesson' ? `finished lesson ${e.title}` : e.type))
+    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type === 'lesson' ? `finished lesson ${e.title}` : e.type === 'changes' ? `${e.count} changes a minute, ${e.pair}` : e.type))
     .map((s) => s.slice(0, 80));
   return {
     level: p.level ?? undefined,
@@ -251,5 +259,11 @@ export function coachSummary(p: ProgressData) {
     activePlan: p.plan ? `${p.plan.title} (${Object.keys(p.plan.done).length}/${p.plan.days.reduce((a, d) => a + d.items.length, 0)} done)` : undefined,
     skills: masterySummary(getMastery()),
     lessons: [...new Set(p.events.flatMap((e) => (e.type === 'lesson' && e.unit ? [e.unit] : [])))].slice(-40),
+    changes: (() => {
+      const best = bestChanges(p);
+      const last: Record<string, number> = {};
+      for (const e of p.events) if (e.type === 'changes') last[e.pair] = e.count;
+      return Object.keys(best).slice(-8).map((k) => `${k}: best ${best[k]}, last ${last[k]} a minute`);
+    })(),
   };
 }
