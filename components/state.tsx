@@ -1,0 +1,160 @@
+'use client';
+
+import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import type { AccidentalPreference } from '@/lib/theory/notes';
+import type { Instrument } from '@/lib/theory/instruments';
+
+export type View = 'notes' | 'chords' | 'scales' | 'keys';
+export type Labels = 'notes' | 'intervals';
+
+export interface Progression {
+  title: string;
+  key?: string;
+  bpm: number;
+  beatsPerChord: number;
+  chords: string[];
+}
+
+export interface WorkbenchState {
+  instrument: Instrument['id'];
+  tuning: string;
+  accidentals: AccidentalPreference;
+  frets: number;
+  view: View;
+  labels: Labels;
+  rootPc: number;
+  chordQuality: string;
+  scaleType: string;
+  keyScale: string;
+  keySevenths: boolean;
+  /** Notes view: selected pitch classes. */
+  notePcs: number[];
+  /** Notes view: individually tapped positions "string:fret". */
+  tapped: string[];
+  voicingId: string | null;
+  range: [number, number] | null;
+  caption: string | null;
+  /** Free note set shown by the coach (kind=notes). */
+  coachNotes: number[] | null;
+  progression: Progression | null;
+  progressionIndex: number;
+  theme: 'light' | 'dark' | 'system';
+}
+
+export const initialState: WorkbenchState = {
+  instrument: 'guitar',
+  tuning: 'standard',
+  accidentals: 'flats',
+  frets: 15,
+  view: 'chords',
+  labels: 'notes',
+  rootPc: 0,
+  chordQuality: 'maj7',
+  scaleType: 'major',
+  keyScale: 'major',
+  keySevenths: false,
+  notePcs: [],
+  tapped: [],
+  voicingId: null,
+  range: null,
+  caption: null,
+  coachNotes: null,
+  progression: null,
+  progressionIndex: 0,
+  theme: 'system',
+};
+
+export type Action =
+  | { type: 'set'; patch: Partial<WorkbenchState> }
+  | { type: 'view'; view: View }
+  | { type: 'root'; pc: number }
+  | { type: 'toggleNote'; pc: number }
+  | { type: 'tap'; key: string }
+  | { type: 'clearNotes' }
+  | { type: 'progressionStep'; index: number };
+
+function reducer(state: WorkbenchState, action: Action): WorkbenchState {
+  switch (action.type) {
+    case 'set':
+      return { ...state, ...action.patch };
+    case 'view':
+      return { ...state, view: action.view, voicingId: null, caption: null, coachNotes: null };
+    case 'root':
+      return { ...state, rootPc: action.pc, voicingId: null, caption: null, coachNotes: null };
+    case 'toggleNote': {
+      const has = state.notePcs.includes(action.pc);
+      return { ...state, notePcs: has ? state.notePcs.filter((p) => p !== action.pc) : [...state.notePcs, action.pc], coachNotes: null };
+    }
+    case 'tap': {
+      // one tapped fret per string, like a real hand
+      const [s] = action.key.split(':');
+      const others = state.tapped.filter((k) => k.split(':')[0] !== s);
+      const already = state.tapped.includes(action.key);
+      return { ...state, tapped: already ? others : [...others, action.key] };
+    }
+    case 'clearNotes':
+      return { ...state, notePcs: [], tapped: [], coachNotes: null };
+    case 'progressionStep':
+      return { ...state, progressionIndex: action.index };
+  }
+}
+
+const PERSIST_KEYS: (keyof WorkbenchState)[] = [
+  'instrument',
+  'tuning',
+  'accidentals',
+  'frets',
+  'view',
+  'labels',
+  'rootPc',
+  'chordQuality',
+  'scaleType',
+  'keyScale',
+  'keySevenths',
+  'theme',
+  'progression',
+];
+const STORAGE_KEY = 'fretboard.workbench.v2';
+
+const Ctx = createContext<{ state: WorkbenchState; dispatch: (a: Action) => void } | null>(null);
+
+export function WorkbenchProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) dispatch({ type: 'set', patch: JSON.parse(raw) });
+    } catch {
+      /* first visit or storage unavailable */
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        const out: Partial<WorkbenchState> = {};
+        for (const k of PERSIST_KEYS) (out as Record<string, unknown>)[k] = state[k];
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
+      } catch {
+        /* storage full or blocked: settings simply do not persist */
+      }
+    }, 250);
+    return () => clearTimeout(id);
+  }, [state]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.theme === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', state.theme);
+  }, [state.theme]);
+
+  const value = useMemo(() => ({ state, dispatch }), [state]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useWorkbench() {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('useWorkbench outside provider');
+  return v;
+}

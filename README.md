@@ -1,221 +1,79 @@
-# Fretboard AI
+# Fretboard
 
-**Enterprise-Grade AI-Powered Guitar Learning Platform**
+A practice workbench for guitar, bass and ukulele. See any chord, scale or key on the neck, hear it, pick a playable fingering, tune up, let the microphone name the chord you are strumming, and ask a coach that answers by putting things on the fretboard.
 
-Fretboard AI is a comprehensive music education platform that combines advanced artificial intelligence with interactive fretboard visualization to deliver personalized guitar learning experiences. Built on modern web technologies and powered by NVIDIA's cutting-edge language models, the platform offers real-time audio analysis, intelligent tutoring, and adaptive learning capabilities.
+Live: https://fretboard-ten.vercel.app
 
-## Platform Overview
+## What it does
 
-Fretboard AI represents the next generation of music education technology, featuring:
+- **Explore.** Chords (39 qualities), scales and modes (17), keys with diatonic triads or sevenths and Roman numerals, and a Notes view where you tap frets and Fretboard names the chord. Notes are spelled for the key (F♯ major has E♯, C°7 has B𝄫).
+- **Fingerings.** Voicings are searched, not looked up: every fret combination in a hand position is checked for the chord's tones, a playable span and finger count, barres are detected, and the results are ranked. This works on every tuning, including drop D, DADGAD, open tunings, bass and re-entrant ukulele.
+- **Hear it.** A plucked-string synth (Karplus–Strong) strums any shape or note.
+- **Progressions.** Build one from a key, or let the coach load one, then step through or play along at a set tempo.
+- **Listen.** A tuner (YIN pitch detection, cents from the nearest note and nearest open string) and a chord listener (spectral-peak chroma matched against chord templates that model overtones). The microphone opens only when you press the button and audio never leaves the device.
+- **Coach.** An agent with theory and display tools. It looks facts up rather than recalling them, shows chords, scales and progressions on your fretboard, offers alternatives as playable cards, switches instrument, and writes practice plans into the Practice tab. Dictation is available where the browser supports speech recognition.
+- **Practice.** Engaged minutes, streak, a two-week calendar, milestones and the current plan as a checklist. Stored in the browser only.
 
-## Screenshots
+## How the coach works
 
-### Interactive Fretboard Interface
-![Fretboard Interface](img/demo.png)
-*Main fretboard interface with real-time note highlighting and chord visualization*
+`app/api/coach/route.ts` streams an AI SDK 7 agent (`lib/agent/coach.ts`) through FreeRouter, an OpenAI-compatible gateway.
 
-### AI-Powered Chord Analysis
-![Chord Analysis](img/chords.png)
-*Advanced chord progression analysis with AI-generated insights and harmonic relationships*
+- **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`. Display tools return directives that the browser applies once per tool call.
+- **No keyword routing.** The model decides which tools to call from the instructions in `lib/agent/instructions.ts`; nothing parses the user's words.
+- **Model chain** (`lib/agent/models.ts`): a fallback model that tries each model in order and fails over before the first token arrives (15 s per attempt). The default order comes from the live eval and measured latency; override it with `COACH_MODELS`.
+- **Limits.** Six steps, 1,400 output tokens, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 40 messages of history, and a per-instance rate limit (`COACH_RATE_PER_MINUTE`, default 20).
 
-### Scale Visualization
-![Scale Patterns](img/scales.png)
-*Comprehensive scale patterns with interactive fretboard positioning and theory explanations*
+## Running it
 
-### AI Assistant Interface
-![AI Assistant](img/chatbot.png)
-*Intelligent music theory assistant with voice control and personalized learning guidance*
+Requires Node 22 or later.
 
-- **Advanced AI Integration**: NVIDIA NIM API with intelligent model selection and load balancing
-- **Real-Time Audio Processing**: Web Audio API integration for live chord detection and feedback
-- **Interactive Fretboard Visualization**: Multi-instrument support with dynamic note highlighting
-- **Comprehensive Music Theory Engine**: 20+ chord types, multiple scales, and harmonic analysis
-- **Adaptive Learning System**: Personalized progress tracking and skill assessment
-- **Voice-Controlled Interface**: Hands-free operation with natural language processing
+```bash
+npm install
+```
 
-## Core Features
+Create `.env` (it is gitignored) with:
 
-### AI-Powered Music Theory Assistant
+```
+FREE_ROUTER_API_URL=https://…/v1
+FREE_ROUTER_API_KEY=…
+```
 
-The platform's intelligent assistant provides comprehensive music theory guidance through:
+```bash
+npm run dev
+```
 
-- **Chord Progression Analysis**: Deep harmonic analysis with emotional impact assessment
-- **Scale Relationship Mapping**: Intelligent scale suggestions for improvisation and composition
-- **Interactive Chord Quality Selector**: Visual modal interface for chord exploration
-- **Real-Time Fretboard Guidance**: Context-aware positioning and fingering recommendations
-- **Music Theory Explanations**: Natural language explanations of complex concepts
+## Checks
 
-### Advanced Audio Analysis Engine
+```bash
+npm run typecheck
+```
 
-Real-time audio processing capabilities include:
+```bash
+npm test
+```
 
-- **Live Chord Detection**: Frequency analysis with confidence scoring
-- **Pitch Accuracy Monitoring**: Tuning precision and intonation feedback
-- **Rhythm and Timing Analysis**: Beat detection and tempo analysis
-- **Technique Assessment**: Playing clarity and dynamics evaluation
-- **Microphone Integration**: Noise suppression and echo cancellation
+Unit tests cover spelling, chord and scale construction, diatonic harmony, related keys, chord identification, voicing validity on every quality and root, and the pitch and chord detectors on synthetic audio.
 
-### Interactive Fretboard System
+The live eval sends 14 tasks to the real coach and checks tool calls and answers deterministically. It needs the `.env` above:
 
-Comprehensive fretboard visualization featuring:
+```bash
+LIVE=1 npx vitest run tests/live/coach.live.test.ts
+```
 
-- **Multi-Instrument Support**: Guitar, Bass (4/5 strings), and Ukulele
-- **Dynamic Note Highlighting**: Real-time position visualization
-- **Hand Position Filtering**: 5-fret window focus for practical playing
-- **Accidental Toggle**: Flats and sharps notation support
-- **Fret Range Control**: Configurable fretboard length (5-30 frets)
-- **Multiple Note Display**: Simultaneous note comparison
+`EVAL_MODELS=a,b` runs each model on its own; `EVAL_REPEAT=n` repeats every task.
 
-### Gamification and Progress Tracking
+## Layout
 
-Advanced learning motivation system with:
+```
+app/            Next.js App Router: page, layout, global styles, /api/coach
+components/     Workbench shell, Fretboard, Explorer, coach, listen and practice panels
+lib/theory/     notes, chords, scales, instruments, voicing search
+lib/audio/      synth, pitch and chord detection
+lib/agent/      coach loop, tools, instructions, model chain, workspace schema
+lib/progress/   on-device practice history
+tests/          unit tests and the live eval
+```
 
-- **Achievement System**: 10+ milestones with point-based progression
-- **Badge Collection**: Bronze, Silver, Gold, and Platinum player levels
-- **Challenge System**: Daily, weekly, and custom practice goals
-- **Progress Analytics**: Detailed performance metrics and trend analysis
-- **Adaptive Difficulty**: AI-adjusted content based on skill level
+## Licence
 
-### Voice-Controlled Interface
-
-Hands-free operation through:
-
-- **Natural Language Commands**: Conversational interaction with the platform
-- **Voice Recognition**: Web Speech API integration with error handling
-- **Audio Feedback**: Text-to-speech responses with voice selection
-- **Custom Commands**: Extensible command system for new interactions
-- **Multi-language Support**: International user accessibility
-
-### AI-Generated Content
-
-Intelligent content creation featuring:
-
-- **Backing Track Generation**: Custom accompaniment for chord progressions
-- **Practice Exercise Creation**: Personalized skill-building routines
-- **Music Theory Tutoring**: Interactive concept explanations
-- **Chord Progression Suggestions**: AI-recommended harmonic sequences
-- **Scale Pattern Analysis**: Fretboard position optimization
-
-## Technical Architecture
-
-### Frontend Technology Stack
-
-- **Framework**: Next.js 14 with React 18 and TypeScript
-- **Styling**: CSS3 with responsive design and advanced animations
-- **State Management**: React hooks with optimized re-rendering
-- **Audio Processing**: Web Audio API with real-time analysis
-- **Voice Integration**: Web Speech API for hands-free control
-
-### AI Integration
-
-- **Primary Engine**: NVIDIA NIM API with multiple model support
-- **Load Balancing**: Round-robin distribution across 6 API keys
-- **Model Selection**: Intelligent task-based model routing
-- **Context Management**: Chat history with relevance ranking
-- **Fallback Systems**: Graceful degradation when services unavailable
-
-### Audio Processing
-
-- **Real-Time Analysis**: FFT-based frequency analysis
-- **Chord Recognition**: Advanced pattern matching algorithms
-- **Audio Synthesis**: Procedural backing track generation
-- **Microphone Integration**: High-quality audio input processing
-
-## Performance Specifications
-
-### Response Times
-- **AI Analysis**: < 2 seconds average response time
-- **Audio Processing**: < 100ms latency for real-time feedback
-- **Voice Recognition**: 98% accuracy in command recognition
-- **Fretboard Rendering**: 60fps smooth animations
-
-### Scalability
-- **Concurrent Users**: Supports multiple simultaneous sessions
-- **API Load Balancing**: Distributed across multiple NVIDIA endpoints
-- **Caching**: Intelligent response caching for improved performance
-- **Resource Optimization**: Efficient memory and CPU usage
-
-## User Experience
-
-### Learning Paths
-- **Beginner**: Basic chord recognition and fretboard navigation
-- **Intermediate**: Scale patterns and chord progression analysis
-- **Advanced**: Complex harmony and improvisation techniques
-
-### Accessibility
-- **Voice Control**: Complete hands-free operation
-- **Visual Feedback**: High-contrast interface with clear indicators
-- **Responsive Design**: Optimized for desktop and mobile devices
-- **Screen Reader Support**: Full accessibility compliance
-
-## Integration Capabilities
-
-### API Endpoints
-- **Music Analysis**: `/api/music-analysis` for AI-powered insights
-- **Audio Processing**: Real-time chord detection and feedback
-- **Progress Tracking**: User analytics and performance metrics
-- **Content Generation**: Dynamic exercise and backing track creation
-
-### Data Management
-- **User Profiles**: Adaptive learning preferences and skill assessment
-- **Progress Tracking**: Comprehensive analytics with trend analysis
-- **Session Management**: Persistent learning state across sessions
-- **Export Capabilities**: Progress data export for external analysis
-
-## Deployment and Infrastructure
-
-### Production Environment
-- **Hosting**: Vercel with global CDN distribution
-- **Database**: Serverless architecture with optimized caching
-- **Security**: Encrypted data transmission and secure API handling
-- **Monitoring**: Real-time performance and error tracking
-
-### Development Workflow
-- **Version Control**: Git-based development with feature branching
-- **Testing**: Automated testing with comprehensive coverage
-- **CI/CD**: Automated deployment with quality gates
-- **Documentation**: Comprehensive API and feature documentation
-
-## Getting Started
-
-### Prerequisites
-- Modern web browser with Web Audio API support
-- Microphone access for audio analysis features
-- Internet connection for AI service integration
-
-### Quick Start
-1. Navigate to the platform URL
-2. Grant microphone permissions for audio features
-3. Select your instrument and preferred notation
-4. Begin exploring with the interactive fretboard
-5. Access AI assistance through the voice interface
-
-### Advanced Configuration
-- Configure NVIDIA API keys for enhanced AI capabilities
-- Customize learning preferences and difficulty settings
-- Set up progress tracking and achievement goals
-- Enable voice control for hands-free operation
-
-## Documentation
-
-- **[AI Features Guide](AI.md)**: Comprehensive AI capabilities documentation
-- **[Technical Setup](NEXTJS.md)**: Development and deployment instructions
-- **[API Reference](AI.md#-api-reference)**: Complete API documentation
-
-## Live Demonstrations
-
-- **[Legacy Version](https://lelekhoa1812.github.io/Fretboard/legacy/)**: Original implementation
-- **[AI-Powered Platform](https://fretboard-ten.vercel.app/)**: Current production version
-
-## Support and Community
-
-For technical support, feature requests, or community engagement:
-
-- **Documentation**: Comprehensive guides and API references
-- **Issue Tracking**: GitHub-based issue management
-- **Community Forum**: User discussions and feature requests
-- **Developer Resources**: Integration guides and SDK documentation
-
----
-
-**Fretboard AI** - Transforming music education through artificial intelligence and interactive technology.
+See [LICENSE](LICENSE).

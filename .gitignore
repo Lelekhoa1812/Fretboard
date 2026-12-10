@@ -1,4 +1,9 @@
-.env
+.env*
 .vercel
 node_modules/
 .next/
+.goal-loop/
+review/
+.claude/
+tsconfig.tsbuildinfo
+next-env.d.ts

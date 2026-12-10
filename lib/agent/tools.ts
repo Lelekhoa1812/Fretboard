@@ -1,0 +1,314 @@
+import { tool } from 'ai';
+import { z } from 'zod';
+import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
+import { INSTRUMENTS, getTuning } from '../theory/instruments';
+import { noteId, parseNote, pc } from '../theory/notes';
+import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
+import { findVoicings, type Voicing } from '../theory/voicings';
+import type { Workspace } from './context';
+
+/**
+ * Tools give the coach exact theory facts and the ability to change what the
+ * user sees. They never interpret the user's words; the model decides when to
+ * call them, and every argument is validated by its schema.
+ */
+
+const scaleIds = SCALE_TYPES.map((s) => s.id) as [string, ...string[]];
+const heptatonicIds = SCALE_TYPES.filter((s) => s.heptatonic).map((s) => s.id) as [string, ...string[]];
+const instrumentIds = INSTRUMENTS.map((i) => i.id) as [string, ...string[]];
+
+const chordSymbolDoc =
+  'A written chord symbol: root (A–G with optional # or b) + suffix + optional /bass. ' +
+  `Suffixes: ${CHORD_QUALITIES.map((q) => (q.id === 'maj' ? '(none)=major' : q.id)).join(', ')}. ` +
+  'Examples: "C", "F#m7b5", "Bbmaj7", "E7#9", "G/B".';
+
+function chordOrError(symbol: string): Chord | { error: string } {
+  const chord = parseChordSymbol(symbol);
+  if (!chord) return { error: `"${symbol}" is not a chord symbol I can read. ${chordSymbolDoc}` };
+  return chord;
+}
+
+function rootOrError(root: string) {
+  const note = parseNote(root);
+  return note ?? { error: `"${root}" is not a note name. Use A–G with optional # or b, e.g. "F#", "Bb".` };
+}
+
+const chordFacts = (c: Chord) => ({
+  symbol: c.symbol,
+  written: c.label,
+  name: c.name,
+  tones: c.tones.map((t) => ({ note: t.id, interval: t.interval, optional: t.optional })),
+  bass: c.bass ? noteId(c.bass) : undefined,
+});
+
+export const voicingSummary = (v: Voicing) => ({
+  id: v.id,
+  frets: v.id,
+  baseFret: v.baseFret,
+  bassInterval: v.bassInterval,
+  tags: v.tags,
+  notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
+});
+
+export function buildTools(workspace: Workspace) {
+  const currentTuning = () => getTuning(workspace.instrument, workspace.tuning);
+
+  return {
+    lookup_chord: tool({
+      description:
+        "Exact notes and intervals of one or more chords, plus a few playable fingerings for each on the user's current instrument. Look up several chords in one call.",
+      inputSchema: z.object({ symbols: z.array(z.string().min(1).max(24)).min(1).max(8).describe(chordSymbolDoc) }),
+      execute: async ({ symbols }) =>
+        symbols.map((symbol) => {
+          const c = chordOrError(symbol);
+          if ('error' in c) return { symbol, ...c };
+          return { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map(voicingSummary) };
+        }),
+    }),
+
+    lookup_scale: tool({
+      description: 'Exact spelled notes of a scale or mode on a root, plus its related keys (relative, parallel, parent major).',
+      inputSchema: z.object({
+        root: z.string().min(1).max(4).describe('Root note, e.g. "A", "F#", "Bb"'),
+        scale: z.enum(scaleIds).describe(SCALE_TYPES.map((s) => `${s.id} = ${s.name}`).join('; ')),
+      }),
+      execute: async ({ root, scale }) => {
+        const r = rootOrError(root);
+        if ('error' in r) return r;
+        const s = buildScale(r, SCALE_BY_ID.get(scale)!);
+        return { name: s.label, notes: s.degrees.map((d) => ({ note: d.id, degree: d.interval })), relatedKeys: relatedKeys(s) };
+      },
+    }),
+
+    key_harmony: tool({
+      description:
+        'The diatonic chords of a key (triads or sevenths) with Roman numerals and harmonic function, plus related keys. Use for any question about chords in a key, progressions, Roman numerals or key relationships.',
+      inputSchema: z.object({
+        tonic: z.string().min(1).max(4),
+        scale: z.enum(heptatonicIds).default('major'),
+        sevenths: z.boolean().default(false),
+      }),
+      execute: async ({ tonic, scale, sevenths }) => {
+        const r = rootOrError(tonic);
+        if ('error' in r) return r;
+        const s = buildScale(r, SCALE_BY_ID.get(scale)!);
+        return {
+          key: s.label,
+          relatedKeys: relatedKeys(s),
+          chords: diatonicChords(s, sevenths ? 4 : 3).map((d) => ({
+            degree: d.degree,
+            roman: d.roman,
+            symbol: d.chord.symbol,
+            written: d.chord.label,
+            function: d.function,
+          })),
+        };
+      },
+    }),
+
+    identify_chord: tool({
+      description: 'Name the chord formed by a set of notes (optionally with the lowest note). Returns ranked candidates.',
+      inputSchema: z.object({
+        notes: z.array(z.string().min(1).max(4)).min(2).max(8),
+        bass: z.string().min(1).max(4).optional(),
+      }),
+      execute: async ({ notes, bass }) => {
+        const parsed = notes.map(parseNote);
+        if (parsed.some((n) => !n)) return { error: 'Every note must be a note name such as "C", "Eb", "F#".' };
+        const b = bass ? parseNote(bass) : null;
+        const matches = identifyChord(
+          parsed.map((n) => pc(n!)),
+          { bassPc: b ? pc(b) : undefined, pref: workspace.accidentals },
+        );
+        return {
+          candidates: matches.slice(0, 4).map((m) => ({ symbol: m.chord.symbol, written: m.chord.label, name: m.chord.name, fit: Number(m.score.toFixed(2)) })),
+        };
+      },
+    }),
+
+    chord_voicings: tool({
+      description:
+        "Playable fingerings for a chord on the user's current instrument and tuning (or another one). Frets are listed from the lowest string; x = muted, 0 = open. Never invent fingerings: use this tool.",
+      inputSchema: z.object({
+        symbol: z.string().min(1).max(24).describe(chordSymbolDoc),
+        instrument: z.enum(instrumentIds).optional(),
+        fromFret: z.number().int().min(0).max(20).optional().describe('Restrict to a hand position starting at this fret'),
+        toFret: z.number().int().min(1).max(24).optional(),
+      }),
+      execute: async ({ symbol, instrument, fromFret, toFret }) => {
+        const c = chordOrError(symbol);
+        if ('error' in c) return c;
+        const tuning = instrument ? getTuning(instrument, 'standard') : currentTuning();
+        const window: [number, number] | undefined =
+          fromFret !== undefined || toFret !== undefined ? [fromFret ?? 0, toFret ?? (fromFret ?? 0) + 4] : undefined;
+        const v = findVoicings(c, tuning, { limit: 6, window });
+        if (!v.length) return { chord: c.symbol, tuning: tuning.name, voicings: [], note: 'No playable voicing in that range.' };
+        return { chord: c.symbol, tuning: tuning.name, voicings: v.map(voicingSummary) };
+      },
+    }),
+
+    show_on_fretboard: tool({
+      description:
+        "Put ONE thing on the user's fretboard: a chord (optionally a specific voicing id), a scale, or a set of notes, optionally within a fret range. The result includes the exact notes, so you do not need a separate lookup. To offer several chords to compare, use show_chord_options instead.",
+      inputSchema: z.object({
+        kind: z.enum(['chord', 'scale', 'notes']),
+        chord: z.string().max(24).optional().describe(`For kind=chord. ${chordSymbolDoc}`),
+        voicingId: z.string().max(40).optional().describe('For kind=chord: a voicing id returned by chord_voicings, e.g. "x-3-2-0-1-0"'),
+        root: z.string().max(4).optional().describe('For kind=scale'),
+        scale: z.enum(scaleIds).optional().describe('For kind=scale'),
+        notes: z.array(z.string().max(4)).max(12).optional().describe('For kind=notes'),
+        fromFret: z.number().int().min(0).max(24).optional(),
+        toFret: z.number().int().min(0).max(24).optional(),
+        caption: z.string().max(140).optional().describe('One short line shown above the fretboard'),
+      }),
+      execute: async (input) => {
+        if (input.kind === 'chord') {
+          if (!input.chord) return { error: 'kind=chord needs "chord".' };
+          const c = chordOrError(input.chord);
+          if ('error' in c) return c;
+          if (input.voicingId && !/^([0-9]{1,2}|x)(-([0-9]{1,2}|x))*$/.test(input.voicingId)) {
+            return { error: 'voicingId must be an id returned by chord_voicings, like "x-3-2-0-1-0".' };
+          }
+          if (input.voicingId && input.voicingId.split('-').length !== currentTuning().strings.length) {
+            return { error: `voicingId must list ${currentTuning().strings.length} strings for the current instrument.` };
+          }
+          return {
+            applied: true,
+            display: { kind: 'chord' as const, chord: c.symbol, voicingId: input.voicingId, range: range(input), caption: input.caption },
+            facts: chordFacts(c),
+            voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map(voicingSummary),
+          };
+        }
+        if (input.kind === 'scale') {
+          if (!input.root || !input.scale) return { error: 'kind=scale needs "root" and "scale".' };
+          const r = rootOrError(input.root);
+          if ('error' in r) return r;
+          const sc = buildScale(r, SCALE_BY_ID.get(input.scale)!);
+          return {
+            applied: true,
+            display: { kind: 'scale' as const, root: noteId(r), scale: input.scale, range: range(input), caption: input.caption },
+            facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
+          };
+        }
+        const notes = (input.notes ?? []).map(parseNote);
+        if (!notes.length || notes.some((n) => !n)) return { error: 'kind=notes needs a list of note names.' };
+        return { applied: true, display: { kind: 'notes' as const, notes: notes.map((n) => noteId(n!)), range: range(input), caption: input.caption } };
+      },
+    }),
+
+    show_chord_options: tool({
+      description:
+        'Present several chords as cards in the chat (for substitutions, alternatives, or "which chord could I use"). Each card shows the chord box and the user taps it to put it on the fretboard and hear it.',
+      inputSchema: z.object({
+        options: z
+          .array(
+            z.object({
+              symbol: z.string().min(1).max(24).describe(chordSymbolDoc),
+              why: z.string().max(140).describe('One short line on what this choice does'),
+            }),
+          )
+          .min(2)
+          .max(6),
+      }),
+      execute: async ({ options }) => {
+        const out = options.map((o) => {
+          const c = parseChordSymbol(o.symbol);
+          if (!c) return { symbol: o.symbol, error: 'unreadable chord symbol' };
+          const v = findVoicings(c, currentTuning(), { limit: 1 })[0];
+          return { symbol: c.symbol, written: c.label, why: o.why, voicingId: v?.id, notes: c.tones.map((t) => t.id).join(' ') };
+        });
+        const bad = out.filter((o) => 'error' in o);
+        if (bad.length === out.length) return { error: `None of the chords could be read. ${chordSymbolDoc}` };
+        return { applied: true, options: out.filter((o) => !('error' in o)), skipped: bad.map((b) => b.symbol) };
+      },
+    }),
+
+    show_progression: tool({
+      description:
+        'Load a chord progression into the progression player so the user can step through and hear it. Use chord symbols; give a key if known.',
+      inputSchema: z.object({
+        title: z.string().max(80),
+        chords: z.array(z.string().min(1).max(24)).min(1).max(16),
+        key: z.string().max(24).optional().describe('e.g. "G major", "A minor"'),
+        bpm: z.number().int().min(40).max(200).optional(),
+        beatsPerChord: z.number().int().min(1).max(8).optional(),
+      }),
+      execute: async ({ title, chords, key, bpm, beatsPerChord }) => {
+        const bad = chords.filter((s) => !parseChordSymbol(s));
+        if (bad.length) return { error: `Unreadable chord symbols: ${bad.join(', ')}. ${chordSymbolDoc}` };
+        return {
+          applied: true,
+          progression: {
+            title,
+            key,
+            bpm: bpm ?? 80,
+            beatsPerChord: beatsPerChord ?? 4,
+            chords: chords.map((s) => parseChordSymbol(s)!.symbol),
+          },
+        };
+      },
+    }),
+
+    set_instrument: tool({
+      description: 'Switch the instrument and/or tuning shown on the fretboard.',
+      inputSchema: z.object({
+        instrument: z.enum(instrumentIds),
+        tuning: z.string().max(20).optional().describe(
+          INSTRUMENTS.map((i) => `${i.id}: ${i.tunings.map((t) => t.id).join('|')}`).join('; '),
+        ),
+      }),
+      execute: async ({ instrument, tuning }) => {
+        const inst = INSTRUMENTS.find((i) => i.id === instrument)!;
+        const t = inst.tunings.find((x) => x.id === tuning) ?? inst.tunings[0];
+        return { applied: true, instrument: inst.id, tuning: t.id, tuningName: t.name };
+      },
+    }),
+
+    save_practice_plan: tool({
+      description:
+        "Save a structured practice plan to the user's Practice tab, where they can tick items off and track streaks. Tailor it to their level, goals and recent activity.",
+      inputSchema: z.object({
+        title: z.string().max(80),
+        goal: z.string().max(200),
+        minutesPerDay: z.number().int().min(5).max(240),
+        days: z
+          .array(
+            z.object({
+              label: z.string().max(40).describe('e.g. "Day 1" or "Monday"'),
+              focus: z.string().max(80),
+              items: z
+                .array(
+                  z.object({
+                    title: z.string().max(80),
+                    minutes: z.number().int().min(1).max(120),
+                    detail: z.string().max(300),
+                    show: z
+                      .object({ chord: z.string().max(24).optional(), root: z.string().max(4).optional(), scale: z.enum(scaleIds).optional() })
+                      .optional()
+                      .describe('Optional: what to put on the fretboard for this item'),
+                  }),
+                )
+                .min(1)
+                .max(8),
+            }),
+          )
+          .min(1)
+          .max(14),
+      }),
+      execute: async (plan) => {
+        const bad = plan.days.flatMap((d) => d.items).filter((i) => i.show?.chord && !parseChordSymbol(i.show.chord));
+        if (bad.length) return { error: `Unreadable chord symbols in plan: ${bad.map((b) => b.show!.chord).join(', ')}` };
+        return { applied: true, plan };
+      },
+    }),
+  };
+}
+
+function range(i: { fromFret?: number; toFret?: number }): [number, number] | undefined {
+  if (i.fromFret === undefined && i.toFret === undefined) return undefined;
+  const a = i.fromFret ?? 0;
+  const b = i.toFret ?? a + 4;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+export type CoachTools = ReturnType<typeof buildTools>;

@@ -1,0 +1,254 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
+import { chordOnPc, getQuality } from '@/lib/theory/chords';
+import { getTuning } from '@/lib/theory/instruments';
+import { noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
+import { logEvent, markActive } from '@/lib/progress/store';
+import { IconMic, IconStop } from '../icons';
+import { useWorkbench } from '../state';
+
+type Mode = 'tuner' | 'chords';
+type MicState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'error';
+
+interface Heard {
+  symbol: string;
+  label: string;
+  rootPc: number;
+  quality: string;
+  confidence: number;
+  alternatives: string[];
+}
+
+const QUALITIES = LISTEN_QUALITIES.map((id) => getQuality(id)!);
+const semis = (t: string) => parseInterval(t).semitones;
+
+export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined) => void }) {
+  const { state, dispatch } = useWorkbench();
+  const [mode, setMode] = useState<Mode>('tuner');
+  const [mic, setMic] = useState<MicState>('off');
+  const [pitch, setPitch] = useState<{ midi: number; cents: number; hz: number } | null>(null);
+  const [heard, setHeard] = useState<Heard | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  const [level, setLevel] = useState(0);
+
+  const ctxRef = useRef<AudioContext | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number>(0);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const prefRef = useRef(state.accidentals);
+  prefRef.current = state.accidentals;
+
+  const stop = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    void ctxRef.current?.close();
+    ctxRef.current = null;
+    setMic((m) => (m === 'on' || m === 'asking' ? 'off' : m));
+    setPitch(null);
+    setLevel(0);
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const start = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMic('unsupported');
+      return;
+    }
+    setMic('asking');
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (e) {
+      setMic((e as DOMException)?.name === 'NotAllowedError' ? 'denied' : 'error');
+      return;
+    }
+    const ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 16384;
+    analyser.smoothingTimeConstant = 0;
+    src.connect(analyser);
+    ctxRef.current = ctx;
+    streamRef.current = stream;
+    setMic('on');
+
+    const buf = new Float32Array(analyser.fftSize);
+    let smoothed: number[] | null = null;
+    let lastFrame = 0;
+    let stable: { symbol: string; since: number; logged: boolean } | null = null;
+    let inTune: { midi: number; since: number; logged: boolean } | null = null;
+
+    const loop = (t: number) => {
+      rafRef.current = requestAnimationFrame(loop);
+      if (t - lastFrame < 90) return; // ~11 analyses a second is plenty
+      lastFrame = t;
+      analyser.getFloatTimeDomainData(buf);
+      let rms = 0;
+      for (let i = buf.length - 4096; i < buf.length; i++) rms += buf[i] * buf[i];
+      rms = Math.sqrt(rms / 4096);
+      setLevel(Math.min(1, rms * 8));
+      if (rms > 0.02) markActive(); // playing counts as practice
+
+      if (modeRef.current === 'tuner') {
+        const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate);
+        if (!r || r.clarity < 0.85) return;
+        const n = nearestNote(r.hz);
+        setPitch({ ...n, hz: r.hz });
+        if (Math.abs(n.cents) <= 5) {
+          if (!inTune || inTune.midi !== n.midi) inTune = { midi: n.midi, since: t, logged: false };
+          else if (!inTune.logged && t - inTune.since > 1000) {
+            inTune.logged = true;
+            logEvent({ type: 'tuned', note: noteLabel(noteFromPc(n.midi % 12, prefRef.current)) });
+          }
+        } else inTune = null;
+        return;
+      }
+
+      const c = chroma(buf, ctx.sampleRate);
+      if (!c) {
+        smoothed = null;
+        return;
+      }
+      smoothed = smoothChroma(smoothed, c, 0.45);
+      const ranked = matchChord(smoothed, QUALITIES, semis);
+      const best = ranked[0];
+      const second = ranked.find((x) => x.rootPc !== best.rootPc || x.quality !== best.quality)!;
+      const confidence = Math.max(0, Math.min(1, (best.score - 0.55) / 0.35 + (best.score - second.score) * 2));
+      if (best.score < 0.62) return;
+      const chord = chordOnPc(best.rootPc, getQuality(best.quality)!, prefRef.current);
+      const alts = ranked
+        .slice(1, 6)
+        .filter((x) => best.score - x.score < 0.05)
+        .slice(0, 2)
+        .map((x) => chordOnPc(x.rootPc, getQuality(x.quality)!, prefRef.current).label);
+      setHeard({ symbol: chord.symbol, label: chord.label, rootPc: best.rootPc, quality: best.quality, confidence, alternatives: alts });
+      if (!stable || stable.symbol !== chord.symbol) stable = { symbol: chord.symbol, since: t, logged: false };
+      else if (!stable.logged && t - stable.since > 900) {
+        stable.logged = true;
+        logEvent({ type: 'heard', chord: chord.symbol, confidence: Math.round(confidence * 100) / 100 });
+        setHistory((h) => [chord.label, ...h.filter((x) => x !== chord.label)].slice(0, 8));
+      }
+    };
+    rafRef.current = requestAnimationFrame(loop);
+  }, []);
+
+  // Let the coach know what was heard most recently.
+  useEffect(() => {
+    onHeard(heard ? `${heard.label} (confidence ${Math.round(heard.confidence * 100)}%)` : undefined);
+  }, [heard, onHeard]);
+
+  const tuning = getTuning(state.instrument, state.tuning);
+  const target = pitch ? tuning.strings.reduce((best, s) => (Math.abs(s - (pitch.midi + pitch.cents / 100)) < Math.abs(best - (pitch.midi + pitch.cents / 100)) ? s : best), tuning.strings[0]) : null;
+
+  return (
+    <section className="listen" aria-label="Listen">
+      <div className="panel-head">
+        <h2 className="panel-title">Listen</h2>
+        <div className="seg seg--quiet" role="tablist" aria-label="Listening mode">
+          {(['tuner', 'chords'] as const).map((m) => (
+            <button key={m} role="tab" aria-selected={mode === m} className="seg__item" onClick={() => setMode(m)}>
+              {m === 'tuner' ? 'Tuner' : 'Chords'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {mic !== 'on' ? (
+        <div className="listen__start">
+          <p className="listen__intro">
+            {mode === 'tuner'
+              ? `Play one string at a time. The tuner shows the nearest note and how far off it is, against ${tuning.name} tuning.`
+              : 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.'}{' '}
+            Audio stays on this device.
+          </p>
+          <button className="btn btn--primary" onClick={start} disabled={mic === 'asking'}>
+            <IconMic width={16} height={16} /> {mic === 'asking' ? 'Waiting for permission…' : 'Use microphone'}
+          </button>
+          {mic === 'denied' && <p className="notice" role="alert">Microphone access was blocked. Allow it for this site in your browser settings, then try again.</p>}
+          {mic === 'unsupported' && <p className="notice" role="alert">This browser cannot share a microphone with web pages.</p>}
+          {mic === 'error' && <p className="notice" role="alert">No microphone could be opened. Check that one is connected and not in use by another app.</p>}
+        </div>
+      ) : (
+        <div className="listen__live">
+          <div className="meter" aria-hidden>
+            <span className="meter__bar" style={{ transform: `scaleX(${level})` }} />
+          </div>
+          {mode === 'tuner' ? (
+            <Tuner pitch={pitch} targetMidi={target} />
+          ) : (
+            <div className="heard" aria-live="polite">
+              {heard ? (
+                <>
+                  <p className="heard__label">{heard.label}</p>
+                  <p className="heard__meta">
+                    {heard.confidence > 0.66 ? 'Clear read' : heard.confidence > 0.33 ? 'Probable' : 'Uncertain'}
+                    {heard.alternatives.length > 0 && <> · could also be {heard.alternatives.join(' or ')}</>}
+                  </p>
+                  <button
+                    className="btn btn--secondary btn--sm"
+                    onClick={() =>
+                      dispatch({ type: 'set', patch: { view: 'chords', rootPc: heard.rootPc, chordQuality: heard.quality, voicingId: null, caption: `Heard: ${heard.label}`, range: null, coachNotes: null } })
+                    }
+                  >
+                    Show on fretboard
+                  </button>
+                </>
+              ) : (
+                <p className="heard__wait">Strum and let it ring…</p>
+              )}
+              {history.length > 0 && (
+                <div className="heard__history">
+                  <h3 className="section-h">Recently heard</h3>
+                  <ol>
+                    {history.map((h) => (
+                      <li key={h}>{h}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
+          <button className="btn btn--ghost btn--sm" onClick={stop}>
+            <IconStop width={16} height={16} /> Stop listening
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Tuner({ pitch, targetMidi }: { pitch: { midi: number; cents: number; hz: number } | null; targetMidi: number | null }) {
+  const { state } = useWorkbench();
+  if (!pitch) return <p className="heard__wait">Play a single string…</p>;
+  const name = noteLabel(noteFromPc(pitch.midi % 12, state.accidentals));
+  const octave = Math.floor(pitch.midi / 12) - 1;
+  const ok = Math.abs(pitch.cents) <= 5;
+  const pos = Math.max(-50, Math.min(50, pitch.cents));
+  const targetName = targetMidi !== null ? `${noteLabel(noteFromPc(targetMidi % 12, state.accidentals))}${Math.floor(targetMidi / 12) - 1}` : null;
+  return (
+    <div className={`tuner ${ok ? 'tuner--ok' : ''}`} aria-live="polite">
+      <p className="tuner__note">
+        {name}
+        <sub>{octave}</sub>
+      </p>
+      <div className="tuner__scale" role="meter" aria-valuemin={-50} aria-valuemax={50} aria-valuenow={pitch.cents} aria-label="Cents from pitch">
+        {[-50, -25, 0, 25, 50].map((c) => (
+          <span key={c} className="tuner__tick" style={{ left: `${50 + c}%` }} />
+        ))}
+        <span className="tuner__needle" style={{ left: `${50 + pos}%` }} />
+      </div>
+      <p className="tuner__read">
+        {ok ? 'In tune' : `${Math.abs(pitch.cents)} cents ${pitch.cents < 0 ? 'flat' : 'sharp'}`} · {pitch.hz.toFixed(1)} Hz
+        {targetName && targetMidi !== pitch.midi && <> · nearest open string {targetName}</>}
+      </p>
+    </div>
+  );
+}
+

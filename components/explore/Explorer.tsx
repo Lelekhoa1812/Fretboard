@@ -1,0 +1,442 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { CHORD_QUALITIES, parseChordSymbol } from '@/lib/theory/chords';
+import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { noteFromPc, noteLabel, pc as pcOf } from '@/lib/theory/notes';
+import { SCALE_TYPES } from '@/lib/theory/scales';
+import type { Voicing } from '@/lib/theory/voicings';
+import { computeDisplay, degreeName, keyChords, typesetInterval, type Display } from '@/lib/display';
+import { strum } from '@/lib/audio/synth';
+import { logEvent } from '@/lib/progress/store';
+import { Fretboard } from '../Fretboard';
+import { IconPlay, IconPlus, IconReset } from '../icons';
+import { useWorkbench, type View } from '../state';
+import { ProgressionBar } from './ProgressionBar';
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'chords', label: 'Chords' },
+  { id: 'scales', label: 'Scales' },
+  { id: 'keys', label: 'Keys' },
+  { id: 'notes', label: 'Notes' },
+];
+
+function useOrientation() {
+  const [o, setO] = useState<'horizontal' | 'vertical'>('horizontal');
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 719px)');
+    const apply = () => setO(mq.matches ? 'vertical' : 'horizontal');
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+  return o;
+}
+
+export function Explorer() {
+  const { state, dispatch } = useWorkbench();
+  const display = useMemo(() => computeDisplay(state), [state]);
+  const orientation = useOrientation();
+
+  // Light activity logging for the practice log: one event per distinct focus.
+  useEffect(() => {
+    const t = setTimeout(() => logEvent({ type: 'explore', view: state.view, focus: display.focusText, rootPc: state.view === 'notes' ? undefined : state.rootPc }), 1500);
+    return () => clearTimeout(t);
+  }, [display.focusText, state.view, state.rootPc]);
+
+  return (
+    <section className="explorer" aria-labelledby="focus-title">
+      <div className="explorer__bar">
+        <div className="seg" role="tablist" aria-label="What to explore">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              role="tab"
+              aria-selected={state.view === v.id}
+              className="seg__item"
+              onClick={() => dispatch({ type: 'view', view: v.id })}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+        <LabelToggle />
+      </div>
+
+      <TitleBlock display={display} />
+
+      <Pickers display={display} />
+
+      <div className="neck-wrap" data-orientation={orientation}>
+        <Fretboard
+          display={display}
+          orientation={orientation}
+          interactive={state.view === 'notes'}
+          onTap={(s, f) => {
+            dispatch({ type: 'tap', key: `${s}:${f}` });
+            const tuning = getTuning(state.instrument, state.tuning);
+            strum([tuning.strings[s] + f], { gapMs: 0 });
+          }}
+        />
+      </div>
+
+      {state.view === 'chords' && display.voicings && <Voicings display={display} />}
+      {state.view === 'keys' && <KeyTable />}
+      {state.view === 'notes' && <NotesTools display={display} />}
+      <ProgressionBar />
+    </section>
+  );
+}
+
+function LabelToggle() {
+  const { state, dispatch } = useWorkbench();
+  return (
+    <div className="seg seg--quiet" role="radiogroup" aria-label="Label note-heads with">
+      {(['notes', 'intervals'] as const).map((l) => (
+        <button key={l} role="radio" aria-checked={state.labels === l} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { labels: l } })}>
+          {l === 'notes' ? 'Names' : 'Degrees'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TitleBlock({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const playable = display.voicing ?? display.voicings?.[0];
+  return (
+    <header className="title">
+      <div className="title__main">
+        <h1 id="focus-title" className="title__name">
+          {display.symbol ? <span className="title__symbol">{display.symbol}</span> : null}
+          <span className={display.symbol ? 'title__long' : 'title__symbol'}>{display.title}</span>
+        </h1>
+        <p className="title__sub">
+          {display.subtitle}
+          {(state.caption || state.range || state.voicingId || state.coachNotes) && (
+            <button className="link" onClick={() => dispatch({ type: 'set', patch: { caption: null, range: null, voicingId: null, coachNotes: null } })}>
+              <IconReset width={16} height={16} /> Show whole neck
+            </button>
+          )}
+        </p>
+      </div>
+      {display.legend.length > 0 && (
+        <ol className="legend" aria-label="Notes and degrees">
+          {display.legend.map((l, i) => (
+            <li key={i} className={`legend__item legend__item--${l.role}`}>
+              {l.interval && <span className="legend__deg" aria-hidden>{typesetInterval(l.interval)}</span>}
+              <span className="legend__note">{l.label}</span>
+              {l.interval && <span className="sr-only">, {degreeName(l.interval)}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {playable && state.view === 'chords' && (
+        <button
+          className="btn btn--secondary title__play"
+          onClick={() => {
+            strum(playable.notes.map((n) => n.midi));
+            logEvent({ type: 'play', focus: display.focusText, rootPc: state.rootPc });
+          }}
+        >
+          <IconPlay width={16} height={16} /> Hear it
+        </button>
+      )}
+    </header>
+  );
+}
+
+function Pickers({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const roots = Array.from({ length: 12 }, (_, i) => i);
+  const rootLabel = (p: number) => {
+    if (display.chord && p === display.chord.tones[0].pc) return noteLabel(display.chord.root);
+    return noteLabel(noteFromPc(p, state.accidentals));
+  };
+  const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
+  const frets = Math.min(state.frets, inst.maxFrets);
+  const positions = [[0, 4], [2, 6], [4, 8], [5, 9], [7, 11], [9, 13], [12, 16]].filter(([a]) => a < frets) as [number, number][];
+
+  if (state.view === 'notes') {
+    return (
+      <div className="pickers">
+        <fieldset className="roots">
+          <legend className="pickers__label">Notes</legend>
+          {roots.map((p) => (
+            <button key={p} className="root" aria-pressed={state.notePcs.includes(p)} onClick={() => dispatch({ type: 'toggleNote', pc: p })}>
+              {noteLabel(noteFromPc(p, state.accidentals))}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pickers">
+      <fieldset className="roots">
+        <legend className="pickers__label">{state.view === 'keys' ? 'Tonic' : 'Root'}</legend>
+        {roots.map((p) => (
+          <button key={p} className="root" aria-pressed={state.rootPc === p} onClick={() => dispatch({ type: 'root', pc: p })}>
+            {rootLabel(p)}
+          </button>
+        ))}
+      </fieldset>
+      <div className="pickers__row">
+        {state.view === 'chords' && (
+          <label className="field">
+            <span className="field__label">Quality</span>
+            <select
+              className="select"
+              value={state.chordQuality}
+              onChange={(e) => dispatch({ type: 'set', patch: { chordQuality: e.target.value, voicingId: null, caption: null } })}
+            >
+              {groupBy(CHORD_QUALITIES, (q) => q.family).map(([family, qs]) => (
+                <optgroup key={family} label={family}>
+                  {qs.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.symbol || 'maj'} — {q.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        )}
+        {(state.view === 'scales' || state.view === 'keys') && (
+          <label className="field">
+            <span className="field__label">{state.view === 'keys' ? 'Mode' : 'Scale'}</span>
+            <select
+              className="select"
+              value={state.view === 'keys' ? state.keyScale : state.scaleType}
+              onChange={(e) =>
+                dispatch({ type: 'set', patch: state.view === 'keys' ? { keyScale: e.target.value } : { scaleType: e.target.value, caption: null } })
+              }
+            >
+              {groupBy(
+                SCALE_TYPES.filter((t) => state.view !== 'keys' || t.heptatonic),
+                (t) => t.family,
+              ).map(([family, ts]) => (
+                <optgroup key={family} label={family}>
+                  {ts.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        )}
+        {state.view === 'keys' && (
+          <label className="check">
+            <input type="checkbox" checked={state.keySevenths} onChange={(e) => dispatch({ type: 'set', patch: { keySevenths: e.target.checked } })} />
+            <span>Seventh chords</span>
+          </label>
+        )}
+        {state.view !== 'keys' && !state.voicingId && (
+          <label className="field">
+            <span className="field__label">Hand position</span>
+            <select
+              className="select"
+              value={state.range ? state.range.join('-') : 'all'}
+              onChange={(e) => {
+                const v = e.target.value;
+                dispatch({ type: 'set', patch: { range: v === 'all' ? null : (v.split('-').map(Number) as [number, number]) } });
+              }}
+            >
+              <option value="all">Whole neck</option>
+              {positions.map(([a, b]) => (
+                <option key={a} value={`${a}-${b}`}>
+                  Frets {a}–{b}
+                </option>
+              ))}
+              {state.range && !positions.some(([a, b]) => a === state.range![0] && b === state.range![1]) && (
+                <option value={state.range.join('-')}>Frets {state.range[0]}–{state.range[1]}</option>
+              )}
+            </select>
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Voicings({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const voicings = display.voicings ?? [];
+  if (!voicings.length) return <p className="empty">No playable voicing within {state.frets} frets. Add frets in Settings or try another quality.</p>;
+  return (
+    <section className="voicings" aria-labelledby="voicings-h">
+      <h2 id="voicings-h" className="section-h">Fingerings</h2>
+      <ul className="voicings__list">
+        {voicings.map((v) => (
+          <li key={v.id}>
+            <button
+              className="vcard"
+              aria-pressed={state.voicingId === v.id}
+              onClick={() => {
+                dispatch({ type: 'set', patch: { voicingId: state.voicingId === v.id ? null : v.id, caption: null } });
+                strum(v.notes.map((n) => n.midi));
+                logEvent({ type: 'play', focus: `${display.chord?.symbol} ${v.id}`, rootPc: state.rootPc });
+              }}
+              aria-label={`${display.chord?.label} fingering ${v.id.replace(/-/g, ' ')}${v.tags.length ? `, ${v.tags.join(', ')}` : ''}`}
+            >
+              <ChordBox voicing={v} strings={v.frets.length} />
+              <span className="vcard__meta">
+                <span className="vcard__frets">{v.id.replace(/-/g, ' ')}</span>
+                <span className="vcard__tags">{v.tags.length ? v.tags.join(' · ') : v.baseFret > 1 ? `fret ${v.baseFret}` : 'open position'}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A classic chord box: strings vertical, frets horizontal, four frets tall. */
+export function ChordBox({ voicing, strings }: { voicing: Voicing; strings: number }) {
+  const rows = 4;
+  const gap = 14;
+  const rowH = 16;
+  const left = 14;
+  const top = 18;
+  const w = left * 2 + gap * (strings - 1);
+  const h = top + rowH * rows + 8;
+  const start = voicing.baseFret <= 2 && voicing.frets.some((f) => f === 0) ? 1 : voicing.baseFret;
+  const showNut = start === 1;
+  return (
+    <svg viewBox={`0 0 ${w + 12} ${h}`} width={w + 12} height={h} aria-hidden className="box">
+      {Array.from({ length: rows + 1 }, (_, r) => (
+        <line key={r} x1={left} x2={left + gap * (strings - 1)} y1={top + r * rowH} y2={top + r * rowH} className={r === 0 && showNut ? 'box__nut' : 'box__fret'} />
+      ))}
+      {Array.from({ length: strings }, (_, s) => (
+        <line key={s} y1={top} y2={top + rowH * rows} x1={left + s * gap} x2={left + s * gap} className="box__string" />
+      ))}
+      {!showNut && (
+        <text x={left + gap * (strings - 1) + 6} y={top + rowH * 0.7} className="box__pos">{start}</text>
+      )}
+      {voicing.barre && voicing.barre.to - voicing.barre.from >= 1 && (
+        <rect
+          x={left + voicing.barre.from * gap - 5}
+          width={(voicing.barre.to - voicing.barre.from) * gap + 10}
+          y={top + (voicing.barre.fret - start) * rowH + rowH / 2 - 5}
+          height={10}
+          rx={5}
+          className="box__barre"
+        />
+      )}
+      {voicing.frets.map((f, s) => {
+        const x = left + s * gap;
+        if (f === null) return <text key={s} x={x} y={top - 6} textAnchor="middle" className="box__mute">×</text>;
+        if (f === 0) return <circle key={s} cx={x} cy={top - 9} r={3.5} className="box__open" />;
+        const y = top + (f - start) * rowH + rowH / 2;
+        const isRoot = voicing.notes.find((n) => n.string === s)?.interval === '1';
+        return <ellipse key={s} cx={x} cy={y} rx={5.6} ry={4.4} transform={`rotate(-18 ${x} ${y})`} className={isRoot ? 'box__head box__head--root' : 'box__head'} />;
+      })}
+    </svg>
+  );
+}
+
+function KeyTable() {
+  const { state, dispatch } = useWorkbench();
+  const chords = keyChords(state);
+  if (!chords.length) return null;
+  return (
+    <section className="keys" aria-labelledby="keys-h">
+      <h2 id="keys-h" className="section-h">Chords in this key</h2>
+      <table className="ktable">
+        <thead>
+          <tr>
+            <th scope="col">Degree</th>
+            <th scope="col">Chord</th>
+            <th scope="col">Function</th>
+            <th scope="col"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {chords.map((d) => (
+            <tr key={d.degree}>
+              <td className="ktable__roman">{d.roman}</td>
+              <td className="ktable__chord">{d.chord.label}</td>
+              <td className="ktable__fn">{d.function}</td>
+              <td className="ktable__act">
+                <button
+                  className="btn btn--ghost btn--sm"
+                  onClick={() =>
+                    dispatch({
+                      type: 'set',
+                      patch: { view: 'chords', rootPc: pcOf(d.chord.root), chordQuality: d.chord.quality.id, voicingId: null, caption: `${d.roman} in ${noteLabel(noteFromPc(state.rootPc, state.accidentals))}`, range: null },
+                    })
+                  }
+                >
+                  Show
+                </button>
+                <button
+                  className="btn btn--ghost btn--sm"
+                  aria-label={`Add ${d.chord.label} to progression`}
+                  onClick={() => {
+                    const prev = state.progression;
+                    dispatch({
+                      type: 'set',
+                      patch: {
+                        progression: {
+                          title: prev?.title ?? 'My progression',
+                          key: prev?.key,
+                          bpm: prev?.bpm ?? 80,
+                          beatsPerChord: prev?.beatsPerChord ?? 4,
+                          chords: [...(prev?.chords ?? []), d.chord.symbol].slice(-16),
+                        },
+                      },
+                    });
+                  }}
+                >
+                  <IconPlus width={16} height={16} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function NotesTools({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const has = state.notePcs.length + state.tapped.length > 0;
+  return (
+    <section className="notes-tools" aria-live="polite">
+      {display.identified && display.identified.length > 0 ? (
+        <p className="notes-tools__id">
+          These notes read as <strong>{display.identified[0].label}</strong>
+          {display.identified.length > 1 && <> (or {display.identified.slice(1).map((i) => i.label).join(', ')})</>}.{' '}
+          <button
+            className="link"
+            onClick={() => {
+              const c = parseChordSymbol(display.identified![0].symbol)!;
+              dispatch({ type: 'set', patch: { view: 'chords', rootPc: pcOf(c.root), chordQuality: c.quality.id, voicingId: null, caption: null } });
+            }}
+          >
+            Open as chord
+          </button>
+        </p>
+      ) : (
+        <p className="notes-tools__hint">Tap frets on the neck to build a shape, or choose note names above. Two or more notes are named as a chord.</p>
+      )}
+      {has && (
+        <button className="btn btn--ghost btn--sm" onClick={() => dispatch({ type: 'clearNotes' })}>
+          Clear notes
+        </button>
+      )}
+    </section>
+  );
+}
+
+function groupBy<T>(xs: T[], key: (x: T) => string): [string, T[]][] {
+  const m = new Map<string, T[]>();
+  for (const x of xs) m.set(key(x), [...(m.get(key(x)) ?? []), x]);
+  return [...m.entries()];
+}
+
