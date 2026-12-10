@@ -12,7 +12,7 @@ import { parseNote, pc } from '@/lib/theory/notes';
 import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
-import { coachSummary, getProgress, logEvent, savePlan } from '@/lib/progress/store';
+import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan } from '@/lib/progress/store';
 import { recordAnswers } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
@@ -22,6 +22,33 @@ import { useWorkbench, type WorkbenchState, type Action } from '../state';
 import { useDictation } from './useDictation';
 
 const STORE_KEY = 'fretboard.coach.v1';
+const HISTORY_KEY = 'fretboard.coach.history.v1';
+
+interface Saved {
+  id: string;
+  title: string;
+  updated: number;
+  messages: UIMessage[];
+}
+const readHistory = (): Saved[] => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((c) => c && typeof c.id === 'string' && Array.isArray(c.messages)) : [];
+  } catch {
+    return [];
+  }
+};
+const writeHistory = (h: Saved[]) => {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 12)));
+  } catch {
+    /* storage full: history is best-effort */
+  }
+};
+const titleOf = (ms: UIMessage[]) => {
+  const t = ms.find((m) => m.role === 'user')?.parts.map((p) => (p.type === 'text' ? p.text : '')).join('') ?? 'Conversation';
+  return t.length > 60 ? `${t.slice(0, 57)}…` : t;
+};
 
 interface ToolPart {
   type: string;
@@ -75,8 +102,6 @@ function applyTool(name: string, out: Record<string, any>, state: WorkbenchState
     dispatch({ type: 'set', patch: { progression: out.progression, progressionIndex: 0 } });
   } else if (name === 'set_instrument') {
     dispatch({ type: 'set', patch: { instrument: out.instrument, tuning: out.tuning, voicingId: null } });
-  } else if (name === 'save_practice_plan') {
-    if (input?.days) savePlan(input as Parameters<typeof savePlan>[0]);
   }
   void state;
 }
@@ -95,7 +120,7 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     case 'set_instrument':
       return out ? `Switched to ${out.tuningName}` : 'Switching instrument';
     case 'save_practice_plan':
-      return out ? `Saved “${out.title ?? input?.title ?? 'plan'}” to Practice` : 'Writing a practice plan';
+      return out ? null : 'Writing a practice plan';
     case 'lookup_chord':
       return `Checked ${(input?.symbols as string[] | undefined)?.join(', ') ?? 'chord'}`;
     case 'lookup_scale':
@@ -141,6 +166,8 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const restored = useRef(false);
   const lastResponse = useRef<{ status: number; retryAfter: number }>({ status: 200, retryAfter: 0 });
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<Saved[]>([]);
   const [waitUntil, setWaitUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
 
@@ -220,6 +247,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   }, [messages.length, status]);
 
   const busy = status === 'submitted' || status === 'streaming';
+  const lastUser = messages.map((m) => m.role).lastIndexOf('user');
 
   // After a 429 or 503, hold retries until the server's Retry-After has passed.
   useEffect(() => {
@@ -247,6 +275,27 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     [busy, sendMessage, clearError],
   );
 
+  /** Moves the current conversation into saved history (replacing any copy of itself). */
+  const archive = useCallback(() => {
+    const kept = sanitise(messages);
+    if (kept.length < 2) return;
+    const id = kept[0].id;
+    writeHistory([{ id, title: titleOf(kept), updated: Date.now(), messages: kept.slice(-30) }, ...readHistory().filter((c) => c.id !== id)]);
+  }, [messages]);
+
+  const editLast = useCallback(
+    (index: number) => {
+      const m = messages[index];
+      if (!m || busy) return;
+      const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+      stop();
+      setMessages(messages.slice(0, index));
+      setInput(text);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    },
+    [messages, busy, stop, setMessages],
+  );
+
   const dictation = useDictation({
     onText: (t) => setInput(t),
     onFinal: (t) => send(t),
@@ -269,6 +318,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             className="btn btn--ghost btn--sm"
             onClick={() => {
               stop();
+              archive();
               setMessages([]);
               applied.current.clear();
               localStorage.removeItem(STORE_KEY);
@@ -277,7 +327,52 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <IconReset width={16} height={16} /> New conversation
           </button>
         )}
+        <button
+          className="btn btn--ghost btn--sm"
+          aria-expanded={showHistory}
+          onClick={() => {
+            setHistory(readHistory());
+            setShowHistory((v) => !v);
+          }}
+        >
+          History
+        </button>
       </div>
+      {showHistory && (
+        <ul className="history" aria-label="Earlier conversations">
+          {history.length === 0 && <li className="practice__note">No earlier conversations on this device yet.</li>}
+          {history.map((c) => (
+            <li key={c.id} className="history__row">
+              <button
+                className="history__open"
+                onClick={() => {
+                  stop();
+                  archive();
+                  for (const m of c.messages) for (const p of m.parts) if (isToolPart(p)) applied.current.add(partKey(m.id, p));
+                  const rest = readHistory().filter((x) => x.id !== c.id);
+                  writeHistory(rest);
+                  setMessages(c.messages);
+                  setShowHistory(false);
+                }}
+              >
+                <span>{c.title}</span>
+                <span className="history__when">{new Date(c.updated).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span>
+              </button>
+              <button
+                className="link"
+                aria-label={`Delete conversation: ${c.title}`}
+                onClick={() => {
+                  const rest = readHistory().filter((x) => x.id !== c.id);
+                  writeHistory(rest);
+                  setHistory(rest);
+                }}
+              >
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="coach__log" ref={listRef} role="log" aria-label="Conversation with the coach" aria-busy={busy} tabIndex={0}>
         {messages.length === 0 ? (
@@ -304,6 +399,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
               busy={busy}
               onSend={send}
               onRegenerate={() => regenerate()}
+              onEdit={!busy && i === lastUser ? () => editLast(i) : undefined}
             />
           ))
         )}
@@ -405,18 +501,25 @@ function Message({
   busy,
   onSend,
   onRegenerate,
+  onEdit,
 }: {
   message: UIMessage;
   last: boolean;
   busy: boolean;
   onSend: (t: string) => void;
   onRegenerate: () => void;
+  onEdit?: () => void;
 }) {
   if (message.role === 'user') {
     const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     return (
       <div className="msg msg--user">
         <p>{text}</p>
+        {onEdit && (
+          <button className="link msg__edit" onClick={onEdit}>
+            Edit
+          </button>
+        )}
       </div>
     );
   }
@@ -525,6 +628,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   const { revealNeck } = useShell();
   const done = part.state === 'output-available';
   if (name === 'offer_followups') return null;
+  if (name === 'save_practice_plan') return done && !part.output?.error && part.input ? <PlanCard input={part.input} /> : done ? null : <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a practice plan…</span></div>;
   if (name === 'create_quiz' && done && part.output?.quiz) {
     return <QuizCard quiz={part.output.quiz as Quiz} onDone={(summary) => onSend(summary)} record={recordAnswers} interactive={last} />;
   }
@@ -581,5 +685,34 @@ function ChordOptions({ options }: { options: { symbol: string; why: string; voi
         );
       })}
     </ul>
+  );
+}
+
+/** A proposed plan. It reaches the Practice tab only when the user adds it. */
+function PlanCard({ input }: { input: Record<string, any> }) {
+  const { toast } = useShell();
+  const [added, setAdded] = useState(false);
+  const days = (input.days ?? []) as { label: string; focus: string; items: { title: string; minutes: number }[] }[];
+  const add = () => {
+    const prev = savePlan(input as Parameters<typeof savePlan>[0]) as Plan | null;
+    setAdded(true);
+    toast('Added to Practice', { label: 'Undo', run: () => { restorePlan(prev); setAdded(false); } });
+  };
+  return (
+    <section className="plancard" aria-label={`Proposed plan: ${input.title}`}>
+      <h4 className="plancard__title">{input.title}</h4>
+      <p className="plancard__goal">{input.goal} · about {input.minutesPerDay} min a day</p>
+      <ul className="plancard__days">
+        {days.map((d, i) => (
+          <li key={i}>
+            <strong>{d.label}</strong> · {d.focus}
+            <span className="plancard__items"> ({d.items.map((it) => `${it.title} ${it.minutes}m`).join(', ')})</span>
+          </li>
+        ))}
+      </ul>
+      <button className="btn btn--secondary btn--sm" disabled={added} onClick={add}>
+        {added ? 'Added to Practice ✓' : 'Add to Practice'}
+      </button>
+    </section>
   );
 }

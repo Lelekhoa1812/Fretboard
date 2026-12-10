@@ -360,7 +360,7 @@ export function buildTools(initial: Workspace) {
 
     save_practice_plan: tool({
       description:
-        "Save a structured practice plan to the user's Practice tab, where they can tick items off and track streaks. Tailor it to their level, goals and recent activity.",
+        "Propose a structured practice plan. It appears as a card with an Add to Practice button; the plan only lands in their Practice tab (checklist, streaks) when they press it, so describe it as proposed, not saved. Cover the whole span the user asked for, one entry per day (a week is five to seven days). Tailor it to their level, goals and recent activity.",
       inputSchema: z.object({
         title: z.string().max(80),
         goal: z.string().max(200),
