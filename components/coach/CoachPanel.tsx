@@ -300,6 +300,11 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
       if (status !== 'submitted' && wasBusy.current) {
         clearPending();
         wasBusy.current = false;
+        // Keep the synced copy current after each answer, not only when a new conversation starts.
+        const kept = sanitise(messages);
+        if (status === 'ready' && kept.length >= 2 && syncKey()) {
+          pushConversation({ id: kept[0].id, title: titleOf(kept), updated: Date.now(), messages: kept.slice(-30) }).catch(() => {});
+        }
       }
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(sanitise(messages.slice(-30))));
