@@ -3,6 +3,7 @@
 import { useShell } from '../shell';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
@@ -84,6 +85,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
 
     const buf = new Float32Array(analyser.fftSize);
     let smoothed: number[] | null = null;
+    const tracker = new PitchTracker();
     let lastFrame = 0;
     let stable: { symbol: string; since: number; logged: boolean } | null = null;
     let inTune: { midi: number; since: number; logged: boolean } | null = null;
@@ -101,9 +103,11 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
 
       if (modeRef.current === 'tuner') {
         const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate);
-        if (!r || r.clarity < 0.85) return;
-        const n = nearestNote(r.hz);
-        setPitch({ ...n, hz: r.hz });
+        // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
+        const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
+        if (hz == null) return;
+        const n = nearestNote(hz);
+        setPitch({ ...n, hz });
         if (Math.abs(n.cents) <= 5) {
           if (!inTune || inTune.midi !== n.midi) inTune = { midi: n.midi, since: t, logged: false };
           else if (!inTune.logged && t - inTune.since > 1000) {

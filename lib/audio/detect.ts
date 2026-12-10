@@ -120,7 +120,7 @@ export function fft(re: Float32Array, im: Float32Array): void {
  * C2 to C7, from interpolated spectral peaks); fold to pitch classes.
  * Overtones are left in: chord templates in matchChord model them.
  */
-export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200): number[] | null {
+export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200, suppress = 0.8): number[] | null {
   let n = 1;
   while (n < frame.length) n <<= 1;
   const re = new Float32Array(n);
@@ -161,6 +161,19 @@ export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200): n
     if (m < LO || m > HI || Math.abs(exact - m) > 0.4) continue;
     peakOnly[m] = Math.max(peakOnly[m], m0);
   }
+  // A plucked string's overtones land on other chord tones (the 3rd partial of
+  // E is B, the 5th is G♯). Taking each strong note's expected partials out of
+  // the notes above it leaves the energy that is really there to be a tone.
+  if (suppress > 0) {
+    for (let m = LO; m <= HI; m++) {
+      const s0 = peakOnly[m];
+      if (s0 <= 0) continue;
+      PARTIALS.slice(1).forEach((off, h) => {
+        const j = m + off;
+        if (j <= HI) peakOnly[j] = Math.max(0, peakOnly[j] - s0 * suppress * Math.pow(0.85, h));
+      });
+    }
+  }
   // Ignore peaks far below the loudest note: room noise and window leakage.
   let top = 0;
   for (let m = LO; m <= HI; m++) if (peakOnly[m] > top) top = peakOnly[m];
@@ -178,8 +191,10 @@ const PARTIALS = [0, 12, 19, 24, 28, 31]; // semitone offsets of partials 1..6
 
 /**
  * Template matching (after Fujishima's pitch-class profiles): each candidate
- * chord becomes a 12-bin template that includes its tones' overtones with a
- * geometric fall-off, and is scored by cosine similarity against the chroma.
+ * chord becomes a 12-bin template of its tones, scored by cosine similarity
+ * against the chroma. Overtones are removed from the chroma (see chroma()),
+ * not modelled here: on recordings of a real guitar, templates with overtones
+ * named the wrong root for most chords. `decay` > 0 brings the overtones back.
  */
 export function matchChord(
   c: number[],
@@ -195,7 +210,7 @@ export function matchChord(
       const t = new Array(12).fill(0);
       for (const st of steps)
         PARTIALS.forEach((off, h) => {
-          t[(root + st + off) % 12] += Math.pow(opts.decay ?? 0.85, h);
+          t[(root + st + off) % 12] += Math.pow(opts.decay ?? 0, h);
         });
       const tn = Math.hypot(...t);
       let dot = 0;
@@ -204,8 +219,8 @@ export function matchChord(
       if (opts.bassPc !== undefined && opts.bassPc === root) score += 0.03;
       // Prefer triads: extra tones must earn their place, and a bare fifth is
       // only named when there is clearly no third.
-      score -= Math.max(0, steps.length - 3) * (opts.penalty ?? 0.03);
-      if (steps.length < 3) score -= opts.dyadPenalty ?? 0.08;
+      score -= Math.max(0, steps.length - 3) * (opts.penalty ?? 0.01);
+      if (steps.length < 3) score -= opts.dyadPenalty ?? 0.12;
       out.push({ rootPc: root, quality: q.id, score });
     }
   }
