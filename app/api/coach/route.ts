@@ -1,4 +1,4 @@
-import { timeoutAsError } from '@/lib/agent/timeout';
+import { failureMessage, timeoutAsError } from '@/lib/agent/timeout';
 import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from 'ai';
 import { looksLikeTab } from '@/lib/music/tab';
 import { ipAddress, metric, waitUntil } from '@vercel/functions';
@@ -11,7 +11,8 @@ import { runCoach } from '@/lib/agent/coach';
 import { answeredQuestion } from '@/lib/agent/ask';
 import { dropOldImages, imagesAllowed } from '@/lib/server/image';
 import { workspaceSchema } from '@/lib/agent/context';
-import { MissingConfigError } from '@/lib/agent/models';
+import { coachModelChain, MissingConfigError } from '@/lib/agent/models';
+import { allCooling } from '@/lib/agent/health';
 import { coachGate, GateFullError } from '@/lib/server/gate';
 import { allow } from '@/lib/server/rate-limit';
 
@@ -197,7 +198,7 @@ export async function POST(req: Request) {
         onError: (error) => {
           metric('coach.request', 1, { outcome: 'error' });
           console.error('[coach] stream error', error);
-          return 'The coach could not reach a model just now. Your message is kept; try sending it again.';
+          return failureMessage(allCooling(coachModelChain()));
         },
       }), () => (streamId ? run.signal : req.signal).aborted, (reason) => {
         metric('coach.request', 1, { outcome: 'timeout' });

@@ -6,7 +6,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordFailure, recordSuccess, retryAfterMs } from './health';
+import { allCooling, isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordFailure, recordSuccess, retryAfterMs } from './health';
 
 /**
  * FreeRouter is an OpenAI-compatible gateway. Free-tier upstreams come and go
@@ -97,7 +97,7 @@ export function fallbackModel(
 
     async doGenerate(options: LanguageModelV4CallOptions) {
       let lastError: unknown;
-      for (const m of ordered()) {
+      for (const m of ordered().slice(0, allCooling(modelIds) ? 1 : undefined)) {
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
         const t0 = Date.now();
         try {
@@ -118,7 +118,8 @@ export function fallbackModel(
 
     async doStream(options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
       let lastError: unknown;
-      const queue = ordered();
+      // When every model failed moments ago the gateway is down: one attempt, not three timeouts.
+      const queue = ordered().slice(0, allCooling(modelIds) ? 1 : undefined);
       let retriedEmpty = false;
       for (let i = 0; i < queue.length; i++) {
         const m = queue[i];

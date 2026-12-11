@@ -34,6 +34,16 @@ export function orderByHealth(ids: string[], now = Date.now()): string[] {
   return [...ready, ...cooling];
 }
 
+/**
+ * Every model in the chain failed recently and is still cooling down. On a
+ * shared gateway that almost always means the service itself is down, not one
+ * provider, so a request tries only the model due back soonest (fast) and the
+ * user is told the service is down rather than to retry at once.
+ */
+export function allCooling(ids: string[], now = Date.now()): boolean {
+  return ids.length > 0 && ids.every((id) => get(id).cooldownUntil > now);
+}
+
 export function recordSuccess(id: string, firstContentMs: number) {
   const h = get(id);
   h.failures = 0;

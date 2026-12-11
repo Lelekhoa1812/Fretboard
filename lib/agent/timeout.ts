@@ -17,3 +17,10 @@ export function timeoutAsError<T extends { type: string }>(stream: ReadableStrea
     }),
   );
 }
+
+/** What the chat shows when no model answered: a gateway-wide outage reads differently from one slow reply. */
+export function failureMessage(serviceDown: boolean): string {
+  return serviceDown
+    ? 'The AI service the coach runs on is not answering right now, for everyone, not just you. The fretboard and the rest of the app still work. Your message is kept; try the coach again in a few minutes.'
+    : 'The coach could not reach a model just now. Your message is kept; try sending it again.';
+}

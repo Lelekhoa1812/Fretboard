@@ -3,7 +3,7 @@ import { streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { fallbackModel } from '@/lib/agent/models';
-import { orderByHealth, resetHealth } from '@/lib/agent/health';
+import { allCooling, orderByHealth, recordFailure, resetHealth } from '@/lib/agent/health';
 import { buildTools } from '@/lib/agent/tools';
 import { prepareMessages } from '@/lib/agent/coach';
 import { intervalBetween, parseNote } from '@/lib/theory/notes';
@@ -71,6 +71,28 @@ describe('fallback model', () => {
     const out = await run({ a: flaky }, ['a']);
     expect(out.text).toBe('second time');
     expect(calls).toBe(2);
+  });
+
+  it('tries only the soonest model when every model failed moments ago (gateway down)', async () => {
+    let calls = 0;
+    const down = (id: string) => model(id, async () => {
+      calls++;
+      throw Object.assign(new Error('No eligible upstream model is currently available'), { statusCode: 503 });
+    });
+    recordFailure('a');
+    recordFailure('b');
+    recordFailure('c');
+    expect(allCooling(['a', 'b', 'c'])).toBe(true);
+    await expect(run({ a: down('a'), b: down('b'), c: down('c') }, ['a', 'b', 'c'])).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
+  it('still answers from the one model tried during an outage once it is back', async () => {
+    recordFailure('a');
+    recordFailure('b');
+    const out = await run({ a: model('a', async () => ({ stream: stream(textParts('back')) })), b: model('b', failing(503)) }, ['a', 'b']);
+    expect(out).toMatchObject({ text: 'back', served: ['a'] });
+    expect(allCooling(['a', 'b'])).toBe(false);
   });
 
   it('does not cool a model for a request-specific 400', async () => {
