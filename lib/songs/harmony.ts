@@ -84,7 +84,15 @@ export function keyOfChords(sequence: string[]): KeyGuess | null {
   const t = best!.t;
   const weight = (root: number, kind: string) =>
     chords.reduce((n, c, i) => n + (c.core.root === root && c.core.kind === kind ? 1 + (i === 0 ? 1.5 : 0) + (i === chords.length - 1 ? 1.5 : 0) : 0), 0);
-  const minor = weight(mod12(t + 9), 'm') > weight(t, '');
+  // Chord counts alone cannot tell a key from its relative minor (both share their chords), so cadences
+  // count too: each V to I (G to C) for major, each V to i (E or E7 to Am) for minor. On a tie, the chord
+  // the song starts on decides.
+  const is = (c: (typeof chords)[number], root: number, kind: string) => c.core.root === mod12(root) && c.core.kind === kind;
+  const cadences = (v: number, i: number, kind: string) => chords.reduce((n, c, k) => n + (k > 0 && is(chords[k - 1], v, '') && is(c, i, kind) ? 1 : 0), 0);
+  const minorWeight = weight(mod12(t + 9), 'm') + cadences(t + 4, t + 9, 'm');
+  const majorWeight = weight(t, '') + cadences(t + 7, t, '');
+  const opens = chords[0].core;
+  const minor = minorWeight > majorWeight || (minorWeight === majorWeight && opens.root === mod12(t + 9) && opens.kind === 'm');
   const tonic = minor ? mod12(t + 9) : t;
   return { tonic, mode: minor ? 'minor' : 'major', fit: best!.fit, label: label(tonic, minor ? 'minor' : 'major') };
 }

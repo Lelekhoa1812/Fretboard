@@ -34,6 +34,20 @@ describe('Ultimate Guitar pages', () => {
     const vs = await ugSearch('Riptide', 'Vance Joy', { fetchImpl: stub({ 'search.php': page({ results }) }) });
     expect(vs.map((v) => v.version)).toEqual([2, 3]);
   });
+  it('finds a song even when its search mixes it up with others', async () => {
+    const hcts = [{ song_name: 'Here Comes The Sun', artist_name: 'The Beatles', type: 'Chords', rating: 4.8, votes: 3000, tab_url: 'https://tabs.ultimate-guitar.com/tab/the-beatles/here-comes-the-sun-chords-1', tab_access_type: 'public' }];
+    const other = [{ song_name: 'The Only Exception', artist_name: 'Paramore', type: 'Chords', rating: 4.9, votes: 13000, tab_url: 'https://tabs.ultimate-guitar.com/tab/paramore/the-only-exception-chords-1', tab_access_type: 'public' }];
+    const asked: string[] = [];
+    // UG's search reads "the" in "The Beatles" as words to match, and returns other songs; the title alone finds it.
+    const f = (async (url: string) => {
+      asked.push(decodeURIComponent(url.split('value=')[1] ?? ''));
+      return new Response(page({ results: /beatles/i.test(url) ? other : hcts }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const vs = await ugSearch('Here Comes the Sun', 'The Beatles', { fetchImpl: f });
+    expect(vs.map((v) => v.song)).toEqual(['Here Comes The Sun']);
+    expect(asked[0]).toBe('Here Comes the Sun Beatles');
+    expect(asked).toHaveLength(2);
+  });
   it('reads capo and key from the page, before the sheet', async () => {
     const data = { tab: { song_name: 'Creep', artist_name: 'Radiohead', rating: 4.87, votes: 45381, tonality_name: 'G' }, tab_view: { wiki_tab: { content: '[Intro]\n[ch]G[/ch] [ch]B[/ch] [ch]C[/ch] [ch]Cm[/ch]' }, meta: { capo: 2, tonality: 'G' } } };
     const s = await ugSheet('https://tabs.ultimate-guitar.com/tab/radiohead/creep-chords-4169', { fetchImpl: stub({ 'creep-chords': page(data) }) });

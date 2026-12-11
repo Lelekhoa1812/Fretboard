@@ -108,8 +108,20 @@ export async function ugSearch(title: string, artist: string | undefined, o: { f
 }
 
 async function ugSearchNow(title: string, artist: string | undefined, o: { fetchImpl?: typeof fetch; timeoutMs?: number; titles?: string[] } = {}): Promise<UgVersion[]> {
-  const q = `${title} ${artist ?? ''}`.trim().slice(0, 120);
-  const html = await get(`${SEARCH}?search_type=title&value=${encodeURIComponent(q)}`, o.fetchImpl ?? fetch, o.timeoutMs ?? 6_000);
+  // UG's search treats "The" in "The Beatles" as words to match and can return other songs entirely,
+  // so the artist goes in without it; when nothing matches, the title alone is searched and the artist
+  // is still checked on every result.
+  const who = artist?.replace(/^the\s+/i, '').trim();
+  const deadline = Date.now() + (o.timeoutMs ?? 6_000);
+  const found = await ugQuery(`${title} ${who ?? ''}`, title, artist, o, deadline - Date.now());
+  if (found.length || !who) return found;
+  const left = deadline - Date.now();
+  return left > 1_000 ? ugQuery(title, title, artist, o, left) : [];
+}
+
+async function ugQuery(query: string, title: string, artist: string | undefined, o: { fetchImpl?: typeof fetch; titles?: string[] }, timeoutMs: number): Promise<UgVersion[]> {
+  const q = query.trim().slice(0, 120);
+  const html = await get(`${SEARCH}?search_type=title&value=${encodeURIComponent(q)}`, o.fetchImpl ?? fetch, timeoutMs);
   const store = html ? (ugStore(html) as { store?: { page?: { data?: { results?: Array<Record<string, unknown>> } } } } | null) : null;
   const results = store?.store?.page?.data?.results ?? [];
   const titles = o.titles?.length ? o.titles : [title];

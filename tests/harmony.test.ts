@@ -63,4 +63,22 @@ describe('the key a song sounds in', () => {
     // A real minor song still takes its major V.
     expect(keyOfChords(['Am', 'Dm', 'E7', 'Am', 'F', 'E'])!.label).toBe('A minor');
   });
+
+  it('tells a key from its relative minor by the cadences, then by the chord the song starts on', async () => {
+    const { soundingKey, keyOfChords } = await import('@/lib/songs/harmony');
+    // Hotel California's sheet (capo 2): more C than Am, but every loop resolves E7 to Am, the V to i of A minor.
+    const verse = ['Am', 'E7', 'G', 'D', 'F', 'C', 'Dm', 'E7'];
+    const chorus = ['F', 'C', 'E7', 'Am', 'F', 'C', 'Dm', 'E7'];
+    const hotel = [...Array(4).fill(verse).flat(), ...chorus, ...Array(3).fill(verse).flat(), ...chorus, ...chorus];
+    expect(keyOfChords(hotel)!.label).toBe('A minor');
+    expect(soundingKey(hotel, 2, 'Bm')).toBe('Bm');
+    // As many Am as C, the first and last chords even: a tie goes to the chord the song starts on.
+    expect(keyOfChords(['Am', 'F', 'C', 'G', 'Am', 'F', 'C'])!.label).toBe('A minor');
+    // Hallelujah: slightly more Am than C, and an E7 to Am in every verse, but it resolves G to C as often
+    // and starts and ends on C: major.
+    const hallelujah = Array.from({ length: 5 }, () => ['C', 'Am', 'C', 'Am', 'F', 'G', 'C', 'G', 'C', 'F', 'G', 'Am', 'F', 'G', 'E7', 'Am', 'F', 'Am', 'F', 'C', 'G', 'C', 'Am']).flat();
+    expect(keyOfChords([...hallelujah, 'Am', 'F', 'G', 'C'])!.label).toBe('C major');
+    // A major song with a borrowed chord on its third degree stays major (Yesterday: F, with A7 and Dm).
+    expect(keyOfChords(['F', 'Em7', 'A7', 'Dm', 'Bb', 'C7', 'F', 'F', 'Em7', 'A7', 'Dm', 'Bb', 'C7', 'F'])!.label).toBe('F major');
+  });
 });
