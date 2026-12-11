@@ -2595,9 +2595,28 @@ tspan.acc {
   background: var(--sunk);
 }
 
-.history__row .link {
-  font-size: var(--text-xs);
+.history__delete {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: none;
   color: var(--ink-3);
+}
+
+.history__delete:hover {
+  color: var(--signal);
+  background: var(--paper);
+}
+
+.history__delete:focus-visible,
+.history__open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .history__title {
@@ -2616,6 +2635,10 @@ tspan.acc {
   flex: 1;
   min-width: 0;
   min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: none;
   display: flex;
   justify-content: space-between;
   gap: var(--s-3);
@@ -3699,6 +3722,7 @@ tspan.acc {
   color: var(--ink);
 }
 
+.tabc__version,
 .tabc__chapters {
   display: flex;
   gap: 6px;

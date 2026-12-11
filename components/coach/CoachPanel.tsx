@@ -15,7 +15,7 @@ import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan }
 import { isDue, recordAnswers, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
-import { IconCheck, IconClose, IconImage, IconMic, IconReset, IconSend, IconStop, IconTalk } from '../icons';
+import { IconTrash, IconCheck, IconClose, IconImage, IconMic, IconReset, IconSend, IconStop, IconTalk } from '../icons';
 import { downscaleImage } from '@/lib/image';
 import { disableSync, enableSync, pullHistory, pushConversation, removeRemote, syncKey } from '@/lib/history-sync';
 import { QuizCard } from './QuizCard';
@@ -29,7 +29,7 @@ import { SongCard, type SongInput } from './SongCard';
 import { LevelPicker } from './LevelPicker';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
-import { PIECES } from '@/lib/songs/pieces';
+import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { withoutToolMarkup } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
@@ -537,8 +537,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                 <span className="history__when">{whenLabel(c.updated)}</span>
               </button>
               <button
-                className="link"
+                className="history__delete"
                 aria-label={`Delete conversation: ${c.title}`}
+                title="Delete"
                 onClick={() => {
                   const rest = readHistory().filter((x) => x.id !== c.id);
                   writeHistory(rest);
@@ -546,7 +547,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   if (syncKey()) removeRemote(c.id).catch(() => setSyncNote('Could not delete the synced copy. Try again.'));
                 }}
               >
-                Delete
+                <IconTrash width={16} height={16} />
               </button>
             </li>
           ))}
@@ -599,7 +600,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <ul className="pieces" aria-labelledby="pieces-title">
               {PIECES.map((p) => (
                 <li key={p.title}>
-                  <button className="piece" onClick={() => send(p.ask)}>
+                  <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level))}>
                     <span className="piece__name">{p.title}</span>
                     <span className="piece__by">{p.by}</span>
                     <span className="piece__style">{p.style}</span>

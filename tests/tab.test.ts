@@ -433,3 +433,62 @@ describe('Songsterr note data', () => {
     }
   });
 });
+
+describe('bar chord names', () => {
+  it('names a bar by what rings, not by quick passing notes', async () => {
+    const { barChords } = await import('@/lib/music/tab');
+    const n = (string: number, fret: number, midi: number, finger?: string) => ({ string, fret, midi, ...(finger ? { finger } : {}) });
+    // C in the bass for the whole bar, C-E-G ringing above it, then two quick passing notes (D and A).
+    const tab = {
+      meter: [4, 4] as [number, number],
+      bars: 1,
+      maxFret: 3,
+      events: [
+        { at: 0, dur: 2, bar: 0, notes: [n(1, 3, 48, 'p'), n(3, 0, 55, 'i')] },
+        { at: 2, dur: 1, bar: 0, notes: [n(4, 1, 60, 'm'), n(2, 2, 52, 'i')] },
+        { at: 3, dur: 0.25, bar: 0, notes: [n(5, 0, 64, 'a')] },
+        { at: 3.25, dur: 0.25, bar: 0, notes: [n(4, 3, 62, 'm')] },
+        { at: 3.5, dur: 0.25, bar: 0, notes: [n(3, 2, 57, 'i')] },
+      ],
+    };
+    expect(barChords(tab as any)).toEqual(['C']);
+  });
+});
+
+describe('easier version of a tab', () => {
+  it('keeps the melody and the bass, drops inner notes, and thins the bass for a beginner', async () => {
+    const { easierTab } = await import('@/lib/music/tab');
+    const n = (string: number, fret: number, midi: number, finger?: string) => ({ string, fret, midi, ...(finger ? { finger } : {}) });
+    const tab = {
+      meter: [4, 4] as [number, number],
+      bars: 1,
+      maxFret: 5,
+      events: [
+        { at: 0, dur: 1, bar: 0, notes: [n(1, 3, 48, 'p'), n(3, 2, 57, 'i'), n(4, 1, 60, 'm'), n(5, 0, 64, 'a')] },
+        { at: 1, dur: 1, bar: 0, notes: [n(0, 3, 43, 'p')] },
+        { at: 2, dur: 1, bar: 0, notes: [n(1, 3, 48, 'p'), n(5, 5, 69, 'a')] },
+        { at: 3, dur: 1, bar: 0, notes: [n(2, 2, 52, 'p'), n(5, 3, 67, 'a')] },
+      ],
+    };
+    const mid = easierTab(tab as any, 6, 'intermediate');
+    expect(mid.events.map((e) => e.notes.map((x) => x.midi))).toEqual([[48, 64], [43], [48, 69], [52, 67]]);
+    const easy = easierTab(tab as any, 6, 'beginner');
+    // The lone bass on beat 2 goes; the bass on beat 4 goes; every melody note stays where it was.
+    expect(easy.events.map((e) => [e.at, e.notes.map((x) => x.midi)])).toEqual([[0, [48, 64]], [2, [48, 69]], [3, [67]]]);
+    expect(easy.maxFret).toBe(5);
+  });
+});
+
+describe('show_tab input the model sends loosely', () => {
+  it('reads a chord list sent as JSON text and section chords sent as objects', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+    const schema = (buildTools(ws).show_tab as any).inputSchema;
+    const a = schema.safeParse({ title: 'Song', kind: 'fingerstyle', level: 'beginner', bpm: 70, chords: '[{"chord": "Em", "beats": 4}, {"chord": "D"}]' });
+    expect(a.success).toBe(true);
+    expect(a.data.chords).toEqual([{ chord: 'Em', beats: 4 }, { chord: 'D' }]);
+    const b = schema.safeParse({ title: 'Song', kind: 'fingerstyle', level: 'expert', bpm: 120, sections: [{ name: 'A', chords: [{ chord: 'Cm7', beats: 2 }, 'F7'] }] });
+    expect(b.success).toBe(true);
+    expect(b.data.sections[0].chords).toEqual(['Cm7', 'F7']);
+  });
+});

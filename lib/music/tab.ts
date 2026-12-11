@@ -463,14 +463,40 @@ export function lessonFacts(tab: Tab, names: string[]) {
   return { bars: tab.bars, sections, perBar: perBar.map((x) => x.fact), hardestBar: perBar.length ? `bar ${hard + 1}: ${perBar[hard].why}` : null };
 }
 
-/** The chord each bar of a tab spells, for describing a pasted tab truthfully. */
+/**
+ * The chord each bar of a tab spells, for describing a tab truthfully. Notes
+ * count by how long they ring, and the bass counts double, so a quick melody
+ * note passing through does not turn a plain Am into Am9 or Fmaj7 into Fmaj13.
+ */
 export function barChords(tab: Tab): string[] {
   return Array.from({ length: tab.bars }, (_, b) => {
-    const notes = tab.events.filter((e) => e.bar === b).flatMap((e) => e.notes);
+    const evs = tab.events.filter((e) => e.bar === b);
+    const notes = evs.flatMap((e) => e.notes);
     if (notes.length < 2) return '';
-    const low = Math.min(...notes.map((n) => n.midi));
-    const m = identifyChord(notes.map((n) => n.midi), { bassPc: mod12(low), pref: 'sharps' })[0];
-    return m && m.score >= 0.6 && !m.missing.length ? m.chord.symbol : '';
+    // The bass is the lowest note of the bar's first sound, else the lowest note in the bar.
+    const first = evs[0]?.notes ?? [];
+    const lowest = Math.min(...notes.map((n) => n.midi));
+    const bassMidi = first.length && Math.min(...first.map((n) => n.midi)) <= lowest + 7 ? Math.min(...first.map((n) => n.midi)) : lowest;
+    const weights = new Array(12).fill(0);
+    for (const e of evs) {
+      const low = Math.min(...e.notes.map((n) => n.midi));
+      for (const n of e.notes) weights[mod12(n.midi)] += Math.max(0.25, Math.min(e.dur, 4)) * (n.midi === low && n.midi < bassMidi + 12 ? 2 : 1);
+    }
+    weights[mod12(bassMidi)] += 1;
+    const total = weights.reduce((s, w) => s + w, 0);
+    // Keep the notes that carry the harmony: the bass, and anything that rings for a real share of the bar.
+    const strong = weights.map((w, pc) => (pc === mod12(bassMidi) || w >= total * 0.12 ? pc : -1)).filter((pc) => pc >= 0);
+    const all = [...new Set(notes.map((n) => mod12(n.midi)))];
+    // A third decides major or minor, so it stays even when it is brief: fingerstyle is not power chords.
+    const thirds = all.filter((pc) => [3, 4].includes(mod12(pc - mod12(bassMidi))) || strong.some((r) => [3, 4].includes(mod12(pc - r)) && weights[r] >= total * 0.2));
+    const pcs = strong.length >= 2 ? [...new Set([...strong, ...thirds])] : all;
+    const name = (set: number[]) => identifyChord(set, { bassPc: mod12(bassMidi), pref: 'sharps', weights }).filter((m) => !m.missing.length && m.score >= 0.5 && (all.length <= 2 || m.chord.quality.id !== '5'));
+    const found = name(pcs).length ? name(pcs) : name(all);
+    if (!found.length) return '';
+    // Among names that explain the bar about as well, the plainest wins.
+    const best = found[0].score;
+    const plain = found.filter((m) => m.score >= best - 0.08).sort((x, y) => x.chord.tones.length - y.chord.tones.length || y.score - x.score)[0];
+    return plain.chord.symbol;
   });
 }
 
@@ -715,4 +741,31 @@ export function readAsciiTab(text: string, tuning: Tuning, beatsPerBar = 4): Tab
     if (k > 1 && !/\d$/.test(c.name)) c.name = `${c.name} ${k}`;
   }
   return { meter: [beatsPerBar, 4], bars: bars.length, events: merged, maxFret, ...(sections.length > 1 ? { sections } : {}) };
+}
+
+/**
+ * An easier version of a tab: the melody (the top note) and the bass under
+ * it, without the inner notes of each chord. For a beginner the bass sounds
+ * only on the strong beats. The rhythm and the tune stay as written.
+ */
+export function easierTab(tab: Tab, strings: number, level: string): Tab {
+  const beatsPerBar = tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0];
+  const strong = (at: number) => {
+    const t = Math.round((at % beatsPerBar) * 1000) / 1000;
+    return t === 0 || (beatsPerBar === 4 && t === 2);
+  };
+  const isBass = (n: TabNote) => n.finger === 'p' || (n.finger === undefined && n.string < strings - 3);
+  const events: TabEvent[] = [];
+  for (const e of tab.events) {
+    const top = e.notes.reduce((a, n) => (n.midi > a.midi ? n : a), e.notes[0]);
+    const below = e.notes.filter((n) => n !== top && isBass(n));
+    const bass = below.length ? below.reduce((a, n) => (n.midi < a.midi ? n : a)) : null;
+    const keepBass = bass && (level !== 'beginner' || strong(e.at));
+    // A lone bass note off the strong beats is left out for a beginner; a lone melody note always stays.
+    if (e.notes.length === 1 && isBass(top) && level === 'beginner' && !strong(e.at)) continue;
+    const notes = keepBass ? [bass!, top] : [top];
+    events.push({ ...e, notes: notes.sort((a, b) => a.string - b.string) });
+  }
+  const maxFret = Math.max(0, ...events.flatMap((e) => e.notes.map((n) => n.fret)));
+  return { ...tab, events, maxFret };
 }

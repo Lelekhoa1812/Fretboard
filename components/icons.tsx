@@ -75,3 +75,6 @@ export const IconReset = (p: SVGProps<SVGSVGElement>) => (
 export const IconImage = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.5" cy="8.5" r="1.25" /><path d="m4 15 4.5-4.5 3 3 2-2L17 15" /></svg>
 );
+export const IconTrash = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M3.75 5.5h12.5M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M5.5 5.5l.75 10.25a1.25 1.25 0 0 0 1.25 1.25h5a1.25 1.25 0 0 0 1.25-1.25L14.5 5.5M8.5 8.75v5M11.5 8.75v5" /></svg>
+);

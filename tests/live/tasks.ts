@@ -1,5 +1,5 @@
 import type { Workspace } from '../../lib/agent/context';
-import { PIECES } from '@/lib/songs/pieces';
+import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { parseChordSymbol } from '../../lib/theory/chords';
 
 export interface Trace {
@@ -467,18 +467,14 @@ export const TASKS: Task[] = ([
     const level = (['beginner', 'intermediate', 'advanced', 'beginner', 'expert'] as const)[i];
     return {
       id: `qs-${p.id}`,
-      prompt: p.ask,
+      prompt: pieceMessage(p, level),
       workspace: { practice: { level } },
       checks: [
-        ['plays a tab card', (t: Trace) => okCall(t, 'show_tab').length >= 1],
-        ['card at their level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
-        p.copyright === 'public-domain'
-          ? ['gives the melody (public domain)', (t: Trace) => okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind) && c.input.source === 'public-domain')]
-          : ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
-        ...(p.jazz ? [['jazz comping pattern', (t: Trace) => okCall(t, 'show_tab').some((c) => /jazz/.test(c.input.pattern ?? '') || (c.output.chords ?? []).filter((x: string) => /7/.test(x)).length >= 3)] as const] : []),
-        // A song found online is arranged whole, in chapters, not as one short phrase.
-        ...(p.copyright !== 'public-domain' ? [['whole song in chapters', (t: Trace) => !okCall(t, 'find_song').some((c) => c.output.sections?.length > 1) || okCall(t, 'show_tab').some((c) => c.output.tab?.sections?.length > 1)] as const] : []),
-        ['teaches the hands', (t: Trace) => /thumb|index|p-i-m|pattern|left hand|fretting hand|picking hand/i.test(t.text)],
+        // The real tab for this piece, note for note: not chords with a picking pattern, not a melody from memory.
+        ['plays the pinned tab', (t: Trace) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 8)],
+        ['no find_song detour', (t: Trace) => !okCall(t, 'find_song').length],
+        ['names the piece', (t: Trace) => new RegExp(p.title.split(' ')[0], 'i').test(t.text)],
+        ['teaches the hands', (t: Trace) => /thumb|index|p-i-m|pattern|left hand|fretting hand|picking hand|finger/i.test(t.text)],
         ['no written tab', noWrittenTab],
       ] as Task['checks'],
     };
@@ -516,6 +512,17 @@ export const TASKS: Task[] = ([
       ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 40)],
       ['with its capo and tempo', (t) => okCall(t, 'show_tab').some((c) => c.output.capo === 5 && c.output.bpm === 66)],
       ['names the right song', (t) => /jackie chan|kim hee/i.test(t.text)],
+      ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'piece-linked-beginner',
+    prompt: 'I am a beginner. Can you teach me this one slowly? https://www.songsterr.com/a/wsa/jackie-chan-kim-hee-sun-endless-love-tab-s439271',
+    workspace: { practice: { level: 'beginner' } },
+    checks: [
+      ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? ''))],
+      ['offers the easier version', (t) => /easier|simpl|melody and (the )?bass/i.test(t.text)],
       ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],

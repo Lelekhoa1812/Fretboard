@@ -70,6 +70,21 @@ export const voicingSummary = (v: Voicing) => ({
 /** The most notes one card carries (a whole song or a pasted piece), so the chat history stays small. */
 const MAX_SONG_EVENTS = 2000;
 
+/** A list the model sometimes sends as JSON text: read it as the list it meant. */
+const listOf = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => {
+    if (typeof v !== 'string' || !/^\s*\[/.test(v)) return v;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v;
+    }
+  }, schema);
+/** A bar's chord, given as a name or as { chord, beats }: the name is what a section needs. */
+const chordName = z.preprocess((v) => (v && typeof v === 'object' && 'chord' in v ? (v as { chord: unknown }).chord : v), z.string().min(1).max(24));
+/** A chord with its length, given as { chord, beats } or as a bare name (one bar). */
+const chordBeats = z.preprocess((v) => (typeof v === 'string' ? { chord: v } : v), z.object({ chord: z.string().min(1).max(24), beats: z.number().min(0.5).max(12).optional() }));
+
 function lastUserText(messages: unknown): string {
   if (!Array.isArray(messages)) return '';
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -663,10 +678,10 @@ export function buildTools(initial: Workspace) {
         bpm: z.number().int().min(30).max(220),
         meter: z.enum(['4/4', '3/4', '6/8', '12/8']).optional(),
         key: z.string().max(8).optional(),
-        chords: z.array(z.object({ chord: z.string().min(1).max(24), beats: z.number().min(0.5).max(12).optional() })).max(32).optional().describe('One per bar unless beats says otherwise'),
+        chords: listOf(z.array(chordBeats).max(160)).optional().describe('One per bar unless beats says otherwise'),
         pattern: z.enum(patternIds).optional().describe('Picking pattern for fingerstyle'),
         wholeSong: z.boolean().optional().describe('Fingerstyle: arrange the whole song from the sections find_song just found (no need to repeat them); the card splits it into chapters the user plays one at a time'),
-        sections: z.array(z.object({ name: z.string().min(1).max(40), chords: z.array(z.string().min(1).max(24)).min(1).max(32).describe('One per bar'), repeats: z.number().int().min(1).max(16).optional() })).max(16).optional().describe('Fingerstyle: the whole song as sections in playing order, when find_song found none (otherwise use wholeSong)'),
+        sections: listOf(z.array(z.object({ name: z.string().min(1).max(40), chords: listOf(z.array(chordName).min(1).max(64)).describe('One per bar'), repeats: z.number().int().min(1).max(16).optional() })).max(16)).optional().describe('Fingerstyle: the whole song as sections in playing order, when find_song found none (otherwise use wholeSong)'),
         notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
         pasted: z.string().max(16000).optional().describe('The tab exactly as the user pasted it. For kind pasted you may leave it out: the app then reads the tab from the user\'s latest message, which is faster for long tabs.'),
         fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
@@ -828,7 +843,7 @@ export function buildTools(initial: Workspace) {
           ...(from ? { from } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names),
-          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, the page the user linked, played as written with its own rhythm: say where it came from. If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, the page the user linked, played as written with its own rhythm: say where it came from. If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.
@@ -905,7 +920,12 @@ export function buildTools(initial: Workspace) {
     show_on_fretboard: tool({
       description:
         "Put ONE thing on the user's fretboard: a chord (optionally a specific voicing id), a scale, or a set of notes, optionally within a fret range. The result includes the exact notes, so you do not need a separate lookup. To offer several chords to compare, use show_chord_options instead.",
-      inputSchema: z.object({
+      // kind can be left out when the other fields make it plain (a chord, a scale, or notes).
+      inputSchema: z.preprocess((v) => {
+        if (!v || typeof v !== 'object' || 'kind' in v) return v;
+        const o = v as Record<string, unknown>;
+        return { ...o, kind: o.chord ? 'chord' : o.scale ? 'scale' : o.notes ? 'notes' : undefined };
+      }, z.object({
         kind: z.enum(['chord', 'scale', 'notes']),
         chord: z.string().max(24).optional().describe(`For kind=chord. ${chordSymbolDoc}`),
         voicingId: z.string().max(40).optional().describe('For kind=chord: a voicing id returned by chord_voicings, e.g. "x-3-2-0-1-0"'),
@@ -915,7 +935,7 @@ export function buildTools(initial: Workspace) {
         fromFret: z.number().int().min(0).max(24).optional().describe('Set whenever the user names a fret, position or hand area: the lowest fret to show'),
         toFret: z.number().int().min(0).max(24).optional().describe('The highest fret to show (a hand position is about four frets wide)'),
         caption: z.string().max(140).optional().describe('One short line shown above the fretboard'),
-      }),
+      })),
       execute: async (input) => {
         if (input.kind === 'chord') {
           if (!input.chord) return { error: 'kind=chord needs "chord".' };

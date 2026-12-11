@@ -37,6 +37,8 @@ async function trace(messages: UIMessage[], ws: object, models?: string[]): Prom
   const calls: Trace['calls'] = [];
   const steps = await result.steps;
   for (const s of steps) for (const tr of s.toolResults) calls.push({ name: tr.toolName, input: tr.input, output: tr.output });
+  // Calls the SDK refused before the tool ran (input that failed the schema) count as failed calls too.
+  for (const s of steps) for (const p of (s.content ?? []) as Array<{ type: string; toolName?: string; input?: unknown; error?: unknown }>) if (p.type === 'tool-error') calls.push({ name: p.toolName ?? '?', input: p.input, output: { error: `refused: ${String((p.error as Error)?.cause ?? (p.error as Error)?.message ?? p.error).slice(-400)}` } });
   return { calls, text: steps.map((s) => s.text).join('\n'), lastText: steps[steps.length - 1]?.text ?? '', model, ms: Date.now() - t0, steps: steps.length };
 }
 

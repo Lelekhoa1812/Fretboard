@@ -6,7 +6,7 @@ import { getTuning } from '@/lib/theory/instruments';
 import { pc } from '@/lib/theory/notes';
 import type { Voicing } from '@/lib/theory/voicings';
 import { click, now, stopAll, strum } from '@/lib/audio/synth';
-import { chooseShapes, type Tab, type TabEvent, type TabNote } from '@/lib/music/tab';
+import { chooseShapes, easierTab, type Tab, type TabEvent, type TabNote } from '@/lib/music/tab';
 import { typeset } from '../Typeset';
 import { IconPlay, IconStop } from '../icons';
 import { ChordBox } from '../explore/Explorer';
@@ -121,10 +121,19 @@ let stopOther: (() => void) | null = null;
  */
 export function TabCard({ input: asked, output, onSend, interactive }: { input: TabInput; output: TabOutput; onSend: (t: string) => void; interactive: boolean }) {
   const input: TabInput = { ...asked, kind: output.kind ?? asked.kind, source: output.source ?? asked.source, bpm: output.bpm ?? asked.bpm };
-  const { tab, strings } = output;
+  const { tab: written, strings } = output;
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
   const n = strings.length;
+  // A tab someone else wrote can be thinned to its melody and bass, for a learner not ready for every note.
+  const easier = useMemo(() => {
+    if (input.kind !== 'pasted') return null;
+    const e = easierTab(written, n, input.level === 'beginner' ? 'beginner' : 'intermediate');
+    const count = (t: Tab) => t.events.reduce((k, x) => k + x.notes.length, 0);
+    return count(e) <= count(written) * 0.85 ? e : null;
+  }, [written, n, input.kind, input.level]);
+  const [simple, setSimple] = useState(() => !!easier && input.level === 'beginner');
+  const tab = simple && easier ? easier : written;
   const beatsPerBar = tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0];
   const steps = useMemo(() => stepsFor(input.kind, input.kind === 'pasted' && tab.events.some((e) => e.chord)), [input.kind, tab]);
   const [step, setStep] = useState<string>(steps.at(-1)!.id);
@@ -404,6 +413,17 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
         </div>
       )}
 
+      {easier && (
+        <div className="tabc__version" role="radiogroup" aria-label="Which version to play">
+          <button role="radio" aria-checked={!simple} className="tabc__chapter" onClick={() => { stop(); setSimple(false); }}>
+            As written<span className="tabc__chapterbars">every note</span>
+          </button>
+          <button role="radio" aria-checked={simple} className="tabc__chapter" onClick={() => { stop(); setSimple(true); }}>
+            Easier<span className="tabc__chapterbars">{input.level === 'beginner' ? 'melody, bass on the main beats' : 'melody and bass only'}</span>
+          </button>
+        </div>
+      )}
+
       {chapters && (
         <div className="tabc__chapters" role="radiogroup" aria-label="Chapters of the song: play one at a time">
           {chapters.map((c, i) => (
@@ -553,7 +573,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       )}
 
       <details className="tabc__text">
-        <summary>Tab as text</summary>
+        <summary>Tab as text{easier ? ' (as written)' : ''}</summary>
         <pre>{output.text}</pre>
       </details>
 

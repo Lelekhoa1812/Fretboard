@@ -59,7 +59,10 @@ export function readSongsterrTrack(track: SsTrack, stringCount = 6): { tab: Tab;
   const openMidi = (s: number) => tuning[s];
   let sig: [number, number] = [4, 4];
   const sigs = ms.map((m) => (sig = m.signature ?? sig));
-  const top = sigs[0];
+  // The piece's metre is the one most bars use: a first bar is often a short pickup (1/8 before a 12/8 piece).
+  const tally = new Map<string, number>();
+  for (const x of sigs) tally.set(x.join('/'), (tally.get(x.join('/')) ?? 0) + 1);
+  const top = [...tally.entries()].sort((a, b) => b[1] - a[1])[0][0].split('/').map(Number) as [number, number];
   // A beat is a quarter, or a dotted quarter in 6/8, 9/8 and 12/8.
   const unit = top[1] === 8 && top[0] % 3 === 0 ? 3 / 8 : 1 / top[1];
   const beatsPerBar = Math.round(((top[0] / top[1]) / unit) * 1000) / 1000;
@@ -118,7 +121,8 @@ export function readSongsterrTrack(track: SsTrack, stringCount = 6): { tab: Tab;
     sections.forEach((c, k) => (c.to = (sections[k + 1]?.from ?? bars) - 1));
     if (sections.length && sections[0].from > 0) sections.unshift({ name: 'Opening', from: 0, to: sections[0].from - 1 });
   } else for (let b = 0; b < bars; b += 8) sections.push({ name: `Part ${sections.length + 1}`, from: b, to: Math.min(bars, b + 8) - 1 });
-  const bpm = track.automations?.tempo?.find((x) => (x.measure ?? 0) === 0)?.bpm;
+  // The tempo the piece starts at: the first marking, wherever it sits.
+  const bpm = [...(track.automations?.tempo ?? [])].sort((a, b) => (a.measure ?? 0) - (b.measure ?? 0)).find((x) => x.bpm)?.bpm;
   return {
     tab: { meter: [top[0], top[1]], bars, events, maxFret, ...(sections.length > 1 ? { sections } : {}) },
     capo: Math.max(0, Math.min(12, track.capo ?? 0)),
