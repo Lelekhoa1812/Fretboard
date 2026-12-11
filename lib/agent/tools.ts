@@ -9,7 +9,8 @@ import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { webSearch, siteOf } from './search';
 import { loopOf, readChordSheet } from '../songs/sheet';
-import { arrange } from '../songs/arrange';
+import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
+import { FINGER_PATTERNS, barChords, fingerstyle, melodyTab, readAsciiTab, readNotes, tabText, type Tab } from '../music/tab';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -27,6 +28,7 @@ const instrumentIds = INSTRUMENTS.map((i) => i.id) as [string, ...string[]];
 const grooveIds = GROOVES.map((g) => g.id) as [string, ...string[]];
 const styleIds = STYLES.map((s) => s.id) as [string, ...string[]];
 const levelIds = LEVELS as [string, ...string[]];
+const patternIds = Object.keys(FINGER_PATTERNS) as [string, ...string[]];
 const quizTopicIds = QUIZ_TOPICS.filter((t) => t !== 'mixed') as unknown as [string, ...string[]];
 
 const grooveDoc = GROOVES.map((g) => `${g.id} (${g.meter}, ${g.level}, ${g.genres.slice(0, 2).join('/')})`).join('; ');
@@ -536,7 +538,7 @@ export function buildTools(initial: Workspace) {
             searched: false,
             reason: found.reason,
             note: found.reason === 'not_allowed' || found.reason === 'not_configured'
-              ? 'Web search is not available to the app right now. You may still teach the song from what you know, but only if you are confident of its chords: call show_song with fromMemory true, and tell the user the chords are from memory and not checked against a source.'
+              ? 'Web search is not available to the app right now. You may still teach the song from what you know, but only if you are confident of its chords: call show_song with fromMemory true (or show_tab kind fingerstyle for an instrumental piece or a fingerpicking request), and tell the user the chords are from memory and not checked against a source.'
               : 'The web search failed this time. Say so; offer to try again, or teach it from memory with show_song fromMemory true if you are confident.',
           };
         }
@@ -544,7 +546,7 @@ export function buildTools(initial: Workspace) {
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
-          return { searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true).' };
+          return { searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
         // The fullest sheet leads; the others say whether they agree on its chords.
         sources.sort((a, b) => b.sheet.sections.length * 4 + b.sheet.chords.length - (a.sheet.sections.length * 4 + a.sheet.chords.length));
@@ -564,7 +566,7 @@ export function buildTools(initial: Workspace) {
           chords: best.sheet.chords,
           agreement: `${agree} of ${sources.length - 1} other sources agree on these chords`,
           others: sources.slice(1, 4).map((x) => ({ site: x.site, chords: x.sheet.chords.slice(0, 12), capo: x.sheet.capo ?? null })),
-          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them to show_song exactly; never write lyrics. If sources disagree, say so.',
+          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song (strum along) or show_tab (fingerstyle, or an instrumental piece); never write lyrics. If sources disagree, say so.',
         };
       },
     }),
@@ -582,7 +584,7 @@ export function buildTools(initial: Workspace) {
 
     show_song: tool({
       description:
-        "For any specific song (not show_progression): put it in the chat as a song card: its sections and chords, arranged by the app for each level (Beginner: open triads with a capo that makes them easy; Intermediate: sevenths; Advanced and Expert: as written), with playable chord chips, a strumming groove to play along, and a link to drill the hardest change. Use the chords from find_song exactly. If you had no source, set fromMemory true. After calling it, teach: say which level's version suits the user, the one or two hard spots (call chord_changes for the hardest change), and the strumming feel; never write lyrics.",
+        "For a specific song to strum or sing along with (not show_progression; for an instrumental piece such as a piano, classical, film or game theme, or when the user wants to fingerpick it or play its notes, use show_tab instead): put it in the chat as a song card: its sections and chords, arranged by the app for each level (Beginner: open triads with a capo that makes them easy; Intermediate: sevenths; Advanced and Expert: as written), with playable chord chips, a strumming groove to play along, and a link to drill the hardest change. Use the chords from find_song exactly. If you had no source, set fromMemory true. After calling it, teach: say which level's version suits the user, the one or two hard spots (call chord_changes for the hardest change), and the strumming feel; never write lyrics.",
       inputSchema: z.object({
         title: z.string().min(1).max(120),
         artist: z.string().max(80).optional(),
@@ -612,6 +614,110 @@ export function buildTools(initial: Workspace) {
       },
     }),
 
+    show_tab: tool({
+      description:
+        "Put playable tab in the chat as a tab card: every note on the strings, picking-hand fingers (p i m a), chord names over the bars, playback at any speed with a loop. The app works out every fret; never write tab or frets yourself. Kinds: " +
+        "fingerstyle: an accompaniment the app builds from chords and a picking pattern, arranged for the level (beginners get simpler chords and a capo). Works for ANY song or piece, because chords are not protected and the pattern is the app's own. " +
+        "melody or chord-melody: notes you give as scientific pitch (C4 is middle C; guitar sounds an octave below written music, so its range is E2 to about E5 and a melody usually sits between E3 and E5), placed on the strings by the app; chord-melody adds each chord's bass under the melody. Only for music in the public domain (Chopin, Bach, Beethoven, Tárrega, traditional and folk tunes), an exercise you compose, or notes the user gave you. Never write the melody of a copyrighted work (modern pop, film and game music, most 20th-century songs and standards): give the fingerstyle accompaniment and say the melody is in the licensed sheet music, or that the user can paste a tab they have. " +
+        "pasted: tab the user pasted into the chat, read as written. " +
+        "Teach a long piece in phrases: one card per section of 4 to 8 bars, starting with the part that is most recognisable or easiest.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(120),
+        composer: z.string().max(80).optional(),
+        section: z.string().max(40).optional().describe('Which part this card covers, e.g. "Theme, bars 1-8"'),
+        kind: z.enum(['fingerstyle', 'melody', 'chord-melody', 'pasted']),
+        source: z.enum(['public-domain', 'traditional', 'composed-exercise', 'user-supplied', 'chords-only']).describe('Where the notes come from: chords-only for fingerstyle'),
+        composerDied: z.number().int().min(1000).max(2100).optional().describe('For source public-domain: the year the composer died. Required; works stay protected for 70 years after it.'),
+        level: z.enum(levelIds),
+        bpm: z.number().int().min(30).max(220),
+        meter: z.enum(['4/4', '3/4', '6/8', '12/8']).optional(),
+        key: z.string().max(8).optional(),
+        chords: z.array(z.object({ chord: z.string().min(1).max(24), beats: z.number().min(0.5).max(12).optional() })).max(32).optional().describe('One per bar unless beats says otherwise'),
+        pattern: z.enum(patternIds).optional().describe('Picking pattern for fingerstyle'),
+        notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
+        pasted: z.string().max(4000).optional().describe('The tab exactly as the user pasted it'),
+        fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
+      }),
+      execute: async (x) => {
+        const t = currentTuning();
+        const meter = (x.meter ?? '4/4').split('/').map(Number) as [number, number];
+        const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
+        // Tab convention: the top string is lower case when it shares the low string's name (E ... e).
+        const names = t.strings.map((m, i, all) => { const l = noteLabel(noteFromPc(mod12(m), 'sharps')); return i === all.length - 1 && mod12(m) === mod12(all[0]) ? l.toLowerCase() : l; });
+        let tab: Tab | { error: string };
+        let capo = 0;
+        let chordsShown: string[] = [];
+        const notes: string[] = [];
+        let shapes: Array<{ chord: string; frets: string; position: string }> = [];
+        let spelled: string[] = [];
+        // Tab the user pasted is read as written, whatever kind was asked for.
+        if (x.kind === 'pasted' || (x.pasted && !x.notes?.trim())) {
+          if (!x.pasted) return { error: 'Put the tab the user pasted in pasted.' };
+          tab = readAsciiTab(x.pasted, t, beatsPerBar);
+          if (!('error' in tab)) spelled = barChords(tab);
+        } else if (x.kind === 'fingerstyle') {
+          if (!x.chords?.length) return { error: 'Fingerstyle needs chords (one per bar unless beats says otherwise).' };
+          const bad = x.chords.map((c) => c.chord).filter((c) => !parseChordSymbol(c));
+          if (bad.length) return { error: `Unreadable chords: ${[...new Set(bad)].join(', ')}. ${chordSymbolDoc}` };
+          const lv = x.level as 'beginner' | 'intermediate' | 'advanced' | 'expert';
+          let symbols = x.chords.map((c) => (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(parseChordSymbol(c.chord)!, lv) : parseChordSymbol(c.chord)!.symbol));
+          if (symbols.some((s, i) => s !== parseChordSymbol(x.chords![i].chord)!.symbol)) notes.push('Some chords are simplified for this level; they still fit.');
+          if (lv === 'beginner' || lv === 'intermediate') {
+            const best = bestCapo([...new Set(symbols)], lv === 'beginner' ? 7 : 5);
+            if (best.capo > 0) {
+              capo = best.capo;
+              symbols = symbols.map((s) => shapeUnderCapo(s, capo));
+              notes.push(`Capo on fret ${capo}: play these shapes and it sounds in the original key.`);
+            }
+          }
+          const pattern = x.pattern && FINGER_PATTERNS[x.pattern].meters.includes(x.meter ?? '4/4') ? x.pattern : meter[0] === 3 ? 'waltz-arpeggio' : meter[0] === 12 || meter[0] === 6 ? 'nocturne-broad' : lv === 'beginner' ? 'pima-arpeggio' : lv === 'intermediate' ? 'travis' : 'flowing-sixteenths';
+          chordsShown = symbols;
+          const fs = fingerstyle(symbols.map((s, i) => ({ chord: s, beats: x.chords![i].beats })), pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open');
+          shapes = fs.shapes;
+          const { shapes: _s, ...plain } = fs;
+          tab = plain;
+          (tab as Tab & { pattern?: string }).pattern = pattern;
+        } else {
+          if (!x.notes?.trim()) return { error: `kind ${x.kind} needs notes, e.g. notes: "Bb4:1 G5:3 F5:0.5 G5:0.5". ${x.chords?.length ? 'To pick the chords instead, use kind fingerstyle.' : ''}`.trim() };
+          const melody = readNotes(x.notes);
+          if ('error' in melody) return { error: melody.error };
+          if (melody.length > 96) return { error: 'Too many notes for one card: give one phrase of 4 to 8 bars.' };
+          if (x.source === 'chords-only') return { error: 'A melody needs its source: public-domain, traditional, composed-exercise or user-supplied. For a copyrighted work, use kind fingerstyle instead.' };
+          // The strictest common term is the composer's life plus 70 years.
+          const lastProtected = new Date().getFullYear() - 71;
+          if (x.source === 'public-domain' && !x.composerDied) return { error: 'For a public-domain melody, give composerDied (the year the composer died). If the composer is alive or died after ' + lastProtected + ', the melody is protected: use kind fingerstyle from the chords.' };
+          if (x.source === 'public-domain' && x.composerDied! > lastProtected) return { error: `Not in the public domain: the composer died in ${x.composerDied}, and the melody stays protected until 70 years after that. Use kind fingerstyle from the chords, and tell the user the melody is in the licensed sheet music.` };
+          if (x.kind === 'chord-melody') {
+            const bad = (x.chords ?? []).map((c) => c.chord).filter((c) => !parseChordSymbol(c));
+            if (bad.length) return { error: `Unreadable chords: ${[...new Set(bad)].join(', ')}. ${chordSymbolDoc}` };
+          }
+          tab = melodyTab(melody, t, { meter, chords: x.kind === 'chord-melody' ? x.chords : undefined, maxFret: x.level === 'beginner' ? 7 : x.level === 'intermediate' ? 12 : 15 });
+          chordsShown = (x.chords ?? []).map((c) => parseChordSymbol(c.chord)?.symbol ?? c.chord);
+        }
+        if ('error' in tab) return { error: tab.error };
+        if (tab.events.length > 400) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
+        // Played pitches include the capo; frets on the card stay relative to it.
+        if (capo) for (const e of tab.events) for (const nn of e.notes) nn.midi += capo;
+        const pattern = (tab as Tab & { pattern?: string }).pattern;
+        const pat = pattern ? FINGER_PATTERNS[pattern] : undefined;
+        const fromMemory = x.kind !== 'pasted' && (x.fromMemory === true || (x.kind === 'fingerstyle' && !songSource));
+        return {
+          applied: true,
+          tab,
+          capo,
+          chords: chordsShown,
+          strings: names,
+          text: tabText(tab, t, names),
+          pattern: pat ? { id: pattern, name: pat.name, how: pat.how } : null,
+          notes,
+          fromMemory,
+          ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position}`) } : {}),
+          ...(spelled.some(Boolean) ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
+          note: `The tab card is in the chat and plays at any speed. Do NOT write the tab, frets or note lists in your answer. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
+        };
+      },
+    }),
+
     placement_check: tool({
       description:
         "Find the user's level the way a teacher does in a first lesson: a card asks what they can already play, then nine app-graded questions from easy to hard, and the app works out the level (Beginner, Intermediate, Advanced or Expert) and offers to set it. Use it when the user asks what level they are, wants to be assessed or tested, is new and unsure where to start, or their level is unset and they ask where to begin. After calling it, write one line and stop. When they report the result, take it as their level and start them with lesson_path for it.",
@@ -621,7 +727,7 @@ export function buildTools(initial: Workspace) {
 
     practice_session: tool({
       description:
-        'Run a guided, timed practice session with the user right now, like a teacher sitting beside them: a sequence of timed blocks (warm-up, technique, chords, chord changes, rhythm, scale, ear training, theory) that the card in the chat runs with a countdown, opening the right tool for each block (a groove player, the one-minute changes drill, a scale or chord on the fretboard, an app-graded quiz). Use it when the user wants to practise now ("practise with me", "I have 20 minutes", "give me a routine for today"). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Build it for their level and from the workspace: weak quiz skills, their slowest chord change, the next lesson-path unit. For a plan over several days use save_practice_plan instead. After calling it, write one line and stop.',
+        'Run a guided, timed practice session with the user right now, like a teacher sitting beside them: a sequence of timed blocks (warm-up, technique, chords, chord changes, rhythm, scale, ear training, theory) that the card in the chat runs with a countdown, opening the right tool for each block (a groove player, the one-minute changes drill, a scale or chord on the fretboard, an app-graded quiz). Use it when the user wants to practise now ("practise with me", "I have 20 minutes", "give me a routine for today"). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Build it for their level and from the workspace: weak quiz skills, their slowest chord change, the next lesson-path unit. For a plan over several days use save_practice_plan instead. After calling it, write one line and stop.',
       inputSchema: z.object({
         title: z.string().max(80),
         level: z.enum(levelIds),

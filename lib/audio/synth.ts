@@ -105,14 +105,15 @@ export function strum(midis: number[], opts: { gapMs?: number; when?: number; ga
     const at = start + i * gap;
     const level = (opts.gain ?? 0.9) / Math.sqrt(Math.max(1, midis.length) * 0.6);
     g.gain.setValueAtTime(level, at);
+    src.connect(g).connect(master!);
+    src.start(at);
+    // stop() is only allowed after start().
     if (opts.duration !== undefined) {
       const end = at + Math.max(0.02, opts.duration);
       g.gain.setValueAtTime(level, end - 0.015);
       g.gain.linearRampToValueAtTime(0, end);
       src.stop(end + 0.01);
     }
-    src.connect(g).connect(master!);
-    src.start(at);
     active.add(src);
     src.onended = () => active.delete(src);
   });

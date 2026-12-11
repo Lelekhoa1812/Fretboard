@@ -3519,3 +3519,176 @@ tspan.acc {
     gap: 4px;
   }
 }
+
+/* Tab card: playable tab the app worked out. */
+.tabc {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s-4);
+  margin-top: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.tabc__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.tabc__meta {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.tabc__unverified {
+  margin: 2px 0 0;
+  color: var(--signal);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.tabc__notes {
+  margin: 0;
+  padding-left: 1.1em;
+  font-size: 0.875rem;
+  display: grid;
+  gap: 2px;
+}
+
+.tabc__bars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  row-gap: var(--s-2);
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.tabc__bar {
+  margin: 0;
+  display: grid;
+  justify-items: start;
+  border-radius: 6px;
+}
+
+.tabc__bar.is-loop {
+  background: var(--accent-wash);
+}
+
+.tabc__barno {
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  color: var(--ink-2);
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  cursor: pointer;
+  min-height: 20px;
+}
+
+.tabc__bar.is-loop .tabc__barno {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.tabc__barno:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tabc__string {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.tabc__barline {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.tabc__chord {
+  fill: var(--accent);
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tabc__nbg {
+  fill: var(--paper);
+}
+
+.tabc__fret {
+  fill: var(--ink);
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tabc__finger {
+  fill: var(--ink-2);
+  font-family: var(--font-num);
+  font-size: 10px;
+  font-style: italic;
+}
+
+.tabc__ev {
+  cursor: pointer;
+}
+
+.tabc__ev.is-on .tabc__nbg {
+  fill: var(--accent);
+}
+
+.tabc__ev.is-on .tabc__fret {
+  fill: var(--paper);
+}
+
+.tabc__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  align-items: center;
+}
+
+.tabc__speed {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabc__speed span {
+  min-width: 6.5em;
+}
+
+.tabc__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.tabc__text summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.tabc__text pre {
+  margin: var(--s-2) 0 0;
+  overflow-x: auto;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.tabc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}

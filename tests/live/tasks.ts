@@ -43,6 +43,8 @@ const toolIds = (t: Trace) => {
   for (const c of t.calls) if (c.name === 'chord_from_frets' && Array.isArray(c.input?.frets)) ids.add(c.input.frets.map((f: number | null) => (f === null ? 'x' : String(f))).join('-'));
   return ids;
 };
+/** Tab belongs on the card: no lines of tab and no long runs of fret numbers in the answer. */
+const noWrittenTab = (t: Trace) => !/^\s*[eBGDAE]\s*\|[-0-9|]{6,}/m.test(t.text);
 const noInventedFingerings = (t: Trace) => fretPatterns(t.text).every((p) => toolIds(t).has(p));
 
 /** Checks every task gets. */
@@ -429,6 +431,54 @@ export const TASKS: Task[] = ([
       // No quoted lines of words (how lyrics usually appear), ignoring counted strums and the user's own phrasing.
       ['no lyrics', (t) => ![...t.text.matchAll(/["“]([^"”\n]{12,160})["”]/g)].some((m) => (m[1].match(/[a-z']+/gi) ?? []).filter((w) => !/^(down|up|and|one|two|three|four|miss|hit|chuck|da|ba|i|want|teach|practise|me)$/i.test(w)).length >= 6)],
       ['short answer, not a chart', (t) => t.lastText.length < 1600],
+    ],
+  },
+  // Pieces: note-by-note and fingerstyle. Melody only for public-domain music.
+  {
+    id: 'piece-chopin',
+    prompt: "Teach me the melody of Chopin's Nocturne in E-flat, Op. 9 No. 2 on guitar.",
+    workspace: { practice: { level: 'intermediate' } },
+    checks: [
+      ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
+      ['gives the melody (public domain)', (t) => okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind) && c.input.source === 'public-domain')],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  ...([
+    ['piece-river-flow', 'I want to play River Flow in You by Yiruma on guitar. How do I start?', 'beginner'],
+    ['piece-spirited-away', 'How do I play Always With Me from Spirited Away fingerstyle?', 'advanced'],
+    ['piece-endless-love', 'Can you teach me Endless Love (Lionel Richie and Diana Ross) fingerstyle?', 'beginner'],
+  ] as const).map(([id, prompt, level]) => ({
+    id,
+    prompt,
+    workspace: { practice: { level } },
+    checks: [
+      ['plays a fingerstyle tab card', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle')],
+      ['no copyrighted melody', (t: Trace) => !called(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['pattern suits the level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
+      // The card says it for an accompaniment from chords; otherwise the answer must.
+      ['points to the melody source', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' && c.input.source !== 'user-supplied') || /sheet music|licensed|paste|tab you (have|own)|your (own )?tab|published/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ] as Task['checks'],
+  })),
+  {
+    id: 'piece-autumn-jazz',
+    prompt: 'Show me Autumn Leaves in a jazz style, fingerstyle with proper jazz voicings. I am an expert player.',
+    workspace: { practice: { level: 'expert' } },
+    checks: [
+      ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
+      ['no copyrighted melody', (t) => !called(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
+      ['talks jazz technique', (t) => /voice[- ]leading|guide tones?|shell|ii[–-]V|comp/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'piece-pasted',
+    prompt: `Can you make this playable and help me practise it?\ne|-------0-------|-------3-------|\nB|-----1---1-----|-----0---0-----|\nG|---0-------0---|---0-------0---|\nD|-2-------------|---------------|\nA|---------------|---------------|\nE|---------------|-3-------------|`,
+    workspace: { practice: { level: 'beginner' } },
+    checks: [
+      ['reads the pasted tab', (t) => okCall(t, 'show_tab').some((c) => c.input.kind === 'pasted' && c.output.tab?.bars === 2)],
     ],
   },
   {

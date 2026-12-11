@@ -24,6 +24,7 @@ import { ChangesCard } from './ChangesCard';
 import { ShapeProse } from './ShapeProse';
 import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
+import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { SongCard, type SongInput } from './SongCard';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
@@ -187,6 +188,8 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return out ? (out.searched ? `Searched the web: ${input?.query ?? ''}` : 'Web search is not available') : `Searching the web: ${input?.query ?? ''}`;
     case 'show_song':
       return out ? null : 'Arranging the song';
+    case 'show_tab':
+      return out ? null : 'Writing out the tab';
     case 'placement_check':
       return out ? null : 'Preparing a placement check';
     case 'set_instrument':
@@ -977,6 +980,9 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   }
   if (name === 'show_song' && done && part.output?.applied && part.input) {
     return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} onSend={onSend} interactive={last} />;
+  }
+  if (name === 'show_tab' && done && part.output?.applied && part.input) {
+    return <TabCard input={part.input as unknown as TabInput} output={part.output as unknown as TabOutput} onSend={onSend} interactive={last} />;
   }
   if (name === 'placement_check' && done && part.output?.placement) {
     return <PlacementCard placement={part.output.placement as Placement} onSend={onSend} interactive={last} />;
