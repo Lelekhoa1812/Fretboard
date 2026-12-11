@@ -37,6 +37,8 @@ async function trace(messages: UIMessage[], ws: object, models?: string[]): Prom
   const calls: Trace['calls'] = [];
   const steps = await result.steps;
   for (const s of steps) for (const tr of s.toolResults) calls.push({ name: tr.toolName, input: tr.input, output: tr.output });
+  // Calls the browser answers (ask_user, offer_followups) have no result here; they still count as made.
+  for (const s of steps) for (const tc of s.toolCalls) if (!s.toolResults.some((r) => r.toolCallId === tc.toolCallId)) calls.push({ name: tc.toolName, input: tc.input, output: undefined });
   // Calls the SDK refused before the tool ran (input that failed the schema) count as failed calls too.
   for (const s of steps) for (const p of (s.content ?? []) as Array<{ type: string; toolName?: string; input?: unknown; error?: unknown }>) if (p.type === 'tool-error') calls.push({ name: p.toolName ?? '?', input: p.input, output: { error: `refused: ${String((p.error as Error)?.cause ?? (p.error as Error)?.message ?? p.error).slice(-400)}` } });
   return { calls, text: steps.map((s) => s.text).join('\n'), lastText: steps[steps.length - 1]?.text ?? '', model, ms: Date.now() - t0, steps: steps.length };
@@ -62,7 +64,7 @@ describe.runIf(LIVE).concurrent('coach live eval', () => {
       it(`${chain?.[0] ?? 'chain'} :: ${task.id} :: run ${run}`, async () => {
         let tr: Awaited<ReturnType<typeof trace>>;
         try {
-          tr = await trace(asMessages(task.turns ?? [task.prompt]), task.workspace ?? {}, chain);
+          tr = await trace(task.messages ?? asMessages(task.turns ?? [task.prompt]), task.workspace ?? {}, chain);
         } catch (err) {
           results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, pass: false, failed: ['threw'], text: String(err).slice(0, 300) });
           save();
@@ -72,7 +74,7 @@ describe.runIf(LIVE).concurrent('coach live eval', () => {
         // Every task: any chord shape the coach writes must be the chord it names (checked by the engine).
         const wrongShapes = findShapes(tr.text, getTuning(task.workspace?.instrument ?? 'guitar', task.workspace?.tuning ?? 'standard')).filter((f) => f.verdict === 'mismatch');
         if (wrongShapes.length) failed.push(`wrong shape: ${wrongShapes.map((f) => `${f.claimed} as ${f.frets.map((x) => x ?? 'x').join('')} is ${f.actual}`).join('; ')}`);
-        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), errors: tr.calls.filter((c) => c.output?.error).map((c) => `${String(c.output.error).slice(0, 200)} <- ${JSON.stringify(c.input).slice(0, 300)}`), text: failed.length ? tr.text : tr.text.slice(0, 400) });
+        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), inputs: tr.calls.map((c) => `${c.name} ${JSON.stringify(c.input ?? {}).slice(0, 160)}`), errors: tr.calls.filter((c) => c.output?.error).map((c) => `${String(c.output.error).slice(0, 200)} <- ${JSON.stringify(c.input).slice(0, 300)}`), text: failed.length ? tr.text : tr.text.slice(0, 400) });
         save();
         expect(failed, tr.text.slice(0, 300)).toEqual([]);
       }, 180_000);

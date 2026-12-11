@@ -166,6 +166,14 @@ const words = (s: string) =>
     .filter((w) => w.length > 1 && !['the', 'and', 'of', 'a', 'in', 'tab', 'tabs', 'by', 'ft', 'feat'].includes(w));
 const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'song';
 
+/** One recording of a title: the same name can belong to several songs, or a famous cover. */
+export interface SongVersion {
+  title: string;
+  artist: string;
+  /** How often its guitar parts are opened on Songsterr: a fair measure of which one people mean. */
+  views: number;
+}
+
 /**
  * Looks a song up in Songsterr's index for a guitar part with the notes
  * written out. Only Songsterr's own search is asked (a fixed address), with
@@ -173,17 +181,28 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]
  * a beginner. Nothing is read from the tab itself until the card loads it.
  */
 export async function searchSongsterr(title: string, artist: string | undefined, opts: { level?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {}): Promise<FoundTab[]> {
+  return (await searchSongsterrFull(title, artist, opts)).tabs;
+}
+
+/** As searchSongsterr, and also which artists have a song of exactly this title, most played first. */
+export async function searchSongsterrFull(
+  title: string,
+  artist: string | undefined,
+  opts: { level?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<{ tabs: FoundTab[]; versions: SongVersion[] }> {
+  const none = { tabs: [], versions: [] };
   const f = opts.fetchImpl ?? fetch;
   const want = words(title);
-  if (!want.length) return [];
+  if (!want.length) return none;
   try {
     const q = encodeURIComponent(`${title} ${artist ?? ''}`.trim().slice(0, 160));
     const res = await f(`https://www.songsterr.com/api/songs?pattern=${q}&size=20`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(opts.timeoutMs ?? 6_000) });
-    if (!res.ok) return [];
+    if (!res.ok) return none;
     const list = (await res.json()) as Array<{ songId?: number; artist?: string; title?: string; isJunk?: boolean; tracks?: Array<{ instrument?: string; difficulty?: number; views?: number; tuning?: number[] }> }>;
-    if (!Array.isArray(list)) return [];
-    const by = artist ? words(artist) : [];
-    const scored = list.flatMap((s) => {
+    if (!Array.isArray(list)) return none;
+    // Words beyond the title are fine when they describe the arrangement; any other word means another song.
+    const ARR = /^(fingerstyle|fingerpicking|acoustic|guitar|classical|classic|solo|cover|version|ver|arr|arrangement|easy|simple|intro|verse|chorus|tab|full|ost|theme|instrumental|standard|drop|tuning|capo|live|remastered|official|nylon|steel|[a-g]|\d+)$/;
+    const matches = list.flatMap((s) => {
       if (!Number.isInteger(s.songId) || s.isJunk || !s.title) return [];
       const have = new Set([...words(s.title), ...words(s.artist ?? '')]);
       // Every word of the title must be there: "Perfect" must not match "Perfect Strangers".
@@ -191,20 +210,35 @@ export async function searchSongsterr(title: string, artist: string | undefined,
       const guitar = (s.tracks ?? []).filter((t) => /guitar/i.test(t.instrument ?? '') && !/bass/i.test(t.instrument ?? '') && (t.tuning?.length ?? 6) === 6);
       if (!guitar.length) return [];
       const part = guitar.reduce((a, t) => ((t.views ?? 0) > (a.views ?? 0) ? t : a), guitar[0]);
-      // Words beyond the title are fine when they describe the arrangement; any other word means another song.
-      const ARR = /^(fingerstyle|fingerpicking|acoustic|guitar|classical|classic|solo|cover|version|ver|arr|arrangement|easy|simple|intro|verse|chorus|tab|full|ost|theme|instrumental|standard|drop|tuning|capo|live|remastered|official|nylon|steel|[a-g]|\d+)$/;
-      const extra = words(s.title).filter((w) => !want.includes(w) && !by.includes(w) && !ARR.test(w)).length;
-      const artistHit = by.length ? by.filter((w) => have.has(w)).length / by.length : 0;
-      const fingerstyle = /fingerstyle|acoustic|solo|guitar|arrangement/i.test(s.title) || (s.tracks?.length ?? 0) === 1;
-      const score = artistHit * 3 + (fingerstyle ? 1.5 : 0) - extra * 2 + Math.log10((part.views ?? 0) + 10) * 0.6;
-      return [{ score, tab: { title: s.title, artist: s.artist ?? '', url: `https://www.songsterr.com/a/wsa/${slug(`${s.artist ?? ''} ${s.title}`)}-tab-s${s.songId}`, difficulty: part.difficulty, views: part.views } as FoundTab }];
+      const extraTitle = words(s.title).filter((w) => !want.includes(w) && !ARR.test(w));
+      return [{ s, have, part, extraTitle, views: Math.max(0, ...(s.tracks ?? []).map((t) => t.views ?? 0)) }];
+    });
+    // Recordings of exactly this title, grouped by artist; an arranger's upload ("Fingerstyle Guitar") is not an artist.
+    const byArtist = new Map<string, SongVersion>();
+    for (const m of matches) {
+      const a = (m.s.artist ?? '').trim();
+      if (!a || m.extraTitle.length || /fingerstyle|guitar|cover|misc|traditional|unknown|various/i.test(a)) continue;
+      const k = words(a).join(' ');
+      const v = byArtist.get(k);
+      if (v) v.views += m.views;
+      else byArtist.set(k, { title: m.s.title!, artist: a, views: m.views });
+    }
+    const versions = [...byArtist.values()].sort((a, b) => b.views - a.views).slice(0, 4);
+    // With no artist named, the version most people play stands in for it.
+    const by = artist ? words(artist) : versions[0] ? words(versions[0].artist) : [];
+    const scored = matches.map((m) => {
+      const extra = m.extraTitle.filter((w) => !by.includes(w)).length;
+      const artistHit = by.length ? by.filter((w) => m.have.has(w)).length / by.length : 0;
+      const fingerstyle = /fingerstyle|acoustic|solo|guitar|arrangement/i.test(m.s.title!) || (m.s.tracks?.length ?? 0) === 1;
+      const score = artistHit * 3 + (fingerstyle ? 1.5 : 0) - extra * 2 + Math.log10((m.part.views ?? 0) + 10) * 0.6;
+      return { score, tab: { title: m.s.title!, artist: m.s.artist ?? '', url: `https://www.songsterr.com/a/wsa/${slug(`${m.s.artist ?? ''} ${m.s.title}`)}-tab-s${m.s.songId}`, difficulty: m.part.difficulty, views: m.part.views } as FoundTab };
     });
     scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, 3).map((x) => x.tab);
+    const tabs = scored.slice(0, 3).map((x) => x.tab);
     // A beginner gets the easiest of the good matches first.
-    if (opts.level === 'beginner') top.sort((a, b) => (a.difficulty ?? 9) - (b.difficulty ?? 9));
-    return top;
+    if (opts.level === 'beginner') tabs.sort((a, b) => (a.difficulty ?? 9) - (b.difficulty ?? 9));
+    return { tabs, versions };
   } catch {
-    return [];
+    return none;
   }
 }

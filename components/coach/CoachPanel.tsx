@@ -4,7 +4,7 @@ import { useShell } from '../shell';
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel, parseNote, pc } from '@/lib/theory/notes';
@@ -27,6 +27,8 @@ import { PlacementCard } from './PlacementCard';
 import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { SongCard, type SongInput } from './SongCard';
 import { LevelPicker } from './LevelPicker';
+import { AskCard, askLead, askQuestions, type AskOutput } from './AskCard';
+import { answeredQuestion } from '@/lib/agent/ask';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
@@ -102,6 +104,10 @@ interface ToolPart {
 }
 
 const isToolPart = (p: { type: string }): p is ToolPart => p.type.startsWith('tool-');
+
+/** Answers a question card: the coach gets the choices as that tool call's result. */
+const AnswerContext = createContext<(toolCallId: string, out: AskOutput) => void>(() => {});
+
 const partKey = (messageId: string, p: ToolPart) => `${messageId}:${p.toolCallId}`;
 
 /**
@@ -118,6 +124,10 @@ function slim(messages: UIMessage[]): UIMessage[] {
   return messages.map((m) => ({
     ...m,
     parts: m.parts.map((p) => {
+      // A question the user moved past without answering: the coach still sees it was asked.
+      if (isToolPart(p) && p.type === 'tool-ask_user' && p.state === 'input-available') {
+        return { ...p, state: 'output-available', output: { answers: [], skipped: true, note: 'The user did not answer on the card; their next message is their answer.' } } as unknown as typeof p;
+      }
       if (!isToolPart(p) || p.state !== 'output-available') return p;
       const out = (p as { output?: unknown }).output;
       if (!out || typeof out !== 'object' || !('tab' in out)) return p;
@@ -145,7 +155,7 @@ function sanitise(messages: unknown): UIMessage[] {
     .filter((m): m is UIMessage => !!m && typeof m === 'object' && typeof (m as UIMessage).id === 'string' && Array.isArray((m as UIMessage).parts) && ((m as UIMessage).role === 'user' || (m as UIMessage).role === 'assistant'))
     .map((m) => ({
       ...m,
-      parts: m.parts.filter((p) => p.type !== 'reasoning' && p.type !== 'file' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error')),
+      parts: m.parts.filter((p) => p.type !== 'reasoning' && p.type !== 'file' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error' || (p.type === 'tool-ask_user' && p.state === 'input-available'))),
     }))
     .filter((m) => m.parts.length > 0);
 }
@@ -204,7 +214,7 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     case 'practice_session':
       return null;
     case 'find_song':
-      return out ? (out.found ? `Read the chords for ${input?.title ?? 'the song'} from ${out.source?.site ?? 'the web'}` : out.searched ? `Searched for ${input?.title ?? 'the song'}; no readable chord sheet` : 'Web search is not available') : `Looking up ${input?.title ?? 'the song'}`;
+      return out ? (out.needsChoice ? `Found ${out.versions?.length ?? 'several'} songs called ${input?.title ?? 'that'}` : out.found ? `Read the chords for ${input?.title ?? 'the song'} from ${out.source?.site ?? 'the web'}${out.confidence === 'high' ? ', checked against other sources' : ''}` : out.searched ? `Searched for ${input?.title ?? 'the song'}; no readable chord sheet` : 'Web search is not available') : `Looking up ${input?.title ?? 'the song'}`;
     case 'web_lookup':
       return out ? (out.searched ? `Searched the web: ${input?.query ?? ''}` : 'Web search is not available') : `Searching the web: ${input?.query ?? ''}`;
     case 'show_song':
@@ -333,10 +343,14 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     [],
   );
 
-  const { messages, sendMessage, status, error, stop: stopLocal, setMessages, regenerate, clearError, resumeStream } = useChat({
+  const { messages, sendMessage, status, error, stop: stopLocal, setMessages, regenerate, clearError, resumeStream, addToolOutput } = useChat({
     transport,
     experimental_throttle: 50,
+    sendAutomaticallyWhen: answeredQuestion,
   });
+  const answer = useCallback((toolCallId: string, output: AskOutput) => {
+    void addToolOutput({ tool: 'ask_user', toolCallId, output } as never);
+  }, [addToolOutput]);
   const stop = useCallback(() => {
     stopLocal();
     cancelPending();
@@ -628,7 +642,8 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             </ul>
           </div>
         ) : (
-          messages.map((m, i) => (
+          <AnswerContext.Provider value={answer}>
+          {messages.map((m, i) => (
             <Message
               key={m.id}
               message={m}
@@ -638,7 +653,8 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
               onRegenerate={() => regenerate()}
               onEdit={!busy && i === lastUser ? () => editLast(i) : undefined}
             />
-          ))
+          ))}
+          </AnswerContext.Provider>
         )}
         {status === 'submitted' && <p className="coach__thinking">Thinking…</p>}
         {error && (
@@ -899,13 +915,16 @@ function Message({
   }
   const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
   const followups = last && !busy ? followupsOf(message) : [];
+  // A question card shows its own options; a lead-in that lists them again is cut to its opening.
+  const ask = message.parts.find((p) => p.type === 'tool-ask_user') as ToolPart | undefined;
+  const askQs = ask ? askQuestions(ask.input) : [];
   return (
     <div className="msg msg--coach">
       {message.parts.map((p, i) => {
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ShapeProse text={withoutToolMarkup(p.text)} onSend={onSend} interactive={last && !busy} />
+              <ShapeProse text={askQs.length ? askLead(withoutToolMarkup(p.text), askQs) : withoutToolMarkup(p.text)} onSend={onSend} interactive={last && !busy} />
             </div>
           ) : null;
         }
@@ -1002,6 +1021,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   const { revealNeck } = useShell();
   const done = part.state === 'output-available';
   if (name === 'offer_followups') return null;
+  if (name === 'ask_user') return <AskTool part={part} last={last} />;
   if (name === 'chord_from_frets' && done && !part.output?.error && Array.isArray(part.input?.frets)) {
     return <FretsCard initial={part.input!.frets as (number | null)[]} instrument={part.input?.instrument as string | undefined} tuning={part.input?.tuning as string | undefined} />;
   }
@@ -1176,4 +1196,12 @@ function FretsCard({ initial, instrument, tuning }: { initial: (number | null)[]
       )}
     </section>
   );
+}
+
+function AskTool({ part, last }: { part: ToolPart; last: boolean }) {
+  const answer = useContext(AnswerContext);
+  const questions = useMemo(() => askQuestions(part.input), [part.input]);
+  if (part.state === 'input-streaming') return <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a question…</span></div>;
+  const output = part.state === 'output-available' ? (part.output as AskOutput | undefined) : undefined;
+  return <AskCard questions={questions} output={output} interactive={last && part.state === 'input-available'} onAnswer={(out) => answer(part.toolCallId, out)} />;
 }

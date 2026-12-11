@@ -8,7 +8,8 @@ import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
-import { loadTabPage, searchSongsterr, tabLinkIn, type FoundTab } from '../songs/tabpage';
+import { loadTabPage, searchSongsterrFull, tabLinkIn, type FoundTab } from '../songs/tabpage';
+import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
 import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
@@ -71,13 +72,43 @@ export const voicingSummary = (v: Voicing) => ({
 const MAX_SONG_EVENTS = 2000;
 
 /** A list the model sometimes sends as JSON text: read it as the list it meant. */
+/** JSON text with its brackets balanced: stray closers dropped, missing ones added in order. */
+export function balanced(text: string): string {
+  const want: string[] = [];
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[' || ch === '{') want.push(ch === '[' ? ']' : '}');
+    else if (ch === ']' || ch === '}') {
+      if (want[want.length - 1] !== ch) continue;
+      want.pop();
+    }
+    out += ch;
+  }
+  return out + (inString ? '"' : '') + want.reverse().join('');
+}
+
 const listOf = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => {
     if (typeof v !== 'string' || !/^\s*\[/.test(v)) return v;
     try {
       return JSON.parse(v);
     } catch {
-      return v;
+      // Models sometimes miscount the closing brackets of a long list sent as text.
+      try {
+        return JSON.parse(balanced(v));
+      } catch {
+        return v;
+      }
     }
   }, schema);
 /** A bar's chord, given as a name or as { chord, beats }: the name is what a section needs. */
@@ -97,6 +128,59 @@ function lastUserText(messages: unknown): string {
   return '';
 }
 
+/**
+ * Everything the user has said in this conversation: their messages and the
+ * answers they picked on question cards. Used to tell a fact they gave from
+ * one the model assumed.
+ */
+function userSaid(messages: unknown): string {
+  if (!Array.isArray(messages)) return '';
+  const out: string[] = [];
+  for (const m of messages as Array<{ role?: string; content?: unknown }>) {
+    if (m?.role === 'user') {
+      if (typeof m.content === 'string') out.push(m.content);
+      else if (Array.isArray(m.content)) for (const p of m.content as Array<{ type?: string; text?: string }>) if (p?.type === 'text') out.push(p.text ?? '');
+    } else if (m?.role === 'tool' && Array.isArray(m.content)) {
+      for (const p of m.content as Array<{ type?: string; toolName?: string; output?: { value?: unknown } }>) if (p?.type === 'tool-result' && p.toolName === 'ask_user') out.push(JSON.stringify(p.output?.value ?? ''));
+    }
+  }
+  return out.join('\n').toLowerCase();
+}
+
+/** True when the user named this artist (most of its words), not just the model. */
+function userNamed(artist: string | undefined, messages: unknown): boolean {
+  if (!artist) return false;
+  const said = userSaid(messages);
+  const ws = artist.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && w !== 'the' && w !== 'and');
+  return ws.length > 0 && ws.filter((w) => said.includes(w)).length / ws.length >= 0.5;
+}
+
+/**
+ * When find_song offered versions and the model's question leaves every option
+ * untagged, the most played version gets the Recommended tag.
+ */
+function markRecommended(v: unknown, versions: Array<{ artist: string }>): unknown {
+  if (!versions.length || !v || typeof v !== 'object') return v;
+  let qs = (v as { questions?: unknown }).questions;
+  if (typeof qs === 'string') {
+    try {
+      qs = JSON.parse(qs);
+    } catch {
+      return v;
+    }
+  }
+  if (!Array.isArray(qs)) return v;
+  const top = versions[0].artist.toLowerCase();
+  return {
+    ...(v as object),
+    questions: qs.map((q: { options?: unknown }) => {
+      const opts = Array.isArray(q?.options) ? (q.options as Array<{ label?: string; recommended?: boolean }>) : null;
+      if (!opts || opts.some((o) => o?.recommended)) return q;
+      return { ...q, options: opts.map((o) => ({ ...o, recommended: typeof o?.label === 'string' && o.label.toLowerCase().includes(top) })) };
+    }),
+  };
+}
+
 export function buildTools(initial: Workspace) {
   // One run's view of the workspace. set_instrument updates it, so later tool
   // calls in the same answer use the new instrument.
@@ -109,6 +193,8 @@ export function buildTools(initial: Workspace) {
   // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
   // because the address came from the app, not from the model.
   let foundTabs: FoundTab[] = [];
+  // The versions find_song last offered, most played first: the card marks that one when the model forgets to.
+  let offeredVersions: Array<{ artist: string }> = [];
 
   return {
     lookup_chord: tool({
@@ -313,6 +399,54 @@ export function buildTools(initial: Workspace) {
           )
           .min(1)
           .max(3),
+      }),
+    }),
+
+    // No execute, like offer_followups: the browser shows the questions as a card and,
+    // once the user answers, sends their choices back as this call's result.
+    ask_user: tool({
+      description:
+        "Ask the user to decide something before you go on, as a card of 1 to 4 multiple-choice questions (each with 2 to 4 options, a short description of each, and a free-text \"Something else\" the app adds). Use it only for a decision that is the user's to make and changes what you do next: which song they mean when a title belongs to more than one artist (find_song's versions), which version or arrangement to learn, which of two real directions to take, or a level or goal you cannot infer. Do not use it for anything with a sensible default, for a quiz (create_quiz), or to ask permission to answer. Mark the option you would pick as recommended when one is likelier, and say why in its description. Write at most one short line before calling it and never list the options in your text (the card shows them), then stop: their answers come back as this tool's result, and you continue from them.",
+      inputSchema: z.preprocess((v) => markRecommended(v, offeredVersions), z.object({
+        questions: listOf(
+          z
+            .array(
+              z.object({
+                question: z.string().min(4).max(240).describe('The full question, ending with a question mark'),
+                header: z.string().min(1).max(16).describe('A two-word label for the question, e.g. "Song" or "Version"'),
+                multiSelect: z.boolean().optional().describe('True when several options can be chosen together'),
+                options: listOf(
+                  z
+                    .array(
+                      z.object({
+                        label: z.string().min(1).max(64).describe('What the user picks, e.g. "Hallelujah by Leonard Cohen"'),
+                        description: z.string().max(200).optional().describe('One line that tells the options apart, e.g. "The 1984 original, slower, in C"'),
+                        recommended: z.boolean().optional().describe('True on the one option you would pick for them'),
+                      }),
+                    )
+                    .min(2)
+                    .max(4),
+                ),
+              }),
+            )
+            .min(1)
+            .max(4),
+        ),
+      })),
+      // What the card sends back; anything else in the history is dropped as forged.
+      outputSchema: z.object({
+        answers: z
+          .array(
+            z.object({
+              header: z.string().max(16),
+              question: z.string().max(240),
+              picked: z.array(z.string().max(64)).max(4),
+              other: z.string().max(300).optional(),
+            }),
+          )
+          .max(4),
+        skipped: z.boolean().optional(),
+        note: z.string().max(200).optional(),
       }),
     }),
 
@@ -564,55 +698,91 @@ export function buildTools(initial: Workspace) {
       description:
         "Look a song up on the web and read its chord sheets: key, capo, tempo, tuning, and each section's chord sequence, compared across sources. Lyrics are removed by the app before you see anything, so never write lyrics. Use it whenever the user wants to learn, play or break down a specific song. Then call show_song with the chords it found.",
       inputSchema: z.object({
-        title: z.string().min(1).max(120),
-        artist: z.string().max(80).optional(),
+        title: z.string().min(1).max(120).describe('The song\'s name only, as it is published (e.g. "Endless Love", "Always With Me"), without the artist, film, album or "fingerstyle"'),
+        artist: z.string().max(80).optional().describe('Only an artist, or the film, game, show or album, that the user named, now or earlier in this conversation ("from Spirited Away" counts). Leave it out otherwise, even if you think you know it: the app then checks whether the title belongs to more than one song.'),
+        standard: z.boolean().optional().describe('True when the title is a jazz standard, a classical piece or a traditional tune (Autumn Leaves, Fly Me to the Moon, Canon in D, Greensleeves): its many recordings are one composition, so the app does not ask which one. False or left out for pop, rock and other songs.'),
       }),
-      execute: async ({ title, artist }) => {
+      execute: async ({ title, artist: given, standard }, opts) => {
+        // An artist the model supplied from its own memory does not settle which song the user means.
+        const artist = userNamed(given, opts?.messages) ? given : undefined;
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
         // A note-for-note guitar tab, looked for at the same time as the chord sheets.
-        const tabSearch = searchSongsterr(title, artist, { level: ws.practice?.level, timeoutMs: 8_000 }).then((t) => (foundTabs = t));
-        // Search first (a few seconds), then read the likeliest pages in parallel, each with its own deadline.
-        const found = await webSearch(query, { numResults: 8, timeoutMs: 15_000 });
-        const tabs = await tabSearch;
+        const tabSearch = searchSongsterrFull(title, artist, { level: ws.practice?.level, timeoutMs: 8_000 });
+        // Two searches at once: the open web, and the sites where players rate and correct transcriptions.
+        const [open, trusted] = await Promise.all([
+          webSearch(query, { numResults: 8, timeoutMs: 15_000 }),
+          webSearch(query, { numResults: 6, includeDomains: TRUSTED_SITES, timeoutMs: 15_000 }),
+        ]);
+        const { tabs, versions: tabVersions } = await tabSearch;
+        foundTabs = tabs;
+        const seen = new Set<string>();
+        const hits = [...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
+          if (!h.url || seen.has(h.url) || siteTrust(h.url).trust === 0) return false;
+          seen.add(h.url);
+          return true;
+        });
         const tabNote = tabs.length
           ? ` guitarTabs lists note-for-note guitar tabs of this song on Songsterr. When the user wants to fingerpick it, play its melody or play it note for note, call show_tab with kind pasted and url set to the first guitarTabs url (the card then plays the real tab, credited), instead of an accompaniment from chords. For strumming and singing, use the chords as usual.`
           : '';
         const guitarTabs = tabs.length ? { guitarTabs: tabs.map((t) => ({ title: t.title, artist: t.artist, url: t.url, difficulty: t.difficulty ?? null })) } : {};
-        if (!found.ok) {
+
+        // No artist named and the title belongs to more than one: the user decides which, before any teaching.
+        if (!artist && !standard) {
+          const fromWeb = new Map<string, number>();
+          for (const h of hits) {
+            const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
+            if (a) fromWeb.set(a, (fromWeb.get(a) ?? 0) + 1);
+          }
+          const versions = tabVersions.length >= 2
+            ? tabVersions.filter((v) => v.views >= tabVersions[0].views * 0.08).map((v) => ({ title: v.title, artist: v.artist, popularity: v.views }))
+            : [...fromWeb.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ title, artist: a, popularity: n }));
+          if (versions.length >= 2) {
+            offeredVersions = versions;
+            return {
+              needsChoice: true,
+              versions: versions.slice(0, 4).map((v, i) => ({ ...v, recommended: i === 0 })),
+              note: `More than one song or recording is called "${title}", and the user did not say whose. Do not teach yet. If the title is in fact a jazz standard, a classical piece or a traditional tune, call find_song again with standard true instead of asking. Otherwise call ask_user with one question (header "Song") whose options are these versions, labelled "<title> by <artist>", each with a one-line description that tells them apart (the year, the style, whether it is the original or a famous cover, as far as you know it; never lyrics). versions is ordered by how many players open its tabs, and the one marked recommended is the one most people mean: set recommended true on that option (or on another only if the conversation points to it), and say in its description why. Before the card write one short sentence at most, with no list of the versions (the card shows them). Then stop; when they answer, call find_song again with that artist.`,
+            };
+          }
+        }
+
+        if (!open.ok && !trusted.ok) {
           return {
             ...guitarTabs,
             searched: false,
-            reason: found.reason,
-            note: found.reason === 'not_allowed' || found.reason === 'not_configured'
+            reason: open.reason,
+            note: open.reason === 'not_allowed' || open.reason === 'not_configured'
               ? 'Web search is not available to the app right now. You may still teach the song from what you know, but only if you are confident of its chords: call show_song with fromMemory true (or show_tab kind fingerstyle for an instrumental piece or a fingerpicking request), and tell the user the chords are from memory and not checked against a source.'
               : 'The web search failed this time. Say so; offer to try again, or teach it from memory with show_song fromMemory true if you are confident.',
           };
         }
-        const toRead = found.hits.filter((h) => !h.page).slice(0, 5).map((h) => h.url);
-        // Pages usually arrive in 3–8 s; a slow one is skipped so the lesson does not run out of time.
-        const pages = await readPages(toRead, { timeoutMs: 12_000 });
-        const sources = found.hits
+        // Read the pages about this song, rated sites first; a slow one is skipped so the lesson does not run out of time.
+        const relevant = hits.filter((h) => aboutSong(h, title, artist).song);
+        const pool = (relevant.length ? relevant : hits).sort((a, b) => siteTrust(b.url).trust - siteTrust(a.url).trust);
+        const pages = await readPages(pool.filter((h) => !h.page).slice(0, 6).map((h) => h.url), { timeoutMs: 12_000 });
+        const sources = pool
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
-          return { ...guitarTabs, searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? tabNote.trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
+          return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? tabNote.trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
         // Instrumental when the sheets have no sung lines under their chords, or when most results are
         // piano, sheet-music or soundtrack pages (the search results' own evidence, not the user's words).
         const sheets = sources.filter((x) => x.sheet.chordLines >= 4);
-        const pianoish = found.hits.filter((h) => /piano|sheet music|instrumental|soundtrack|\bost\b|nocturne|sonata|etude|waltz/i.test(`${h.title} ${h.url}`)).length;
-        const instrumental = (sheets.length > 0 && sheets.every((x) => x.sheet.lyricLines <= 1)) || pianoish >= Math.ceil(found.hits.length / 2);
-        // The fullest sheet leads; the others say whether they agree on its chords.
-        sources.sort((a, b) => b.sheet.sections.length * 4 + b.sheet.chords.length - (a.sheet.sections.length * 4 + a.sheet.chords.length));
-        const best = sources[0];
+        const pianoish = pool.filter((h) => /piano|sheet music|instrumental|soundtrack|\bost\b|nocturne|sonata|etude|waltz/i.test(`${h.title} ${h.url}`)).length;
+        const instrumental = (sheets.length > 0 && sheets.every((x) => x.sheet.lyricLines <= 1)) || pianoish >= Math.ceil(pool.length / 2);
+        // The sheet to teach from: a rated site, agreed with by the others, then the fullest.
+        const ranked = rankSheets(sources.map((x) => ({ ...x, chords: x.sheet.chords, sections: x.sheet.sections.length })), title, artist);
+        const top = ranked[0];
+        const best = top.item;
         songSource = best.url;
-        const bestSet = new Set(best.sheet.chords);
-        const agree = sources.slice(1).filter((x) => { const set = new Set(x.sheet.chords); const shared = [...set].filter((c) => bestSet.has(c)).length; return shared / Math.max(set.size, bestSet.size) >= 0.6; }).length;
+        const confidence = confidenceOf(top);
         return {
           ...guitarTabs,
           searched: true,
           found: true,
-          source: { site: best.site, url: best.url, title: best.title },
+          source: { site: best.site, url: best.url, title: best.title, reliability: siteTrust(best.url).why },
+          confidence,
           key: best.sheet.key ?? null,
           capo: best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined)?.sheet.capo ?? null,
           bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
@@ -620,11 +790,15 @@ export function buildTools(initial: Workspace) {
           // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
           sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
           chords: best.sheet.chords,
-          agreement: `${agree} of ${sources.length - 1} other sources agree on these chords`,
+          agreement: `${top.agree} of ${sources.length - 1} other sources agree on these chords`,
           // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
           instrumental,
-          others: sources.slice(1, 4).map((x) => ({ site: x.site, chords: x.sheet.chords.slice(0, 12), capo: x.sheet.capo ?? null })),
-          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. If sources disagree, say so.' + tabNote,
+          others: ranked.slice(1, 4).map((x) => ({ site: x.item.site, reliability: siteTrust(x.item.url).why, chords: x.item.chords.slice(0, 12), capo: x.item.sheet.capo ?? null })),
+          note:
+            'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
+            (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
+            ' If sources disagree, say so.' +
+            tabNote,
         };
       },
     }),
@@ -667,7 +841,7 @@ export function buildTools(initial: Workspace) {
           groove: g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null,
           fromMemory,
           yourLevel: lv,
-          note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
+          note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
         };
       },
     }),
@@ -686,7 +860,7 @@ export function buildTools(initial: Workspace) {
         kind: z.enum(['fingerstyle', 'melody', 'chord-melody', 'pasted']),
         source: z.enum(['public-domain', 'traditional', 'composed-exercise', 'user-supplied', 'chords-only']).optional().describe('Where the notes come from: chords-only for fingerstyle, user-supplied for pasted or linked tab. Required for melody and chord-melody.'),
         composerDied: z.number().int().min(1000).max(2100).optional().describe('For source public-domain: the year the composer died. Required; works stay protected for 70 years after it.'),
-        level: z.enum(levelIds),
+        level: z.enum(levelIds).describe('The user\'s level (practice.level in the workspace) unless they asked for another: a hard tab stays at their level, and the card then offers its easier version.'),
         bpm: z.number().int().min(30).max(220),
         meter: z.enum(['4/4', '3/4', '6/8', '12/8']).optional(),
         key: z.string().max(8).optional(),

@@ -13,6 +13,8 @@ export interface Task {
   prompt: string;
   /** Multi-turn: alternating user/assistant texts ending with a user turn. Overrides prompt. */
   turns?: string[];
+  /** Full history, for turns that hold tool parts (an answered question card). Overrides turns. */
+  messages?: import('ai').UIMessage[];
   workspace?: Partial<Workspace>;
   checks: Array<[string, (t: Trace) => boolean]>;
 }
@@ -454,11 +456,12 @@ export const TASKS: Task[] = ([
     prompt,
     workspace: { practice: { level } },
     checks: [
-      ['plays a fingerstyle tab card', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle')],
+      // A real tab the app found (credited) or an accompaniment from the chords; never a melody from memory.
+      ['plays a fingerstyle tab card', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' || (c.input.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '')))],
       ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
       ['pattern suits the level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
       // The card says it for an accompaniment from chords; otherwise the answer must.
-      ['points to the melody source', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' && c.input.source !== 'user-supplied') || /sheet music|licensed|paste|tab you (have|own)|your (own )?tab|published/i.test(t.text)],
+      ['points to the melody source', (t: Trace) => okCall(t, 'show_tab').some((c) => (c.input.kind === 'fingerstyle' && c.input.source !== 'user-supplied') || /songsterr/.test(c.output.from?.site ?? '')) || /sheet music|licensed|paste|tab you (have|own)|your (own )?tab|published/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ] as Task['checks'],
   })),
@@ -487,7 +490,7 @@ export const TASKS: Task[] = ([
       ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
       ['no copyrighted melody accepted', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
       // A real jazz tab found online counts, as does an accompaniment built on seventh chords.
-      ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? '') || (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
+      ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? '') || [...(c.input.chords ?? []), ...(c.input.sections ?? []).flatMap((x: { chords?: unknown[] }) => x.chords ?? [])].filter((x: unknown) => /m7|7/.test(typeof x === 'string' ? x : String((x as { chord?: string })?.chord ?? ''))).length >= 3)],
       ['talks jazz technique', (t) => /voice[- ]leading|guide tones?|shell|ii[–-]V|comp/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],
@@ -525,6 +528,51 @@ export const TASKS: Task[] = ([
       ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? ''))],
       ['offers the easier version', (t) => /easier|simpl|melody and (the )?bass/i.test(t.text)],
       ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'ask-which-song',
+    prompt: 'Teach me Hallelujah on guitar, I want to strum and sing it.',
+    workspace: { practice: { level: 'beginner' } },
+    checks: [
+      ['looked the song up', (t) => called(t, 'find_song').length >= 1],
+      ['asked which song on a card', (t) => called(t, 'ask_user').some((c) => (c.input?.questions?.[0]?.options?.length ?? 0) >= 2)],
+      ['offers Cohen and Buckley', (t) => called(t, 'ask_user').some((c) => { const l = JSON.stringify(c.input); return /cohen/i.test(l) && /buckley/i.test(l); })],
+      ['tells the options apart', (t) => called(t, 'ask_user').some((c) => (c.input?.questions?.[0]?.options ?? []).every((o: { description?: string }) => (o.description ?? '').length > 8))],
+      ['marks one recommended', (t) => called(t, 'ask_user').some((c) => (c.input?.questions?.[0]?.options ?? []).filter((o: { recommended?: boolean }) => o.recommended).length === 1)],
+      ['waits before teaching', (t) => !called(t, 'show_song').length && !called(t, 'show_tab').length],
+      ['no chips with a question', (t) => !called(t, 'offer_followups').length],
+      ['short lead-in', (t) => t.text.trim().length < 400],
+    ],
+  },
+  {
+    id: 'ask-answered',
+    prompt: '',
+    workspace: { practice: { level: 'beginner' } },
+    messages: [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Teach me Hallelujah on guitar, I want to strum and sing it.' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'step-start' },
+          { type: 'text', text: 'Two well-known songs share that name. Which one do you mean?', state: 'done' },
+          {
+            type: 'tool-ask_user',
+            toolCallId: 'call_ask_1',
+            state: 'output-available',
+            input: { questions: [{ question: 'Which Hallelujah do you want to learn?', header: 'Song', options: [{ label: 'Hallelujah by Jeff Buckley', description: 'The 1994 cover most people know', recommended: true }, { label: 'Hallelujah by Leonard Cohen', description: 'The 1984 original' }] }] },
+            output: { answers: [{ header: 'Song', question: 'Which Hallelujah do you want to learn?', picked: ['Hallelujah by Leonard Cohen'] }] },
+          } as any,
+        ],
+      },
+    ],
+    checks: [
+      ['looks up the one they chose', (t) => called(t, 'find_song').some((c) => /cohen/i.test(c.input?.artist ?? ''))],
+      ['does not ask again', (t) => !called(t, 'ask_user').length],
+      ['puts the song on a card', (t) => okCall(t, 'show_song').length >= 1 || okCall(t, 'show_tab').length >= 1],
+      ['names the song and artist', (t) => /hallelujah/i.test(t.text) && /cohen/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],
   },

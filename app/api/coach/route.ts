@@ -7,6 +7,7 @@ import { appendChunks, endStream, startStream, validStreamKey } from '@/lib/serv
 import { trackRun } from '@/lib/server/runs';
 import { z } from 'zod';
 import { runCoach } from '@/lib/agent/coach';
+import { answeredQuestion } from '@/lib/agent/ask';
 import { dropOldImages, imagesAllowed } from '@/lib/server/image';
 import { workspaceSchema } from '@/lib/agent/context';
 import { MissingConfigError } from '@/lib/agent/models';
@@ -68,7 +69,9 @@ export async function POST(req: Request) {
     .filter((p) => p.type === 'text')
     .map((p) => p.text ?? '')
     .join('');
-  if (last.role !== 'user') {
+  // The one time the latest message is the coach's: the user has just answered its question card.
+  const answering = last.role === 'assistant' && answeredQuestion({ messages: [last as unknown as UIMessage] });
+  if (last.role !== 'user' && !answering) {
     return Response.json({ error: 'The last message must come from you.' }, { status: 400 });
   }
   // Images: only on the latest message, at most one, and only small image data URLs.
