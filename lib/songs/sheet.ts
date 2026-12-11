@@ -18,6 +18,9 @@ export interface ChordSheet {
   sections: SheetSection[];
   /** Distinct chords in order of first use. */
   chords: string[];
+  /** Lines of chords read, and lines of words sung under them (counted, never kept). */
+  chordLines: number;
+  lyricLines: number;
 }
 
 const SECTION = /^\s*[[(]?\s*(intro|verse|pre-?chorus|chorus|bridge|outro|solo|guitar solo|interlude|instrumental|hook|refrain|break|coda|riff|middle 8|post-?chorus|tag)(\s*\d+)?\s*[\])]?\s*:?\s*(.*)$/i;
@@ -53,7 +56,7 @@ function inlineChords(line: string): string[] | null {
 }
 
 export function readChordSheet(text: string): ChordSheet {
-  const sheet: ChordSheet = { sections: [], chords: [] };
+  const sheet: ChordSheet = { sections: [], chords: [], chordLines: 0, lyricLines: 0 };
   const key = /\bkey(?:\s+of)?\s*[:=-]?\s*([A-G](?:#|b|♯|♭)?m?)\b(?!\w)/i.exec(text);
   if (key) sheet.key = parseChordSymbol(key[1])?.symbol;
   const capo = /\bcapo\s*[:=-]?\s*(?:on\s*)?(?:fret\s*)?(\d{1,2}|no capo|none)/i.exec(text) ?? /(\d{1,2})(?:st|nd|rd|th)\s+fret\s+capo/i.exec(text);
@@ -71,6 +74,7 @@ export function readChordSheet(text: string): ChordSheet {
     }
     current.chords.push(...chords);
   };
+  let afterChords = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/ /g, ' ').trimEnd();
     if (!line.trim()) continue;
@@ -81,10 +85,22 @@ export function readChordSheet(text: string): ChordSheet {
       sheet.sections.push(current);
       const rest = sec[3] ? chordLine(sec[3]) : null;
       if (rest) current.chords.push(...rest);
+      afterChords = !!rest;
       continue;
     }
-    const chords = chordLine(line) ?? inlineChords(line);
-    if (chords) push(chords);
+    const block = chordLine(line);
+    const inline = block ? null : inlineChords(line);
+    const chords = block ?? inline;
+    if (chords) {
+      push(chords);
+      sheet.chordLines++;
+      // Words around inline [G] chords are sung words.
+      if (inline && /[a-z]{2,}\s+[a-z]{2,}/i.test(line.replace(/\[[^\]]*\]/g, ''))) sheet.lyricLines++;
+    } else if (afterChords && line.trim().length < 90 && line.trim().split(/\s+/).length >= 3) {
+      // A short line of words straight under a chord line is a sung line.
+      sheet.lyricLines++;
+    }
+    afterChords = !!block;
   }
   sheet.sections = sheet.sections.filter((s) => s.chords.length > 0);
   // A sheet that never named its sections is one long "Song": still useful, but say so by the name.

@@ -60,8 +60,14 @@ describe('chord melody (public-domain tune)', () => {
     expect(txt.split('\n')).toHaveLength(6);
     expect(txt.startsWith('e')).toBe(true);
   });
-  it('rejects notes out of range with a fix', () => {
-    expect(melodyTab([{ pitch: 'C1', beats: 1 }], g)).toMatchObject({ error: expect.stringMatching(/octave/) });
+  it('moves a line written an octave too low into range, and says so', () => {
+    const t = melodyTab(['C2', 'D2', 'E2', 'F2'].map((p) => ({ pitch: p, beats: 1 })), g) as Tab;
+    expect('error' in t).toBe(false);
+    expect(t.events.map((e) => e.notes[0].midi)).toEqual([48, 50, 52, 53]);
+    expect(t.moved).toMatch(/up 1 octave/);
+  });
+  it('rejects a line scattered across octaves', () => {
+    expect(melodyTab(['C0', 'C8', 'C0', 'C8'].map((p) => ({ pitch: p, beats: 1 })), g)).toMatchObject({ error: expect.stringMatching(/one octave/) });
   });
 });
 

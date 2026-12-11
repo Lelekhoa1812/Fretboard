@@ -7,7 +7,7 @@ import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } fro
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
-import { webSearch, siteOf } from './search';
+import { readPages, webSearch, siteOf } from './search';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
 import { FINGER_PATTERNS, barChords, fingerstyle, melodyTab, readAsciiTab, readNotes, tabText, type Tab } from '../music/tab';
@@ -532,7 +532,8 @@ export function buildTools(initial: Workspace) {
       }),
       execute: async ({ title, artist }) => {
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
-        const found = await webSearch(query, { numResults: 6, readResults: 3, readMaxChars: 15_000, timeoutMs: 40_000 });
+        // Search first (a few seconds), then read the likeliest pages in parallel, each with its own deadline.
+        const found = await webSearch(query, { numResults: 8, timeoutMs: 15_000 });
         if (!found.ok) {
           return {
             searched: false,
@@ -542,12 +543,19 @@ export function buildTools(initial: Workspace) {
               : 'The web search failed this time. Say so; offer to try again, or teach it from memory with show_song fromMemory true if you are confident.',
           };
         }
+        const toRead = found.hits.filter((h) => !h.page).slice(0, 5).map((h) => h.url);
+        const pages = await readPages(toRead, { timeoutMs: 20_000 });
         const sources = found.hits
-          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? h.text ?? (h.highlights ?? []).join('\n')) }))
+          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
           return { searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
+        // Instrumental when the sheets have no sung lines under their chords, or when most results are
+        // piano, sheet-music or soundtrack pages (the search results' own evidence, not the user's words).
+        const sheets = sources.filter((x) => x.sheet.chordLines >= 4);
+        const pianoish = found.hits.filter((h) => /piano|sheet music|instrumental|soundtrack|\bost\b|nocturne|sonata|etude|waltz/i.test(`${h.title} ${h.url}`)).length;
+        const instrumental = (sheets.length > 0 && sheets.every((x) => x.sheet.lyricLines <= 1)) || pianoish >= Math.ceil(found.hits.length / 2);
         // The fullest sheet leads; the others say whether they agree on its chords.
         sources.sort((a, b) => b.sheet.sections.length * 4 + b.sheet.chords.length - (a.sheet.sections.length * 4 + a.sheet.chords.length));
         const best = sources[0];
@@ -562,11 +570,14 @@ export function buildTools(initial: Workspace) {
           capo: best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined)?.sheet.capo ?? null,
           bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
           tuning: best.sheet.tuning ?? null,
-          sections: best.sheet.sections.slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; }),
+          // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
+          sections: best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; }),
           chords: best.sheet.chords,
           agreement: `${agree} of ${sources.length - 1} other sources agree on these chords`,
+          // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
+          instrumental,
           others: sources.slice(1, 4).map((x) => ({ site: x.site, chords: x.sheet.chords.slice(0, 12), capo: x.sheet.capo ?? null })),
-          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song (strum along) or show_tab (fingerstyle, or an instrumental piece); never write lyrics. If sources disagree, say so.',
+          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. If sources disagree, say so.',
         };
       },
     }),
@@ -695,6 +706,7 @@ export function buildTools(initial: Workspace) {
           chordsShown = (x.chords ?? []).map((c) => parseChordSymbol(c.chord)?.symbol ?? c.chord);
         }
         if ('error' in tab) return { error: tab.error };
+        if (tab.moved) notes.push(tab.moved);
         if (tab.events.length > 400) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
         // Played pitches include the capo; frets on the card stay relative to it.
         if (capo) for (const e of tab.events) for (const nn of e.notes) nn.midi += capo;

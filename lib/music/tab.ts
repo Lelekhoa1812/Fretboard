@@ -29,6 +29,8 @@ export interface TabEvent {
   bar: number;
 }
 export interface Tab {
+  /** Set when the app moved notes by octaves to fit the instrument. */
+  moved?: string;
   meter: [number, number];
   bars: number;
   events: TabEvent[];
@@ -271,10 +273,31 @@ export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: 
   const notes = melody.map((n) => ({ ...n, midi: /^rest$/i.test(n.pitch) ? null : pitchToMidi(n.pitch) }));
   const bad = notes.filter((n) => n.midi === null && !/^rest$/i.test(n.pitch)).map((n) => n.pitch);
   if (bad.length) return { error: `Unreadable pitches: ${[...new Set(bad)].join(', ')}. Write scientific pitch like E4, F#3, Bb5 (C4 is middle C; guitar sounds an octave below written music, so the low E string is E2).` };
-  const lowest = tuning.strings[0];
+  // A melody sits best between the third string and the top of the neck; leave room below it for the bass.
+  const lowest = tuning.strings[0] + (opts.chords?.length ? 7 : 0);
   const highest = tuning.strings[tuning.strings.length - 1] + (opts.maxFret ?? 15);
-  const out = notes.filter((n) => n.midi !== null && (n.midi < lowest || n.midi > highest)).map((n) => n.pitch);
-  if (out.length) return { error: `Out of the instrument's range: ${[...new Set(out)].join(', ')}. Move the melody by an octave (guitar sounds an octave below written music).` };
+  const sounding0 = notes.filter((n) => n.midi !== null).map((n) => n.midi!);
+  // Written music is an octave above how guitar sounds, and models often mix octaves: move the whole line
+  // by octaves to fit most notes, then fold any stragglers in by an octave.
+  let shift = 0;
+  let bestFit = -1;
+  for (const k of [0, -12, 12, -24, 24]) {
+    const fit = sounding0.filter((m) => m + k >= lowest && m + k <= highest).length;
+    if (fit > bestFit) {
+      bestFit = fit;
+      shift = k;
+    }
+  }
+  let folded = 0;
+  for (const n of notes) {
+    if (n.midi === null) continue;
+    let m = n.midi + shift;
+    while (m < lowest) m += 12;
+    while (m > highest) m -= 12;
+    if (m !== n.midi + shift) folded++;
+    n.midi = m;
+  }
+  if (sounding0.length && folded > sounding0.length / 3) return { error: 'Too many notes are out of the guitar\'s range in different octaves. Write the melody in one octave, between E3 and E5.' };
 
   // Bass notes from the chords, placed on the low strings.
   const bassAt: Array<{ at: number; end: number; note: TabNote; chord: string }> = [];
@@ -312,7 +335,7 @@ export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: 
   }
   events.sort((a, b) => a.at - b.at);
   const total = Math.max(t, bassAt.at(-1)?.end ?? 0);
-  return { meter, bars: Math.ceil(total / beatsPerBar - 1e-9), events, maxFret: Math.max(0, ...events.flatMap((e) => e.notes.map((x) => x.fret))) };
+  return { meter, bars: Math.ceil(total / beatsPerBar - 1e-9), events, maxFret: Math.max(0, ...events.flatMap((e) => e.notes.map((x) => x.fret))), ...(shift || folded ? { moved: `${shift ? `Moved ${shift > 0 ? 'up' : 'down'} ${Math.abs(shift) / 12} octave${Math.abs(shift) > 12 ? 's' : ''} to fit the guitar.` : ''}${folded ? ` ${folded} note${folded > 1 ? 's' : ''} moved by an octave to stay in range.` : ''}`.trim() } : {}) };
 }
 
 /** Plain-text tab (high string on top), for printing and for the screen reader. */

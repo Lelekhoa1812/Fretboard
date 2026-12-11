@@ -75,3 +75,15 @@ describe('arranging by level', () => {
     expect(e.sections[3].chords).toEqual(['Cm7', 'F7sus4', 'Bbmaj9']);
   });
 });
+
+describe('sung lines', () => {
+  it('counts lines of words under chords without keeping them', async () => {
+    const { readChordSheet } = await import('@/lib/songs/sheet');
+    const song = readChordSheet('[Verse]\nG        D\nsome words that are sung here\nEm       C\nand more words sung after that\n');
+    expect(song.lyricLines).toBe(2);
+    expect(JSON.stringify(song)).not.toMatch(/words/);
+    const piece = readChordSheet('[Intro]\nAm F C G\nAm F C G\n[Theme]\nF G Em Am\nF G C C\n');
+    expect(piece.lyricLines).toBe(0);
+    expect(piece.chordLines).toBe(4);
+  });
+});

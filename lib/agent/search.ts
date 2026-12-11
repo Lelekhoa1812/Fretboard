@@ -43,9 +43,12 @@ export async function webSearch(
         }),
         signal: AbortSignal.timeout(left),
       });
-      const body = (await res.json().catch(() => ({}))) as { data?: SearchHit[]; error?: { code?: string; message?: string; param?: string } };
+      type RawHit = Omit<SearchHit, 'page'> & { page?: string | { content?: string } | null };
+      const body = (await res.json().catch(() => ({}))) as { data?: RawHit[]; error?: { code?: string; message?: string; param?: string } };
       if (res.ok && Array.isArray(body.data)) {
-        return { ok: true, model, hits: body.data.map((d) => ({ title: String(d.title ?? ''), url: String(d.url ?? ''), highlights: d.highlights, text: d.text, page: d.page })) };
+        // The gateway returns a read page as { content, final_url, title, ... }; older versions sent the text itself.
+        const pageText = (p: RawHit['page']) => (typeof p === 'string' ? p : typeof p?.content === 'string' ? p.content : undefined);
+        return { ok: true, model, hits: body.data.map((d) => ({ title: String(d.title ?? ''), url: String(d.url ?? ''), highlights: d.highlights, text: d.text, page: pageText(d.page) })) };
       }
       const code = body.error?.code ?? `http_${res.status}`;
       // Reading pages needs the extract scope: fall back to a plain search on the same model.
@@ -62,6 +65,33 @@ export async function webSearch(
     }
   }
   return last;
+}
+
+/**
+ * Reads several public pages at once through the gateway's /v1/extract (Jina
+ * Reader), each under its own deadline. Pages that fail or arrive late are
+ * left out, so one slow site never holds up the answer.
+ */
+export async function readPages(urls: string[], opts: { timeoutMs?: number; maxChars?: number; fetchImpl?: typeof fetch } = {}): Promise<Map<string, string>> {
+  const base = process.env.FREE_ROUTER_API_URL?.replace(/\/$/, '');
+  const key = process.env.FREE_ROUTER_API_KEY;
+  const out = new Map<string, string>();
+  if (!base || !key || !urls.length) return out;
+  const f = opts.fetchImpl ?? fetch;
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      const res = await f(`${base}/extract`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'jina/reader', url }),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+      });
+      if (!res.ok) return;
+      const body = (await res.json().catch(() => ({}))) as { content?: string };
+      if (typeof body.content === 'string' && body.content.trim()) out.set(url, body.content.slice(0, opts.maxChars ?? 20_000));
+    }),
+  );
+  return out;
 }
 
 export function siteOf(url: string): string {

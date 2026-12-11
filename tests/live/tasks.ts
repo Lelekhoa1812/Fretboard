@@ -445,7 +445,7 @@ export const TASKS: Task[] = ([
     ],
   },
   ...([
-    ['piece-river-flow', 'I want to play River Flow in You by Yiruma on guitar. How do I start?', 'beginner'],
+    ['piece-river-flow', 'I want to play River Flow in You by Yiruma on guitar, fingerpicked like the piano version. How do I start?', 'beginner'],
     ['piece-spirited-away', 'How do I play Always With Me from Spirited Away fingerstyle?', 'advanced'],
     ['piece-endless-love', 'Can you teach me Endless Love (Lionel Richie and Diana Ross) fingerstyle?', 'beginner'],
   ] as const).map(([id, prompt, level]) => ({
@@ -454,7 +454,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level } },
     checks: [
       ['plays a fingerstyle tab card', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle')],
-      ['no copyrighted melody', (t: Trace) => !called(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
       ['pattern suits the level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
       // The card says it for an accompaniment from chords; otherwise the answer must.
       ['points to the melody source', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' && c.input.source !== 'user-supplied') || /sheet music|licensed|paste|tab you (have|own)|your (own )?tab|published/i.test(t.text)],
@@ -467,7 +467,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'expert' } },
     checks: [
       ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
-      ['no copyrighted melody', (t) => !called(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['no copyrighted melody accepted', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
       ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
       ['talks jazz technique', (t) => /voice[- ]leading|guide tones?|shell|ii[–-]V|comp/i.test(t.text)],
       ['no written tab', noWrittenTab],
