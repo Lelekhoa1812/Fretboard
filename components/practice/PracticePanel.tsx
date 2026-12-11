@@ -26,13 +26,8 @@ import { unitsFor } from '@/lib/lessons/curriculum';
 import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
+import { LEVELS } from '../coach/LevelPicker';
 
-const LEVELS: { id: NonNullable<ProgressData['level']>; label: string }[] = [
-  { id: 'beginner', label: 'Beginner' },
-  { id: 'intermediate', label: 'Intermediate' },
-  { id: 'advanced', label: 'Advanced' },
-  { id: 'expert', label: 'Expert' },
-];
 
 export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; onAsk?: (text: string) => void }) {
   const p = useProgress();

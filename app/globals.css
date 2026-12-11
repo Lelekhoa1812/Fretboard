@@ -4004,3 +4004,23 @@ tspan.acc {
   flex-wrap: wrap;
   gap: var(--s-2);
 }
+
+/* Level picker in the chat input */
+.levelpick { flex-shrink: 0; display: flex; align-items: center; height: 40px; }
+.levelpick__select {
+  height: 32px;
+  max-width: 7.5rem;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--ink-2, inherit);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.levelpick__select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Input takes the full first row; level picker and buttons sit beneath it. */
+.composer { flex-wrap: wrap; }
+.composer .composer__input { flex: 1 1 100%; }
+.composer .levelpick { margin-right: auto; }

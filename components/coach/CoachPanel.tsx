@@ -26,6 +26,7 @@ import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
 import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { SongCard, type SongInput } from './SongCard';
+import { LevelPicker } from './LevelPicker';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES } from '@/lib/songs/pieces';
@@ -703,6 +704,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             } else setPhotoNote('That file could not be used as a photo. Try a JPEG or PNG.');
           }}
         />
+        <LevelPicker />
         <button type="button" className="icon-btn" aria-label="Attach a photo of a chord chart or tab (labels read best)" onClick={() => fileRef.current?.click()}>
           <IconImage />
         </button>
