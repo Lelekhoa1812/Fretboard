@@ -72,9 +72,11 @@ export function keyOfChords(sequence: string[]): KeyGuess | null {
   let best: { t: number; fit: number; lean: number } | null = null;
   for (let t = 0; t < 12; t++) {
     const scale = new Set(MAJOR.map((d) => mod12(t + d)));
-    // The raised seventh of the relative minor (E major in A minor) is at home too.
+    // The raised seventh of the relative minor (E major in A minor) is at home too, but only when that
+    // minor's tonic chord is in the song: without it the major V is a borrowed chord like any other.
     const harmonic = new Set([...scale, mod12(t + 8)]);
-    const inKey = chords.filter((c) => c.pcs.every((p) => scale.has(p)) || (c.core.root === mod12(t + 4) && c.pcs.every((p) => harmonic.has(p)))).length;
+    const minorHome = chords.some((c) => c.core.root === mod12(t + 9) && c.core.kind === 'm');
+    const inKey = chords.filter((c) => c.pcs.every((p) => scale.has(p)) || (minorHome && c.core.root === mod12(t + 4) && c.pcs.every((p) => harmonic.has(p)))).length;
     const fit = inKey / chords.length;
     const tonicHits = chords.filter((c) => (c.core.root === t && c.core.kind === '') || (c.core.root === mod12(t + 9) && c.core.kind === 'm')).length;
     if (!best || fit > best.fit + 1e-9 || (Math.abs(fit - best.fit) < 1e-9 && tonicHits > best.lean)) best = { t, fit, lean: tonicHits };

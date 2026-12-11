@@ -3516,6 +3516,11 @@ tspan.acc {
   overflow-x: auto;
 }
 
+/* Four levels fit a 375px phone without scrolling: a hidden scrollbar would cut "Expert" off unseen. */
+.song__levels .seg__item {
+  padding-inline: calc(var(--s-1) + 2px);
+}
+
 .song__notes {
   margin: 0;
   padding-left: 1.1em;

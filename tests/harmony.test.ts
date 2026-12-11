@@ -51,4 +51,16 @@ describe('the key a song sounds in', () => {
     // No capo: the sheet's own key stands.
     expect(soundingKey(['C', 'G', 'Am', 'F'], undefined, 'C')).toBe('C');
   });
+
+  it('is not pulled to another key by a major chord borrowed from outside it', async () => {
+    const { soundingKey, keyOfChords } = await import('@/lib/songs/harmony');
+    // The whole Wonderwall sheet: the loop, a pre-chorus with D and A, and four E chords. E major is the V of
+    // A minor, but with no A minor in the song it is a borrowed chord, not a reason to read the shapes as C major.
+    const n = (c: string, k: number) => Array<string>(k).fill(c);
+    const sheet = [...n('Em7', 24), ...n('G', 17), ...n('Dsus4', 12), ...n('A7sus4', 9), ...n('Cadd9', 12), ...n('Dsus4/F#', 2), ...n('D', 2), ...n('E', 4), 'A'];
+    expect(keyOfChords(sheet)!.label).toBe('E minor');
+    expect(soundingKey(sheet, 2, 'D')).toBe('F#m');
+    // A real minor song still takes its major V.
+    expect(keyOfChords(['Am', 'Dm', 'E7', 'Am', 'F', 'E'])!.label).toBe('A minor');
+  });
 });

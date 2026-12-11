@@ -144,7 +144,13 @@ export function SongCard({ song, arrangements, groove, check, onSend, interactiv
         ))}
       </ol>
 
-      {groove && sec && <RhythmPlayer key={`${level}-${section}`} rhythm={{ ...groove, chords: sec.chords }} compact />}
+      {groove && sec && (
+        <>
+          {/* Named, so the player knows whether the strumming is the sheet's own or a suggested pattern. */}
+          <span className="song__label">{groove.name}</span>
+          <RhythmPlayer key={`${level}-${section}`} rhythm={{ ...groove, chords: sec.chords }} compact />
+        </>
+      )}
 
       {interactive && (
         <div className="song__actions">
