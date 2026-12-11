@@ -140,3 +140,79 @@ export function cutGuard(onCut?: (err: unknown) => void, minChars = 160): Stream
     });
   };
 }
+
+/** A tool call some models write as text (`<tool_call>name<arg_key>…</tool_call>`) instead of calling it. */
+const CALL_OPEN = /<(tool_call|function_call|\|tool_call_begin\|)>/;
+const CALL_CLOSE = /<\/(tool_call|function_call)>|<\|tool_call_end\|>/;
+export const SILENT_NOTE = 'I ran out of steps before writing this up. The cards above show what I found; send "continue" and I will explain them.';
+
+/**
+ * Strips tool calls written as text, so the user never sees the markup, and makes sure an answer
+ * whose tools ran but that wrote nothing at all still ends with a plain sentence rather than silence.
+ */
+export function markupGuard(onEvent?: (what: 'markup' | 'silent') => void): StreamTextTransform<ToolSet> {
+  return () => {
+    let inCall = false;
+    let hold = '';
+    let wrote = false;
+    let worked = false;
+    let asked = false;
+    return new TransformStream({
+      transform(part, controller) {
+        if (part.type === 'tool-call') {
+          if (part.toolName === 'ask_user' || part.toolName === 'offer_followups') asked = true;
+          else worked = true;
+        }
+        if (part.type === 'finish' && worked && !wrote && !asked) {
+          onEvent?.('silent');
+          controller.enqueue({ type: 'text-start', id: 'silent-note' } as never);
+          controller.enqueue({ type: 'text-delta', id: 'silent-note', text: SILENT_NOTE } as never);
+          controller.enqueue({ type: 'text-end', id: 'silent-note' } as never);
+        }
+        // A held "<" that never became a tag is ordinary text: it goes out before its text block closes.
+        if (part.type === 'text-end' && hold) {
+          if (!inCall && !/^<\|?[a-z_]*$/i.test(hold)) controller.enqueue({ type: 'text-delta', id: part.id, text: hold } as never);
+          hold = '';
+        }
+        if (part.type !== 'text-delta') {
+          controller.enqueue(part);
+          return;
+        }
+        let text = hold + part.text;
+        hold = '';
+        let out = '';
+        while (text) {
+          if (inCall) {
+            const m = CALL_CLOSE.exec(text);
+            if (!m) {
+              text = '';
+              break;
+            }
+            text = text.slice(m.index + m[0].length);
+            inCall = false;
+            continue;
+          }
+          const m = CALL_OPEN.exec(text);
+          if (m) {
+            out += text.slice(0, m.index);
+            text = text.slice(m.index + m[0].length);
+            inCall = true;
+            onEvent?.('markup');
+            continue;
+          }
+          // A tag split across deltas: keep a trailing "<…" back until the next one decides it.
+          const lt = text.lastIndexOf('<');
+          if (lt >= 0 && text.length - lt < 22 && !text.slice(lt).includes('>')) {
+            out += text.slice(0, lt);
+            hold = text.slice(lt);
+          } else out += text;
+          text = '';
+        }
+        if (out) {
+          if (out.trim()) wrote = true;
+          controller.enqueue({ ...part, text: out });
+        }
+      },
+    });
+  };
+}

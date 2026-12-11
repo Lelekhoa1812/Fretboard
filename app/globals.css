@@ -4290,3 +4290,12 @@ tspan.acc {
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
 }
+
+.tabc__checked {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+.tabc__checked--warn {
+  color: var(--signal);
+}

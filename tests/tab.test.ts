@@ -512,7 +512,8 @@ describe('finding a real tab for a song', () => {
   it('keeps guitar parts that match every word of the title, not junk, bass or other songs', async () => {
     const { searchSongsterr } = await import('@/lib/songs/tabpage');
     const got = await searchSongsterr('Song', 'Band', { fetchImpl: stub() as any });
-    expect(got.map((t) => t.url.match(/s(\d+)$/)![1])).toEqual(['12', '13', '11']);
+    // "Song Two" is another song, not an arrangement of "Song".
+    expect(got.map((t) => t.url.match(/s(\d+)$/)![1])).toEqual(['12', '13']);
     const easy = await searchSongsterr('Song', 'Band', { level: 'beginner', fetchImpl: stub() as any });
     expect(easy[0].url).toMatch(/s13$/);
     expect(await searchSongsterr('Nothing Like It', undefined, { fetchImpl: stub() as any })).toEqual([]);
@@ -531,7 +532,7 @@ describe('finding a real tab for a song', () => {
       expect(out.error).toBeUndefined();
       expect(out.from.site).toMatch(/songsterr/);
       const bad = await tools.show_tab.execute({ title: 'Song', level: 'intermediate', bpm: 80, kind: 'pasted', url: 'https://www.songsterr.com/a/wsa/x-tab-s99' }, ctx);
-      expect(bad.error).toMatch(/Only a link/);
+      expect(bad.error).toMatch(/Only a link|not one find_song returned/);
     } finally {
       vi.unstubAllGlobals();
     }

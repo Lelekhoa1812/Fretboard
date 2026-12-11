@@ -2,7 +2,7 @@ import { convertToModelMessages, experimental_createSteering, isStepCount, prune
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
-import { cutGuard, leakGuard, reviewAnswer } from './guards';
+import { cutGuard, leakGuard, markupGuard, reviewAnswer } from './guards';
 import { buildTools } from './tools';
 
 export const MAX_STEPS = 6;
@@ -47,11 +47,14 @@ export async function runCoach(opts: CoachRunOptions) {
     tools,
     stopWhen: isStepCount(MAX_STEPS),
     // The last allowed step must write the answer rather than call more tools.
-    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: 'none' as const } : undefined),
+    // Some models still emit a tool call under toolChoice none (a provider error, then no answer), so the
+    // last step is also offered no tools at all.
+    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: 'none' as const, activeTools: [] } : undefined),
     experimental_steering: steering,
     experimental_transform: [
       leakGuard(instructions, () => opts.onEvent?.({ type: 'guard', detail: 'instructions recited; answer cut' })),
       cutGuard((err) => opts.onEvent?.({ type: 'guard', detail: `stream cut after the answer began: ${describe(err)}` })),
+      markupGuard((what) => opts.onEvent?.({ type: 'guard', detail: what === 'markup' ? 'tool call written as text; removed' : 'tools ran but no answer was written; note added' })),
     ],
     onStepEnd: (step) => {
       called.push(...step.toolCalls.map((c) => c.toolName));

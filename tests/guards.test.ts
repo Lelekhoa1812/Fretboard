@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { simulateReadableStream, streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { CUT_NOTE, cutGuard, LEAK_REPLY, leakGuard, reviewAnswer } from '@/lib/agent/guards';
+import { CUT_NOTE, cutGuard, LEAK_REPLY, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
 import { buildInstructions } from '@/lib/agent/instructions';
 import { runCoach } from '@/lib/agent/coach';
 import { workspaceSchema } from '@/lib/agent/context';
@@ -149,3 +149,39 @@ describe('a stream that drops mid-answer', () => {
   });
 });
 
+
+describe('tool calls written as text, and answers with no words', () => {
+  const model = (chunks: LanguageModelV4StreamPart[]) =>
+    new MockLanguageModelV4({
+      doStream: (async () => ({
+        stream: simulateReadableStream({ chunks: [{ type: 'stream-start', warnings: [] }, ...chunks, { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } } }] as LanguageModelV4StreamPart[] }),
+      })) as never,
+    });
+  const text = async (chunks: LanguageModelV4StreamPart[]) => {
+    const r = streamText({ model: model(chunks), prompt: 'hi', experimental_transform: markupGuard() });
+    let out = '';
+    for await (const p of r.fullStream) if (p.type === 'text-delta') out += p.text;
+    return out;
+  };
+  it('removes the markup, even split across deltas, and keeps the words around it', async () => {
+    const out = await text([
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: 'Here it is. <tool_' },
+      { type: 'text-delta', id: '1', delta: 'call>web_lookup<arg_key>query</arg_key><arg_value>x</arg_value></tool_call> Play slowly, 3 < 5.' },
+      { type: 'text-end', id: '1' },
+    ]);
+    expect(out).toBe('Here it is.  Play slowly, 3 < 5.');
+  });
+  it('keeps an ordinary "<" at the very end', async () => {
+    expect(await text([{ type: 'text-start', id: '1' }, { type: 'text-delta', id: '1', delta: 'fret 3 <5' }, { type: 'text-end', id: '1' }])).toBe('fret 3 <5');
+  });
+  it('adds a plain sentence when tools ran and nothing was written', async () => {
+    const out = await text([
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: '<tool_call>web_lookup<arg_key>q</arg_key></tool_call>' },
+      { type: 'text-end', id: '1' },
+      { type: 'tool-call', toolCallId: 'a', toolName: 'web_lookup', input: '{}' } as never,
+    ]);
+    expect(out).toContain(SILENT_NOTE);
+  });
+});

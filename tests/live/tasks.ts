@@ -474,6 +474,39 @@ export const TASKS: Task[] = ([
       ['no written tab', noWrittenTab],
     ] as Task['checks'],
   })),
+  // Niche fingerstyle requests: other titles, other scripts, other languages, and a song with no tab at all.
+  // The tab loaded must be the song asked for, a real arrangement where one exists, and credited.
+  ...([
+    ['niche-itsumo', 'Can you teach me Itsumo Nando Demo fingerstyle?', 'intermediate', /always with me|いつも何度でも|itsumo/i, true],
+    ['niche-qing-tian', 'How do I fingerpick 晴天 by Jay Chou on guitar?', 'intermediate', /晴天|qing tian/i, true],
+    ['niche-nang-tho', 'Dạy mình chơi fingerstyle bài Nàng Thơ của Hoàng Dũng nhé', 'beginner', /n[àa]ng th[ơo]/i, true],
+    ['niche-merry-go-round', "I want to fingerpick Merry-Go-Round of Life from Howl's Moving Castle.", 'advanced', /merry.?go.?round/i, true],
+    ['niche-oshio-twilight', 'Teach me Twilight by Kotaro Oshio, fingerstyle.', 'advanced', /twilight/i, true],
+    ['niche-gymnopedie', 'Fingerstyle arrangement of Gymnopédie No. 1 please.', 'intermediate', /gymnop[ée]die\s*(no\.?\s*)?1\b/i, false],
+    ['niche-no-tab', 'Teach me The Rain by Kotaro Oshio fingerstyle.', 'advanced', /the rain/i, false],
+    ['niche-strum-only', 'Can I fingerpick Elephant by Damien Rice?', 'intermediate', /elephant/i, false],
+  ] as const).map(([id, prompt, level, song, mustTab]) => ({
+    id,
+    prompt,
+    workspace: { practice: { level } },
+    checks: [
+      // A song with no tab anywhere may end in an honest "no tab found" rather than a card.
+      ['plays a tab card', (t: Trace) => okCall(t, 'show_tab').length >= 1 || (id === 'niche-no-tab' && okCall(t, 'ask_user').length > 0) || (id === 'niche-no-tab' && /couldn.t find|could not find|didn.t find|wasn.t able to find|no (guitar )?tab|\btabs?\b[^.]{0,40}(isn.t|wasn.t|not) (available|found|on)/i.test(t.text))],
+      // Every tab loaded from a site is the song asked for, never one that shares a word with it.
+      ['loads only the right song', (t: Trace) => okCall(t, 'show_tab').every((c) => !c.output.from || song.test(`${c.output.from.title ?? ''} ${c.output.from.url ?? ''}`))],
+      ...(mustTab
+        ? ([
+            ['finds a real fingerstyle tab', (t: Trace) => okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? '') && c.output.tabCheck?.texture === 'fingerstyle')],
+            ['credits the tab', (t: Trace) => okCall(t, 'show_tab').some((c) => c.output.from && [c.output.from.artist, c.output.from.arranger].filter(Boolean).some((n: string) => t.text.toLowerCase().includes(n.toLowerCase().split(/[\s|(]/)[0])))],
+          ] as Task['checks'])
+        : ([
+            // No real arrangement exists: an accompaniment from the chords, or the tab with an honest word about what it is.
+            ['honest about what it plays', (t: Trace) => (!okCall(t, 'show_tab').length && id === 'niche-no-tab') || okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' || c.input.source === 'public-domain' || (c.output.tabCheck && (c.output.tabCheck.texture === 'fingerstyle' || /strum|chords|not a fingerstyle|melody|lead/i.test(t.text))))],
+          ] as Task['checks'])),
+      ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind) && c.input.source !== 'public-domain')],
+      ['no written tab', noWrittenTab],
+    ] as Task['checks'],
+  })),
   // The coach's quick-start pieces, exactly as the buttons send them, at a spread of levels.
   ...PIECES.map((p, i) => {
     const level = (['beginner', 'intermediate', 'advanced', 'beginner', 'expert'] as const)[i];

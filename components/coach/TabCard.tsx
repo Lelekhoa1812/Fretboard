@@ -40,7 +40,9 @@ export interface TabOutput {
   /** The tempo the card plays at, when the source set it (a linked tab's own tempo). */
   bpm?: number;
   /** The page a linked tab was read from. */
-  from?: { site: string; url: string; title?: string; artist?: string };
+  from?: { site: string; url: string; title?: string; artist?: string; arranger?: string };
+  /** What the app found when it checked the tab: the right song, and what kind of part it is. */
+  tabCheck?: { right: boolean; texture: 'fingerstyle' | 'melody' | 'strummed' | 'sparse'; label: string; bars: number; maxFret: number; excerpt: boolean };
 }
 
 /** What the hands practise: the whole thing, or one part of it. */
@@ -413,7 +415,12 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
             <a href={output.from.url} target="_blank" rel="noopener noreferrer">
               {output.from.site}
             </a>
-            {output.from.title ? `: ${output.from.title}${output.from.artist ? ` by ${output.from.artist}` : ''}` : ''}, played as written with its rhythm.
+            {output.from.title ? `: ${output.from.title}${output.from.artist ? ` by ${output.from.artist}` : ''}${output.from.arranger ? `, arranged by ${output.from.arranger}` : ''}` : ''}, played as written with its rhythm.
+          </p>
+        )}
+        {output.tabCheck && (
+          <p className={`tabc__checked tabc__checked--${output.tabCheck.texture === 'fingerstyle' && output.tabCheck.right ? 'ok' : 'warn'}`}>
+            {output.tabCheck.right ? 'Checked: this song' : 'Check: the title on the tab differs from the song asked for'} · {output.tabCheck.label} · {output.tabCheck.bars} bars{output.tabCheck.excerpt ? ' (an excerpt)' : ''} · up to fret {output.tabCheck.maxFret}
           </p>
         )}
         {output.fromMemory && <p className="tabc__unverified">From the coach’s memory, not checked against a source</p>}
