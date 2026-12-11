@@ -23,6 +23,8 @@ import { LessonCard, type Lesson } from './LessonCard';
 import { ChangesCard } from './ChangesCard';
 import { ShapeProse } from './ShapeProse';
 import { SessionCard, type Session } from './SessionCard';
+import { PlacementCard } from './PlacementCard';
+import type { Placement } from '@/lib/quiz/placement';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
@@ -177,6 +179,8 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return out ? null : 'Setting up the changes drill';
     case 'practice_session':
       return null;
+    case 'placement_check':
+      return out ? null : 'Preparing a placement check';
     case 'set_instrument':
       return out ? `Switched to ${out.tuningName}` : 'Switching instrument';
     case 'save_practice_plan':
@@ -962,6 +966,9 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
         {typeof part.input?.tip === 'string' && <p className="changes__tip">{typeset(part.input.tip as string)}</p>}
       </>
     );
+  }
+  if (name === 'placement_check' && done && part.output?.placement) {
+    return <PlacementCard placement={part.output.placement as Placement} onSend={onSend} interactive={last} />;
   }
   if (name === 'practice_session') {
     if (done && part.output?.applied && part.input) return <SessionCard session={part.input as unknown as Session} extras={(part.output.extras ?? []) as Array<{ rhythm?: Rhythm; quiz?: Quiz }>} onSend={onSend} interactive={last} />;

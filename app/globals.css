@@ -3305,3 +3305,78 @@ tspan.acc {
     grid-column: 1 / -1;
   }
 }
+
+.placement {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s-4);
+  margin-top: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+}
+
+.placement__kicker {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.placement__title {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.placement__lead,
+.placement__result p {
+  margin: 0;
+}
+
+.placement__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-1);
+}
+
+.placement__step {
+  display: flex;
+  gap: var(--s-2);
+  align-items: flex-start;
+  padding: var(--s-2);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.placement__step:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.placement__step input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.placement__result {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.placement__level {
+  font-size: 1.125rem;
+}
+
+.placement__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.placement__saved {
+  color: var(--ok);
+  font-weight: 600;
+}

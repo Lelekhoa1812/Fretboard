@@ -419,6 +419,27 @@ export const TASKS: Task[] = ([
     ],
   },
   {
+    id: 'placement-ask',
+    prompt: "I've been playing a couple of years but I'm not sure what level I am. Can you test me?",
+    checks: [
+      ['runs the placement check', (t) => okCall(t, 'placement_check').length === 1],
+      ['short reply', (t) => t.lastText.length < 400],
+    ],
+  },
+  {
+    id: 'placement-result',
+    turns: [
+      "What level am I?",
+      "I've put a placement check in the chat.",
+      "My placement check put me at intermediate (6 of 9 (easy 3/3, medium 2/3, hard 1/3); playing: I can play barre chords (F, Bm) and a pentatonic scale). Where should I start?",
+    ],
+    prompt: '',
+    checks: [
+      ['reads the intermediate path', (t) => okCall(t, 'lesson_path').some((c) => c.input.level === 'intermediate')],
+      ['no second placement', (t) => called(t, 'placement_check').length === 0],
+    ],
+  },
+  {
     id: 'session-beginner',
     prompt: 'I have 15 minutes, practise with me.',
     workspace: { practice: { level: 'beginner', changes: ['G–C: best 12, last 11 a minute'], skills: ['Interval: major third: 40% of 5, due for review'] } },

@@ -6,6 +6,7 @@ import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
+import { placementQuiz } from '../quiz/placement';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -511,8 +512,15 @@ export function buildTools(initial: Workspace) {
             return v ? [[c!.symbol, { frets: v.frets.map((f) => (f === null ? 'x' : f)).join('-'), fingers: v.fingers.map((f) => (f === null ? 'x' : f)).join('-') }]] : [];
           }),
         );
-        return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The card shows these shapes and fingerings (lowest string first; fingers 1 index to 4 little). If you mention a fingering, use these exactly.' };
+        return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The lesson card is on screen with every step. Reply in one or two lines that introduce it; do not list, number or summarise the steps (no "Step 1"). If you mention a fingering, use these shapes exactly (lowest string first; fingers 1 index to 4 little).' };
       },
+    }),
+
+    placement_check: tool({
+      description:
+        "Find the user's level the way a teacher does in a first lesson: a card asks what they can already play, then nine app-graded questions from easy to hard, and the app works out the level (Beginner, Intermediate, Advanced or Expert) and offers to set it. Use it when the user asks what level they are, wants to be assessed or tested, is new and unsure where to start, or their level is unset and they ask where to begin. After calling it, write one line and stop. When they report the result, take it as their level and start them with lesson_path for it.",
+      inputSchema: z.object({}),
+      execute: async () => ({ applied: true, placement: placementQuiz({ instrument: ws.instrument, tuning: ws.tuning, accidentals: ws.accidentals }), note: 'The placement card is in the chat. Write one line and stop.' }),
     }),
 
     practice_session: tool({
