@@ -109,9 +109,27 @@ const partKey = (messageId: string, p: ToolPart) => `${messageId}:${p.toolCallId
  * call without a result, which the next request cannot send), no reasoning,
  * and only well-formed messages.
  */
-/** Sanitised history, plus the photo on the latest message (older photos are not resent). */
+/**
+ * What goes back to the server: a tab card's notes and text are for the card
+ * on screen, and the server drops them before the model sees a result anyway.
+ * Sending them made one long song (about 100 KB of notes) fill the request.
+ */
+function slim(messages: UIMessage[]): UIMessage[] {
+  return messages.map((m) => ({
+    ...m,
+    parts: m.parts.map((p) => {
+      if (!isToolPart(p) || p.state !== 'output-available') return p;
+      const out = (p as { output?: unknown }).output;
+      if (!out || typeof out !== 'object' || !('tab' in out)) return p;
+      const { tab: _tab, text: _text, ...rest } = out as Record<string, unknown>;
+      return { ...p, output: rest } as typeof p;
+    }),
+  }));
+}
+
+/** Sanitised, slimmed history, plus the photo on the latest message (older photos are not resent). */
 function withLastPhoto(messages: UIMessage[]): UIMessage[] {
-  const clean = sanitise(messages);
+  const clean = slim(sanitise(messages));
   const last = messages[messages.length - 1];
   const files = last?.role === 'user' ? last.parts.filter((p) => p.type === 'file') : [];
   if (!files.length) return clean;

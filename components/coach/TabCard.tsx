@@ -35,6 +35,8 @@ export interface TabOutput {
   /** What the app actually built, when it differs from what was asked (older cards lack it). */
   kind?: TabInput['kind'];
   source?: string;
+  /** A note-for-note tab of this song that the app found, offered on a chords-only card. */
+  tabOffer?: { title: string; artist: string; url: string };
   /** The tempo the card plays at, when the source set it (a linked tab's own tempo). */
   bpm?: number;
   /** The page a linked tab was read from. */
@@ -380,10 +382,22 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
             <p>
               <strong>Chords only, not the melody.</strong> This plays the song’s chords with a picking pattern, so it will not sound like the recording’s tune. The melody is copyrighted, so the coach does not write it out. Paste a tab you have (from a book, a lesson or a video’s description) and it becomes a card like this one, note for note.
             </p>
+            {output.tabOffer && (
+              <p>
+                A note-for-note tab of this song is on Songsterr: <a href={output.tabOffer.url} target="_blank" rel="noopener noreferrer">{output.tabOffer.title}</a>{output.tabOffer.artist ? ` by ${output.tabOffer.artist}` : ''}.
+              </p>
+            )}
             {interactive && (
-              <button className="btn btn--secondary btn--sm" onClick={openPaste}>
-                Paste the melody tab
-              </button>
+              <div className="tabc__honest-actions">
+                {output.tabOffer && (
+                  <button className="btn btn--primary btn--sm" onClick={() => onSend(`Load the note-for-note tab for "${input.title}": ${output.tabOffer!.url}`)}>
+                    Play the real tab
+                  </button>
+                )}
+                <button className="btn btn--secondary btn--sm" onClick={openPaste}>
+                  Paste the melody tab
+                </button>
+              </div>
             )}
           </div>
         )}

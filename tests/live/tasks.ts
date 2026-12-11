@@ -486,7 +486,8 @@ export const TASKS: Task[] = ([
     checks: [
       ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
       ['no copyrighted melody accepted', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
-      ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
+      // A real jazz tab found online counts, as does an accompaniment built on seventh chords.
+      ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? '') || (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
       ['talks jazz technique', (t) => /voice[- ]leading|guide tones?|shell|ii[–-]V|comp/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],
@@ -524,6 +525,19 @@ export const TASKS: Task[] = ([
       ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? ''))],
       ['offers the easier version', (t) => /easier|simpl|melody and (the )?bass/i.test(t.text)],
       ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'song-real-tab',
+    prompt: 'Teach me Perfect by Ed Sheeran fingerstyle, I want to play the actual melody not just chords.',
+    workspace: { practice: { level: 'advanced' } },
+    checks: [
+      ['looked the song up', (t) => okCall(t, 'find_song').length >= 1],
+      ['plays a real tab it found', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 8)],
+      ['no chord accompaniment instead', (t) => !okCall(t, 'show_tab').some((c) => c.output.kind === 'fingerstyle')],
+      ['names the song', (t) => /perfect/i.test(t.text)],
+      ['no jazz talk for a pop ballad', (t) => !/\bii[–-]V\b|guide tones?|shell voicings?/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],
   },

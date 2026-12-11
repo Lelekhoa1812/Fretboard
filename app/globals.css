@@ -3713,6 +3713,12 @@ tspan.acc {
   color: var(--ink-2);
 }
 
+.tabc__honest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
 .tabc__honest p {
   flex: 1 1 260px;
   margin: 0;

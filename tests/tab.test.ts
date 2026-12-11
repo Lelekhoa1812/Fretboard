@@ -492,3 +492,48 @@ describe('show_tab input the model sends loosely', () => {
     expect(b.data.sections[0].chords).toEqual(['Cm7', 'F7']);
   });
 });
+
+describe('finding a real tab for a song', () => {
+  const list = [
+    { songId: 11, artist: 'Band', title: 'Song Two', isJunk: false, tracks: [{ instrument: 'Acoustic Guitar (steel)', difficulty: 2, views: 50, tuning: [64, 59, 55, 50, 45, 40] }] },
+    { songId: 12, artist: 'Band', title: 'Song (Fingerstyle)', isJunk: false, tracks: [{ instrument: 'Acoustic Guitar (nylon)', difficulty: 4, views: 9000, tuning: [64, 59, 55, 50, 45, 40] }] },
+    { songId: 13, artist: 'Band', title: 'Song', isJunk: false, tracks: [{ instrument: 'Electric Guitar (clean)', difficulty: 1, views: 300, tuning: [64, 59, 55, 50, 45, 40] }, { instrument: 'Drums' }] },
+    { songId: 14, artist: 'Band', title: 'Song', isJunk: true, tracks: [{ instrument: 'Acoustic Guitar (steel)', views: 99999 }] },
+    { songId: 15, artist: 'Band', title: 'Song', isJunk: false, tracks: [{ instrument: 'Electric Bass (finger)', tuning: [43, 38, 33, 28] }] },
+    { songId: 16, artist: 'Other', title: 'Different Tune', isJunk: false, tracks: [{ instrument: 'Acoustic Guitar (steel)' }] },
+  ];
+  const stub = (track?: object) => async (u: string) => {
+    const url = String(u);
+    if (url.includes('/api/songs')) return new Response(JSON.stringify(list), { status: 200 });
+    if (url.includes('songsterr.com/a/')) return new Response(`<script id="state" type="application/json">${JSON.stringify({ meta: { current: { songId: 12, revisionId: 3, image: 'img', title: 'Song (Fingerstyle)', artist: 'Band', defaultTrack: 0, tracks: [{ partId: 0, isGuitar: true, tuning: [64, 59, 55, 50, 45, 40] }] } } })}</script>`, { status: 200 });
+    if (url.includes('cloudfront') && track) return new Response(JSON.stringify(track), { status: 200 });
+    return new Response('', { status: 404 });
+  };
+  it('keeps guitar parts that match every word of the title, not junk, bass or other songs', async () => {
+    const { searchSongsterr } = await import('@/lib/songs/tabpage');
+    const got = await searchSongsterr('Song', 'Band', { fetchImpl: stub() as any });
+    expect(got.map((t) => t.url.match(/s(\d+)$/)![1])).toEqual(['12', '13', '11']);
+    const easy = await searchSongsterr('Song', 'Band', { level: 'beginner', fetchImpl: stub() as any });
+    expect(easy[0].url).toMatch(/s13$/);
+    expect(await searchSongsterr('Nothing Like It', undefined, { fetchImpl: stub() as any })).toEqual([]);
+  });
+  it('lets show_tab load a tab the search found, and still refuses any other address', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const track = { tuning: [64, 59, 55, 50, 45, 40], measures: [{ signature: [4, 4], voices: [{ beats: [{ duration: [1, 2], notes: [{ string: 0, fret: 0 }] }, { duration: [1, 2], notes: [{ string: 1, fret: 1 }] }] }] }] };
+    vi.stubGlobal('fetch', stub(track));
+    try {
+      const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+      const tools = buildTools(ws) as any;
+      const ctx = { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song by Band fingerstyle' }] };
+      const found = await tools.find_song.execute({ title: 'Song', artist: 'Band' }, ctx);
+      expect(found.guitarTabs[0].url).toMatch(/s12$/);
+      const out = await tools.show_tab.execute({ title: 'Song', level: 'intermediate', bpm: 80, kind: 'pasted', url: found.guitarTabs[0].url }, ctx);
+      expect(out.error).toBeUndefined();
+      expect(out.from.site).toMatch(/songsterr/);
+      const bad = await tools.show_tab.execute({ title: 'Song', level: 'intermediate', bpm: 80, kind: 'pasted', url: 'https://www.songsterr.com/a/wsa/x-tab-s99' }, ctx);
+      expect(bad.error).toMatch(/Only a link/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

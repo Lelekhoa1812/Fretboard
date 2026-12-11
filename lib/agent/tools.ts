@@ -8,7 +8,7 @@ import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
-import { loadTabPage, tabLinkIn } from '../songs/tabpage';
+import { loadTabPage, searchSongsterr, tabLinkIn, type FoundTab } from '../songs/tabpage';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
 import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
@@ -106,6 +106,9 @@ export function buildTools(initial: Workspace) {
   let songSource: string | null = null;
   // The sections find_song read, so a whole-song card does not need the model to copy them.
   let foundSections: Array<{ name: string; chords: string[]; repeats: number }> | null = null;
+  // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
+  // because the address came from the app, not from the model.
+  let foundTabs: FoundTab[] = [];
 
   return {
     lookup_chord: tool({
@@ -566,10 +569,18 @@ export function buildTools(initial: Workspace) {
       }),
       execute: async ({ title, artist }) => {
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
+        // A note-for-note guitar tab, looked for at the same time as the chord sheets.
+        const tabSearch = searchSongsterr(title, artist, { level: ws.practice?.level, timeoutMs: 8_000 }).then((t) => (foundTabs = t));
         // Search first (a few seconds), then read the likeliest pages in parallel, each with its own deadline.
         const found = await webSearch(query, { numResults: 8, timeoutMs: 15_000 });
+        const tabs = await tabSearch;
+        const tabNote = tabs.length
+          ? ` guitarTabs lists note-for-note guitar tabs of this song on Songsterr. When the user wants to fingerpick it, play its melody or play it note for note, call show_tab with kind pasted and url set to the first guitarTabs url (the card then plays the real tab, credited), instead of an accompaniment from chords. For strumming and singing, use the chords as usual.`
+          : '';
+        const guitarTabs = tabs.length ? { guitarTabs: tabs.map((t) => ({ title: t.title, artist: t.artist, url: t.url, difficulty: t.difficulty ?? null })) } : {};
         if (!found.ok) {
           return {
+            ...guitarTabs,
             searched: false,
             reason: found.reason,
             note: found.reason === 'not_allowed' || found.reason === 'not_configured'
@@ -584,7 +595,7 @@ export function buildTools(initial: Workspace) {
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
-          return { searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
+          return { ...guitarTabs, searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? tabNote.trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
         // Instrumental when the sheets have no sung lines under their chords, or when most results are
         // piano, sheet-music or soundtrack pages (the search results' own evidence, not the user's words).
@@ -598,6 +609,7 @@ export function buildTools(initial: Workspace) {
         const bestSet = new Set(best.sheet.chords);
         const agree = sources.slice(1).filter((x) => { const set = new Set(x.sheet.chords); const shared = [...set].filter((c) => bestSet.has(c)).length; return shared / Math.max(set.size, bestSet.size) >= 0.6; }).length;
         return {
+          ...guitarTabs,
           searched: true,
           found: true,
           source: { site: best.site, url: best.url, title: best.title },
@@ -612,7 +624,7 @@ export function buildTools(initial: Workspace) {
           // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
           instrumental,
           others: sources.slice(1, 4).map((x) => ({ site: x.site, chords: x.sheet.chords.slice(0, 12), capo: x.sheet.capo ?? null })),
-          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. If sources disagree, say so.',
+          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. If sources disagree, say so.' + tabNote,
         };
       },
     }),
@@ -698,11 +710,13 @@ export function buildTools(initial: Workspace) {
         // A tab page the user linked is read and played as written. Only a link in the user's own message is
         // loaded, so the model cannot send the server to an address of its choosing.
         const said = lastUserText(opts?.messages);
-        const link = tabLinkIn(said);
+        // A tab the app's own search found this answer counts like a link the user gave.
+        const offered = x.url ? foundTabs.find((t) => t.url === x.url)?.url ?? null : null;
+        const link = offered ?? tabLinkIn(said);
         let from: { site: string; url: string; title?: string; artist?: string } | null = null;
         // A page that gives notes already placed (Songsterr) needs no reading of text.
         let ready: { tab: Tab; capo: number; bpm?: number; tuning?: number[] } | null = null;
-        if (x.url && !said.includes(x.url)) return { error: 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
+        if (x.url && !offered && !said.includes(x.url)) return { error: 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
         if (link && !x.pasted?.trim() && !looksLikeTab(said)) {
           const page = await loadTabPage(link, { timeoutMs: 12_000 });
           if (!page.ok) return { error: `Could not read the tab at ${siteOf(link)}: ${page.reason} Tell the user plainly; offer to read a tab they paste, or to build an accompaniment from the chords.` };
@@ -841,9 +855,11 @@ export function buildTools(initial: Workspace) {
           fromMemory,
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(from ? { from } : {}),
+          // A chords-only card can still offer the real tab the search found, one tap away.
+          ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names),
-          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, the page the user linked, played as written with its own rhythm. Open your answer by naming the piece and who it is by (the song the user asked for, in plain words, not the page's arrangement title), then say the tab is from that site. If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}`,
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, ${offered ? 'a tab the app found for this song (one player\'s arrangement, not the only one)' : 'the page the user linked'}, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.

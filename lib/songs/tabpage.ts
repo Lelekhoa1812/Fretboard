@@ -144,3 +144,67 @@ async function loadSongsterr(u: URL, site: string, timeoutMs: number, f: typeof 
     return { ok: false, reason: (err as Error)?.name === 'TimeoutError' ? 'The site took too long to answer.' : 'The page could not be loaded.' };
   }
 }
+
+/** A guitar tab found for a song: what it is, and where the card can load it. */
+export interface FoundTab {
+  title: string;
+  artist: string;
+  url: string;
+  /** Songsterr's own rating of the part, 1 (easy) to 5 or so. */
+  difficulty?: number;
+  views?: number;
+}
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !['the', 'and', 'of', 'a', 'in', 'tab', 'tabs', 'by', 'ft', 'feat'].includes(w));
+const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'song';
+
+/**
+ * Looks a song up in Songsterr's index for a guitar part with the notes
+ * written out. Only Songsterr's own search is asked (a fixed address), with
+ * the song's title and artist; the best matches come back, easiest first for
+ * a beginner. Nothing is read from the tab itself until the card loads it.
+ */
+export async function searchSongsterr(title: string, artist: string | undefined, opts: { level?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {}): Promise<FoundTab[]> {
+  const f = opts.fetchImpl ?? fetch;
+  const want = words(title);
+  if (!want.length) return [];
+  try {
+    const q = encodeURIComponent(`${title} ${artist ?? ''}`.trim().slice(0, 160));
+    const res = await f(`https://www.songsterr.com/api/songs?pattern=${q}&size=20`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(opts.timeoutMs ?? 6_000) });
+    if (!res.ok) return [];
+    const list = (await res.json()) as Array<{ songId?: number; artist?: string; title?: string; isJunk?: boolean; tracks?: Array<{ instrument?: string; difficulty?: number; views?: number; tuning?: number[] }> }>;
+    if (!Array.isArray(list)) return [];
+    const by = artist ? words(artist) : [];
+    const scored = list.flatMap((s) => {
+      if (!Number.isInteger(s.songId) || s.isJunk || !s.title) return [];
+      const have = new Set([...words(s.title), ...words(s.artist ?? '')]);
+      // Every word of the title must be there: "Perfect" must not match "Perfect Strangers".
+      if (!want.every((w) => have.has(w))) return [];
+      const guitar = (s.tracks ?? []).filter((t) => /guitar/i.test(t.instrument ?? '') && !/bass/i.test(t.instrument ?? '') && (t.tuning?.length ?? 6) === 6);
+      if (!guitar.length) return [];
+      const part = guitar.reduce((a, t) => ((t.views ?? 0) > (a.views ?? 0) ? t : a), guitar[0]);
+      // Words beyond the title are fine when they describe the arrangement; any other word means another song.
+      const ARR = /^(fingerstyle|fingerpicking|acoustic|guitar|classical|classic|solo|cover|version|ver|arr|arrangement|easy|simple|intro|verse|chorus|tab|full|ost|theme|instrumental|standard|drop|tuning|capo|live|remastered|official|nylon|steel|[a-g]|\d+)$/;
+      const extra = words(s.title).filter((w) => !want.includes(w) && !by.includes(w) && !ARR.test(w)).length;
+      const artistHit = by.length ? by.filter((w) => have.has(w)).length / by.length : 0;
+      const fingerstyle = /fingerstyle|acoustic|solo|guitar|arrangement/i.test(s.title) || (s.tracks?.length ?? 0) === 1;
+      const score = artistHit * 3 + (fingerstyle ? 1.5 : 0) - extra * 2 + Math.log10((part.views ?? 0) + 10) * 0.6;
+      return [{ score, tab: { title: s.title, artist: s.artist ?? '', url: `https://www.songsterr.com/a/wsa/${slug(`${s.artist ?? ''} ${s.title}`)}-tab-s${s.songId}`, difficulty: part.difficulty, views: part.views } as FoundTab }];
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored.slice(0, 3).map((x) => x.tab);
+    // A beginner gets the easiest of the good matches first.
+    if (opts.level === 'beginner') top.sort((a, b) => (a.difficulty ?? 9) - (b.difficulty ?? 9));
+    return top;
+  } catch {
+    return [];
+  }
+}
