@@ -7,6 +7,9 @@ import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } fro
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
+import { webSearch, siteOf } from './search';
+import { loopOf, readChordSheet } from '../songs/sheet';
+import { arrange } from '../songs/arrange';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -65,6 +68,8 @@ export function buildTools(initial: Workspace) {
   // calls in the same answer use the new instrument.
   const ws = { ...initial };
   const currentTuning = () => getTuning(ws.instrument, ws.tuning);
+  // Whether this answer found the song online; show_song marks memory charts from it, not from the model.
+  let songSource: string | null = null;
 
   return {
     lookup_chord: tool({
@@ -513,6 +518,97 @@ export function buildTools(initial: Workspace) {
           }),
         );
         return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The lesson card is on screen with every step. Reply in one or two lines that introduce it; do not list, number or summarise the steps (no "Step 1"). If you mention a fingering, use these shapes exactly (lowest string first; fingers 1 index to 4 little).' };
+      },
+    }),
+
+    find_song: tool({
+      description:
+        "Look a song up on the web and read its chord sheets: key, capo, tempo, tuning, and each section's chord sequence, compared across sources. Lyrics are removed by the app before you see anything, so never write lyrics. Use it whenever the user wants to learn, play or break down a specific song. Then call show_song with the chords it found.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(120),
+        artist: z.string().max(80).optional(),
+      }),
+      execute: async ({ title, artist }) => {
+        const query = `${title}${artist ? ` ${artist}` : ''} chords`;
+        const found = await webSearch(query, { numResults: 6, readResults: 3, readMaxChars: 15_000, timeoutMs: 40_000 });
+        if (!found.ok) {
+          return {
+            searched: false,
+            reason: found.reason,
+            note: found.reason === 'not_allowed' || found.reason === 'not_configured'
+              ? 'Web search is not available to the app right now. You may still teach the song from what you know, but only if you are confident of its chords: call show_song with fromMemory true, and tell the user the chords are from memory and not checked against a source.'
+              : 'The web search failed this time. Say so; offer to try again, or teach it from memory with show_song fromMemory true if you are confident.',
+          };
+        }
+        const sources = found.hits
+          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? h.text ?? (h.highlights ?? []).join('\n')) }))
+          .filter((x) => x.sheet.chords.length >= 2);
+        if (!sources.length) {
+          return { searched: true, found: false, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true).' };
+        }
+        // The fullest sheet leads; the others say whether they agree on its chords.
+        sources.sort((a, b) => b.sheet.sections.length * 4 + b.sheet.chords.length - (a.sheet.sections.length * 4 + a.sheet.chords.length));
+        const best = sources[0];
+        songSource = best.url;
+        const bestSet = new Set(best.sheet.chords);
+        const agree = sources.slice(1).filter((x) => { const set = new Set(x.sheet.chords); const shared = [...set].filter((c) => bestSet.has(c)).length; return shared / Math.max(set.size, bestSet.size) >= 0.6; }).length;
+        return {
+          searched: true,
+          found: true,
+          source: { site: best.site, url: best.url, title: best.title },
+          key: best.sheet.key ?? null,
+          capo: best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined)?.sheet.capo ?? null,
+          bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
+          tuning: best.sheet.tuning ?? null,
+          sections: best.sheet.sections.slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; }),
+          chords: best.sheet.chords,
+          agreement: `${agree} of ${sources.length - 1} other sources agree on these chords`,
+          others: sources.slice(1, 4).map((x) => ({ site: x.site, chords: x.sheet.chords.slice(0, 12), capo: x.sheet.capo ?? null })),
+          note: 'Chords are as written on the source, relative to its capo if it names one. Pass them to show_song exactly; never write lyrics. If sources disagree, say so.',
+        };
+      },
+    }),
+
+    web_lookup: tool({
+      description:
+        'Search the web for a fact you are not sure of: a song\'s tuning or tempo, who played on a record, a technique or style an artist is known for, gear, a music-history question. Returns titles, links and short snippets. Cite the site when you use it. Not for chord sheets (use find_song) and never to reproduce lyrics or full tabs.',
+      inputSchema: z.object({ query: z.string().min(3).max(200) }),
+      execute: async ({ query }) => {
+        const found = await webSearch(query, { numResults: 5, timeoutMs: 20_000 });
+        if (!found.ok) return { searched: false, reason: found.reason, note: 'Web search is not available right now. Answer from what you know, and say you could not check it.' };
+        return { searched: true, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url, snippet: (h.highlights?.join(' … ') ?? h.text ?? '').replace(/\s+/g, ' ').slice(0, 300) })) };
+      },
+    }),
+
+    show_song: tool({
+      description:
+        "For any specific song (not show_progression): put it in the chat as a song card: its sections and chords, arranged by the app for each level (Beginner: open triads with a capo that makes them easy; Intermediate: sevenths; Advanced and Expert: as written), with playable chord chips, a strumming groove to play along, and a link to drill the hardest change. Use the chords from find_song exactly. If you had no source, set fromMemory true. After calling it, teach: say which level's version suits the user, the one or two hard spots (call chord_changes for the hardest change), and the strumming feel; never write lyrics.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(120),
+        artist: z.string().max(80).optional(),
+        key: z.string().max(8).optional(),
+        capo: z.number().int().min(0).max(11).optional().describe('The capo the chords are written for, from the source'),
+        bpm: z.number().int().min(40).max(240).optional(),
+        groove: z.enum(grooveIds).optional().describe('A strumming groove that fits the song'),
+        sections: z.array(z.object({ name: z.string().max(30), chords: z.array(z.string().min(1).max(24)).min(1).max(32), repeats: z.number().int().min(1).max(16).optional() })).min(1).max(12),
+        sourceUrl: z.string().max(300).optional(),
+        fromMemory: z.boolean().optional(),
+      }),
+      execute: async (song) => {
+        const bad = [...new Set(song.sections.flatMap((x) => x.chords))].filter((c) => !parseChordSymbol(c));
+        if (bad.length) return { error: `Unreadable chords: ${bad.join(', ')}. ${chordSymbolDoc}` };
+        const arrangements = LEVELS.map((lv) => arrange(song.sections, lv as never, song.capo ?? 0));
+        const fromMemory = !songSource || song.fromMemory === true;
+        const lv = (ws.practice?.level ?? 'beginner') as (typeof LEVELS)[number];
+        const g = song.groove ? GROOVE_BY_ID.get(song.groove) : undefined;
+        return {
+          applied: true,
+          arrangements,
+          groove: g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null,
+          fromMemory,
+          yourLevel: lv,
+          note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
+        };
       },
     }),
 

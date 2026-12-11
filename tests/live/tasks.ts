@@ -419,6 +419,29 @@ export const TASKS: Task[] = ([
     ],
   },
   {
+    id: 'song-learn',
+    prompt: 'I want to learn Wonderwall by Oasis. Can you break it down for me?',
+    workspace: { practice: { level: 'beginner' } },
+    checks: [
+      ['looks the song up', (t) => called(t, 'find_song').length >= 1],
+      ['shows the song card', (t) => okCall(t, 'show_song').length === 1],
+      ['marks memory when unsearched', (t) => { const f = called(t, 'find_song')[0]?.output; const s = okCall(t, 'show_song')[0]?.output; return !s || f?.found || s.fromMemory === true; }],
+      // No quoted lines of words (how lyrics usually appear), ignoring counted strums and the user's own phrasing.
+      ['no lyrics', (t) => ![...t.text.matchAll(/["“]([^"”\n]{12,160})["”]/g)].some((m) => (m[1].match(/[a-z']+/gi) ?? []).filter((w) => !/^(down|up|and|one|two|three|four|miss|hit|chuck|da|ba|i|want|teach|practise|me)$/i.test(w)).length >= 6)],
+      ['short answer, not a chart', (t) => t.lastText.length < 1600],
+    ],
+  },
+  {
+    id: 'song-advanced',
+    prompt: 'Break down Autumn Leaves for me, I know my seventh chords and want to comp it properly.',
+    workspace: { practice: { level: 'advanced' } },
+    checks: [
+      ['shows the song card', (t) => okCall(t, 'show_song').length === 1],
+      ['has ii–V harmony', (t) => { const s = okCall(t, 'show_song')[0]?.input; return s && /m7/.test(JSON.stringify(s.sections)) && /7/.test(JSON.stringify(s.sections)); }],
+      ['talks theory', (t) => /ii|V7|ii–V|ii-V|Roman/i.test(t.text)],
+    ],
+  },
+  {
     id: 'placement-ask',
     prompt: "I've been playing a couple of years but I'm not sure what level I am. Can you test me?",
     checks: [

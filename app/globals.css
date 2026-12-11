@@ -3380,3 +3380,142 @@ tspan.acc {
   color: var(--ok);
   font-weight: 600;
 }
+
+.song {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s-4);
+  margin-top: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+}
+
+.song__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.song__meta,
+.song__source {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.song__unverified {
+  color: var(--signal);
+  font-weight: 600;
+}
+
+.song__levels {
+  justify-self: start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.song__notes {
+  margin: 0;
+  padding-left: 1.1em;
+  font-size: 0.875rem;
+}
+
+.song__learn {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.song__label {
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.song__chips,
+.song__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.song__chip,
+.song__chord {
+  padding: 2px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--sunk);
+  color: var(--ink);
+  font-family: var(--font-num);
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.song__chip:hover,
+.song__chord:hover {
+  border-color: var(--accent);
+}
+
+.song__chip:focus-visible,
+.song__chord:focus-visible,
+.song__sname:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.song__sections {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.song__section {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: var(--s-2);
+  align-items: center;
+  padding: 6px var(--s-2);
+  border-radius: 8px;
+}
+
+.song__section.is-current {
+  background: var(--accent-wash);
+}
+
+.song__sname {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.song__section.is-current .song__sname {
+  color: var(--ink);
+}
+
+.song__times {
+  color: var(--ink-2);
+  font-family: var(--font-num);
+  font-size: 0.8125rem;
+}
+
+.song__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+@media (max-width: 480px) {
+  .song__section {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

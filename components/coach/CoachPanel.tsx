@@ -24,6 +24,8 @@ import { ChangesCard } from './ChangesCard';
 import { ShapeProse } from './ShapeProse';
 import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
+import { SongCard, type SongInput } from './SongCard';
+import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
@@ -179,6 +181,12 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return out ? null : 'Setting up the changes drill';
     case 'practice_session':
       return null;
+    case 'find_song':
+      return out ? (out.found ? `Read the chords for ${input?.title ?? 'the song'} from ${out.source?.site ?? 'the web'}` : out.searched ? `Searched for ${input?.title ?? 'the song'}; no readable chord sheet` : 'Web search is not available') : `Looking up ${input?.title ?? 'the song'}`;
+    case 'web_lookup':
+      return out ? (out.searched ? `Searched the web: ${input?.query ?? ''}` : 'Web search is not available') : `Searching the web: ${input?.query ?? ''}`;
+    case 'show_song':
+      return out ? null : 'Arranging the song';
     case 'placement_check':
       return out ? null : 'Preparing a placement check';
     case 'set_instrument':
@@ -966,6 +974,9 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
         {typeof part.input?.tip === 'string' && <p className="changes__tip">{typeset(part.input.tip as string)}</p>}
       </>
     );
+  }
+  if (name === 'show_song' && done && part.output?.applied && part.input) {
+    return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} onSend={onSend} interactive={last} />;
   }
   if (name === 'placement_check' && done && part.output?.placement) {
     return <PlacementCard placement={part.output.placement as Placement} onSend={onSend} interactive={last} />;

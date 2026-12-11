@@ -308,6 +308,11 @@ const OPEN_SHAPES: Record<string, string> = {
   '0:add9': 'x32030', '7:6': '320000', '2:6': 'xx0202', '9:6': 'x02222',
 };
 
+/** Whether a chord has a standard open (first-position) guitar shape. */
+export function hasOpenShape(rootPc: number, qualityId: string): boolean {
+  return `${((rootPc % 12) + 12) % 12}:${qualityId}` in OPEN_SHAPES;
+}
+
 /** Method-book fingerings for the shapes above (1 index … 4 little, 0 open, x muted), keyed by shape. */
 const OPEN_FINGERS: Record<string, string> = {
   x32010: 'x32010', xx0232: 'xx0132', '022100': '023100', '320003': '210003', x02220: 'x01230', x02210: 'x02310', '022000': '023000', xx0231: 'xx0231',

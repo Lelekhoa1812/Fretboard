@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { loopOf, readChordSheet } from '@/lib/songs/sheet';
+import { arrange, bestCapo, shapeUnderCapo } from '@/lib/songs/arrange';
+
+// A made-up sheet in the usual web layout: chord lines over lyric lines.
+const SHEET = `Practice Tune chords
+Key: Bb   Capo: none   Tempo: 92 bpm
+Tuning: Standard
+
+[Intro]
+Bb  F  Gm  Eb
+
+[Verse 1]
+Bb              F
+A little line of words goes here
+Gm                 Eb
+And another one about the weather
+Bb  F  Gm  Eb
+
+[Chorus]
+Eb    F     Bb   Gm
+Sing it loud and sing it long
+Eb    F     Bb
+All night long (x2)
+
+[Bridge]
+Cm7  F7sus4  Bbmaj9
+`;
+
+describe('reading a chord sheet', () => {
+  const s = readChordSheet(SHEET);
+  it('keeps sections and chords and drops every lyric line', () => {
+    expect(s.sections.map((x) => x.name)).toEqual(['Intro', 'Verse 1', 'Chorus', 'Bridge']);
+    expect(s.sections[1].chords).toEqual(['Bb', 'F', 'Gm', 'Eb', 'Bb', 'F', 'Gm', 'Eb']);
+    expect(s.sections[2].chords).toEqual(['Eb', 'F', 'Bb', 'Gm', 'Eb', 'F', 'Bb']);
+    expect(JSON.stringify(s)).not.toMatch(/weather|Sing it|little line/);
+  });
+  it('reads key, capo, tempo and tuning', () => {
+    expect(s).toMatchObject({ key: 'Bb', capo: 0, bpm: 92, tuning: 'Standard' });
+  });
+  it('does not take "A" in a lyric for a chord', () => {
+    expect(readChordSheet('A man walked down a road\nA day like any other').sections).toHaveLength(0);
+  });
+  it('reads ChordPro inline chords without the words', () => {
+    const c = readChordSheet('{title: x}\n[G]Here we [C]go again and [D]on');
+    expect(c.sections[0].chords).toEqual(['G', 'C', 'D']);
+    expect(JSON.stringify(c)).not.toMatch(/again/);
+  });
+  it('collapses repeats into a loop', () => {
+    expect(loopOf(['G', 'C', 'G', 'C', 'G', 'C'])).toEqual({ loop: ['G', 'C'], times: 3 });
+    expect(loopOf(['G', 'C', 'D'])).toEqual({ loop: ['G', 'C', 'D'], times: 1 });
+  });
+});
+
+describe('arranging by level', () => {
+  const s = readChordSheet(SHEET);
+  it('moves chords under a capo', () => {
+    expect(shapeUnderCapo('Bb', 3)).toBe('G');
+    expect(shapeUnderCapo('Gm', 3)).toBe('Em');
+    expect(shapeUnderCapo('G', -2)).toBe('A');
+  });
+  it('finds the capo that makes the most open shapes', () => {
+    expect(bestCapo(['Bb', 'F', 'Gm', 'Eb'])).toEqual({ capo: 3, open: 4 }); // G D Em C
+  });
+  it('gives beginners open triads with a capo', () => {
+    const a = arrange(s.sections, 'beginner');
+    expect(a.capo).toBe(3);
+    expect(a.chords).toEqual(['G', 'D', 'Em', 'C', 'Am']);
+    expect(a.notes.join(' ')).toMatch(/Capo on fret 3/);
+  });
+  it('keeps sevenths for intermediates and everything for experts', () => {
+    expect(arrange(s.sections, 'intermediate').sections[3].chords.join(' ')).toMatch(/m7 .*7sus4 .*maj7/);
+    const e = arrange(s.sections, 'expert');
+    expect(e.capo).toBe(0);
+    expect(e.sections[3].chords).toEqual(['Cm7', 'F7sus4', 'Bbmaj9']);
+  });
+});
