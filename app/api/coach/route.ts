@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { historyConfigured } from '@/lib/server/history-store';
 import { appendChunks, endStream, startStream, validStreamKey } from '@/lib/server/stream-store';
 import { trackRun } from '@/lib/server/runs';
+import { loadOutage, outageSnapshot, saveOutage } from '@/lib/server/outage-store';
 import { z } from 'zod';
 import { runCoach } from '@/lib/agent/coach';
 import { answeredQuestion } from '@/lib/agent/ask';
@@ -123,6 +124,12 @@ export async function POST(req: Request) {
     req.signal.addEventListener('abort', done, { once: true });
   }
 
+  // An outage another instance saw already applies here (bounded wait; skipped without a database).
+  const chain = coachModelChain();
+  await loadOutage(chain);
+  const outageBefore = outageSnapshot(chain);
+  const shareOutage = () => waitUntil(saveOutage(chain, outageBefore));
+
   try {
     let model = '';
     const { result } = await runCoach({
@@ -190,7 +197,10 @@ export async function POST(req: Request) {
         originalMessages: body.messages as UIMessage[],
         sendReasoning: false,
         // Fires on every ending: finish, abort, timeout and the client cancelling the body.
-        onEnd: () => done(),
+        onEnd: () => {
+          done();
+          shareOutage();
+        },
         messageMetadata: ({ part }) => {
           if (part.type === 'finish') return { model, ms: Date.now() - started };
           return undefined;
@@ -198,7 +208,7 @@ export async function POST(req: Request) {
         onError: (error) => {
           metric('coach.request', 1, { outcome: 'error' });
           console.error('[coach] stream error', error);
-          return failureMessage(chainDown(coachModelChain()));
+          return failureMessage(chainDown(chain));
         },
       }), () => (streamId ? run.signal : req.signal).aborted, (reason) => {
         metric('coach.request', 1, { outcome: 'timeout' });

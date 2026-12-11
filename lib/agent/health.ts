@@ -58,6 +58,18 @@ export function recordChainSuccess(ids: string[]) {
   chains.delete(chainKey(ids));
 }
 
+/** The chain's outage state, to share with other server instances. */
+export function chainState(ids: string[]): { failures: number; downUntil: number } | undefined {
+  const c = chains.get(chainKey(ids));
+  return c ? { ...c } : undefined;
+}
+
+/** Take on an outage another instance saw, if it runs later than what this one knows. */
+export function adoptChainState(ids: string[], s: { failures: number; downUntil: number }) {
+  const c = chains.get(chainKey(ids));
+  if (!c || s.downUntil > c.downUntil) chains.set(chainKey(ids), { failures: s.failures, downUntil: s.downUntil });
+}
+
 export function chainDown(ids: string[], now = Date.now()): boolean {
   return (chains.get(chainKey(ids))?.downUntil ?? 0) > now;
 }
