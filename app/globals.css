@@ -1404,6 +1404,56 @@ button:disabled {
   transition: border-color var(--t-fast) var(--ease);
 }
 
+.pieces__title {
+  margin: var(--s-4) 0 var(--s-2);
+  font-family: var(--font-display);
+  font-size: 1rem;
+}
+
+.pieces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s-2);
+}
+
+.piece {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  text-align: left;
+  padding: var(--s-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.piece:hover {
+  border-color: var(--ink-3);
+}
+
+.piece__name {
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.piece__by {
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.piece__style {
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .starter:hover {
   border-color: var(--ink-3);
 }
@@ -3558,45 +3608,142 @@ tspan.acc {
   gap: 2px;
 }
 
-.tabc__bars {
+.tabc__shapes {
   display: flex;
   flex-wrap: wrap;
-  gap: 0;
-  row-gap: var(--s-2);
-  overflow-x: auto;
-  padding-bottom: 2px;
+  gap: var(--s-2);
 }
 
-.tabc__bar {
-  margin: 0;
+.tabc__shape {
   display: grid;
-  justify-items: start;
-  border-radius: 6px;
+  justify-items: center;
+  gap: 2px;
+  padding: 6px 6px 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font-family: var(--font-num);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease);
 }
 
-.tabc__bar.is-loop {
-  background: var(--accent-wash);
+.tabc__shape svg {
+  width: 62px;
+  height: auto;
+}
+
+.tabc__shape:hover {
+  border-color: var(--ink-3);
+}
+
+.tabc__shape:focus-visible,
+.tabc__step:focus-visible,
+.tabc__barno:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tabc__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tabc__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.tabc__step[aria-checked='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tabc__stepno {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--sunk);
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.tabc__step[aria-checked='true'] .tabc__stepno {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.tabc__hint {
+  margin: -4px 0 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.tabc__staff {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.tabc__line svg {
+  display: block;
+  overflow: visible;
+}
+
+.tabc__barnos {
+  display: flex;
 }
 
 .tabc__barno {
   border: 0;
+  border-radius: 4px;
   background: none;
   padding: 0 4px;
-  color: var(--ink-2);
+  min-height: 24px;
+  color: var(--ink-3);
   font-family: var(--font-num);
   font-size: 0.6875rem;
+  text-align: left;
   cursor: pointer;
-  min-height: 20px;
 }
 
-.tabc__bar.is-loop .tabc__barno {
+.tabc__barno:hover {
+  color: var(--ink);
+}
+
+.tabc__barno.is-loop {
   color: var(--accent);
   font-weight: 700;
 }
 
-.tabc__barno:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.tabc__sname {
+  fill: var(--ink-3);
+  font-family: var(--font-num);
+  font-size: 10px;
+}
+
+.tabc__clef {
+  fill: var(--ink);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .tabc__string {
@@ -3609,10 +3756,25 @@ tspan.acc {
   stroke-width: 1;
 }
 
+.tabc__barline--end {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.tabc__loopbg {
+  fill: var(--accent-wash);
+}
+
+.tabc__cursor {
+  fill: var(--accent-wash);
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
 .tabc__chord {
   fill: var(--accent);
   font-family: var(--font-num);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -3623,15 +3785,35 @@ tspan.acc {
 .tabc__fret {
   fill: var(--ink);
   font-family: var(--font-num);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .tabc__finger {
   fill: var(--ink-2);
   font-family: var(--font-num);
-  font-size: 10px;
+  font-size: 10.5px;
   font-style: italic;
+}
+
+.tabc__stem,
+.tabc__beam {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.tabc__beam {
+  stroke-width: 2.5;
+}
+
+.tabc__flag {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+}
+
+.tabc__dot {
+  fill: var(--ink-2);
 }
 
 .tabc__ev {
@@ -3672,6 +3854,37 @@ tspan.acc {
   gap: 6px;
   font-size: 0.8125rem;
   color: var(--ink-2);
+}
+
+.tabc__paste {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--sunk);
+}
+
+.tabc__paste summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.tabc__paste[open] {
+  display: grid;
+}
+
+.tabc__paste textarea {
+  width: 100%;
+  margin: var(--s-2) 0;
+  padding: var(--s-2);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  resize: vertical;
 }
 
 .tabc__text summary {

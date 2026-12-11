@@ -1,6 +1,6 @@
 import { identifyChord, parseChordSymbol } from '../theory/chords';
 import type { Tuning } from '../theory/instruments';
-import { mod12, parseNote, pc } from '../theory/notes';
+import { mod12, parseInterval, parseNote, pc } from '../theory/notes';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 
 /**
@@ -165,7 +165,8 @@ export const FINGER_PATTERNS: Record<string, { name: string; meters: string[]; p
   'flowing-sixteenths': { name: 'Flowing sixteenths', meters: ['4/4'], perBeat: 4, steps: ['p', 'i', 'm', 'a', 'm', 'i', 'm', 'i', 'P', 'i', 'm', 'a', 'm', 'i', 'm', 'i'], level: 'intermediate', how: 'A continuous ripple like a piano left hand. Let every note ring, keep the dynamics even, and lean slightly on each bass note.' },
   'nocturne-broad': { name: 'Broad arpeggio (nocturne)', meters: ['12/8', '4/4'], perBeat: 3, steps: ['p', 'i', 'm', 'a', 'm', 'i', 'P', 'i', 'm', 'a', 'm', 'i'], level: 'advanced', how: 'Wide rolling arpeggios under a singing melody, as in a piano nocturne: bass on each main beat, the fingers sweep up and down. Keep the accompaniment soft so the melody sings over it.' },
   bossa: { name: 'Bossa nova', meters: ['4/4'], perBeat: 2, steps: ['p', '-', 'i+m+a', 'P', '-', 'i+m+a', 'p', 'i+m+a'], level: 'advanced', how: 'Thumb on beats 1 and 3 like a steady bass drum; the fingers pluck the chord together on the syncopations. Light and dry.' },
-  'jazz-comp': { name: 'Jazz chord-melody comp', meters: ['4/4'], perBeat: 1, steps: ['p+i+m+a', '-', 'i+m+a', '-'], level: 'advanced', how: 'Bass and chord together on 1, a lighter chord on 3; leave space. For walking feel, thumb plays a bass note on every beat.' },
+  'jazz-comp': { name: 'Jazz comp (Charleston)', meters: ['4/4'], perBeat: 2, steps: ['p+i+m+a', '-', '-', 'i+m+a', 'P', '-', '-', '-'], level: 'advanced', how: 'Swing the eighths. Bass and chord together on 1, the chord again on the and of 2, then the thumb alone on 3. Keep it short and light: lift the fretting hand just off the strings to stop each chord.' },
+  'jazz-walk': { name: 'Walking bass with stabs', meters: ['4/4'], perBeat: 2, steps: ['p+i+m+a', '-', 'P', 'i+m+a', 'p', '-', 'P', '-'], level: 'expert', how: 'The thumb walks a bass note on every beat while the fingers stab the chord on 1 and the and of 2, like a bassist and a pianist at once. Swing the eighths and keep the bass legato.' },
   block: { name: 'Block chords', meters: ['4/4', '3/4'], perBeat: 1, steps: ['p+i+m+a', 'i+m+a', 'i+m+a', 'i+m+a'], level: 'beginner', how: 'Pluck the bass and three fingers together on each beat: the simplest fingerstyle, and a good first step.' },
 };
 
@@ -180,13 +181,36 @@ function chordStrings(sym: string, tuning: Tuning, voicing?: Voicing | null) {
   const rootPc = pc(c.root);
   const bass = sounded.find((x) => mod12(x.midi) === (c.bass ? pc(c.bass) : rootPc)) ?? sounded[0];
   const above = sounded.filter((x) => x.string > bass.string);
-  const alt = above[0] && above[0].string - bass.string <= 2 ? above[0] : bass;
-  const top = above.slice(-3);
+  // The thumb alternates to the fifth (or the root an octave up) on a nearby string, as fingerpickers do.
+  const near = above.filter((x) => x.string - bass.string <= 2);
+  const fifth = mod12(pc(c.root) + 7);
+  const alt = near.find((x) => mod12(x.midi) === fifth) ?? near.find((x) => mod12(x.midi) === mod12(bass.midi)) ?? near[0] ?? bass;
+  // The fingers take three upper notes that keep the chord's colour: the 3rd and 7th
+  // (or 6th, 9th) before doubled roots, then the higher strings, which carry the tune.
+  const colour = new Map(c.quality.formula.map((t) => [mod12(pc(c.root) + parseInterval(t).semitones), t]));
+  const weight = (x: { midi: number }) => {
+    const t = colour.get(mod12(x.midi));
+    return t === undefined ? 0 : /^b?3$/.test(t) ? 3 : /7$/.test(t) ? 3 : t === '1' ? 0.5 : t === '5' ? 1 : 2;
+  };
+  let top = above.slice(-3);
+  if (above.length > 3) {
+    let best = -Infinity;
+    for (let x = 0; x < above.length; x++)
+      for (let y = x + 1; y < above.length; y++)
+        for (let z = y + 1; z < above.length; z++) {
+          const pick = [above[x], above[y], above[z]];
+          const pcs = new Set(pick.map((q) => mod12(q.midi)));
+          const score = [...pcs].reduce((n, p) => n + weight({ midi: p }), 0) * 10 + pick.reduce((n, q) => n + q.string, 0);
+          if (score > best) {
+            best = score;
+            top = pick;
+          }
+        }
+  }
   while (top.length < 3) top.unshift(top[0] ?? bass);
   return { bass, alt, i: top[0], m: top[1], a: top[2] };
 }
 
-/** Fingerstyle accompaniment: one chord per bar (or per given beats), pattern repeated across it. */
 /**
  * The shape for each chord. Open position uses the standard shapes; up the
  * neck picks four-to-five-string voicings that each sit close to the last, so
@@ -214,10 +238,42 @@ export function chooseShapes(chords: string[], tuning: Tuning, position: 'open' 
   });
 }
 
-export function fingerstyle(chords: Array<{ chord: string; beats?: number }>, patternId: string, tuning: Tuning, meter: [number, number] = [4, 4], position: 'open' | 'neck' = 'open'): Tab & { shapes: Array<{ chord: string; frets: string; position: string }> } {
+/**
+ * Makes the chord list into a phrase a learner can play: for beginners, a chord
+ * lasting under two beats (a passing chord) is folded into the one before it;
+ * a progression shorter than minBars is repeated to fill them.
+ */
+export function phraseChords(chords: Array<{ chord: string; beats?: number }>, beatsPerBar: number, opts: { simplify?: boolean; minBars?: number } = {}): { chords: Array<{ chord: string; beats: number }>; changes: string[] } {
+  const changes: string[] = [];
+  let out = chords.map((c) => ({ chord: c.chord, beats: c.beats ?? beatsPerBar }));
+  if (opts.simplify && out.some((c) => c.beats < 2)) {
+    const merged: typeof out = [];
+    for (const c of out) {
+      const last = merged.at(-1);
+      if (c.beats < 2 && last) last.beats += c.beats;
+      else if (last && last.beats < 2) {
+        last.beats += c.beats;
+        last.chord = c.chord;
+      } else merged.push({ ...c });
+    }
+    out = merged;
+    changes.push('Quick passing chords are left out so each chord lasts at least two beats.');
+  }
+  const total = out.reduce((n, c) => n + c.beats, 0);
+  const min = (opts.minBars ?? 0) * beatsPerBar;
+  if (total > 0 && total < min) {
+    const reps = Math.ceil(min / total);
+    out = Array.from({ length: reps }, () => out.map((c) => ({ ...c }))).flat();
+    changes.push(`The progression is played ${reps} times to make a ${Math.round((total * reps) / beatsPerBar)}-bar phrase.`);
+  }
+  return { chords: out, changes };
+}
+
+export function fingerstyle(chordsIn: Array<{ chord: string; beats?: number }>, patternId: string, tuning: Tuning, meter: [number, number] = [4, 4], position: 'open' | 'neck' = 'open', opts: { simplify?: boolean; minBars?: number; cadence?: boolean } = {}): Tab & { shapes: Array<{ chord: string; frets: string; position: string }>; changes: string[] } {
   const pat = FINGER_PATTERNS[patternId] ?? FINGER_PATTERNS['pima-arpeggio'];
-  const shapes = chooseShapes(chords.map((c) => c.chord), tuning, position);
   const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
+  const { chords, changes } = phraseChords(chordsIn, beatsPerBar, opts);
+  const shapes = chooseShapes(chords.map((c) => c.chord), tuning, position);
   const stepBeats = 1 / pat.perBeat;
   const events: TabEvent[] = [];
   let at = 0;
@@ -240,6 +296,23 @@ export function fingerstyle(chords: Array<{ chord: string; beats?: number }>, pa
     }
     at += len;
   }
+  // End like a player would: the last chord as one held pinch, bass and fingers together.
+  if (opts.cadence && chords.length) {
+    const lastLen = chords.at(-1)!.beats;
+    const start = Math.max(at - lastLen, (Math.ceil(at / beatsPerBar) - 1) * beatsPerBar);
+    const cs = chordStrings(chords.at(-1)!.chord, tuning, shapes.at(-1));
+    if (cs && at - start >= 1) {
+      for (let i = events.length - 1; i >= 0 && events[i].at >= start - 1e-9; i--) events.pop();
+      const pinch = [{ ...cs.bass, finger: 'p' as const }, { ...cs.i, finger: 'i' as const }, { ...cs.m, finger: 'm' as const }, { ...cs.a, finger: 'a' as const }];
+      events.push({ at: start, dur: at - start, notes: pinch.filter((n, idx) => pinch.findIndex((o) => o.string === n.string) === idx), chord: chords.at(-1)!.chord, bar: Math.floor(start / beatsPerBar) });
+    }
+  }
+  // Each note lasts until the next one in its bar, so the rhythm reads (and rings) as played.
+  for (const [k, e] of events.entries()) {
+    const barEnd = (e.bar + 1) * beatsPerBar;
+    const next = events[k + 1]?.at ?? barEnd;
+    e.dur = Math.max(e.dur, Math.min(next, barEnd) - e.at);
+  }
   const seen = new Set<string>();
   const shapeList = chords.flatMap((c, i) => {
     const v = shapes[i];
@@ -249,7 +322,72 @@ export function fingerstyle(chords: Array<{ chord: string; beats?: number }>, pa
     const fretted = v.frets.filter((f): f is number => f !== null && f > 0);
     return [{ chord: parseChordSymbol(c.chord)?.symbol ?? c.chord, frets: v.frets.map((f) => (f === null ? 'x' : f)).join('-'), position: fretted.length && Math.min(...fretted) > 2 ? `fret ${Math.min(...fretted)}` : 'open position' }];
   });
-  return { meter, bars: Math.ceil(at / beatsPerBar), events, maxFret, shapes: shapeList };
+  return { meter, bars: Math.ceil(at / beatsPerBar - 1e-9), events, maxFret, shapes: shapeList, changes };
+}
+
+/**
+ * Makes a pasted tab teachable: the picking finger for each note (thumb on the
+ * three bass strings, i-m-a on the rest, as classical players assign them) and
+ * the chord each bar spells, so the card can name chords and show the shapes.
+ */
+export function teachable(tab: Tab, strings: number): Tab {
+  const chords = barChords(tab);
+  const fingers = ['i', 'm', 'a'] as const;
+  const events = tab.events.map((e) => ({
+    ...e,
+    chord: e.chord ?? (chords[e.bar] || undefined),
+    notes: e.notes.map((n) => ({ ...n, finger: n.finger ?? (n.string < strings - 3 ? ('p' as const) : fingers[Math.min(2, n.string - (strings - 3))]) })),
+  }));
+  return { ...tab, events };
+}
+
+const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+
+/**
+ * What a teacher would say about each bar, as facts: which notes the thumb and
+ * fingers play on which strings, sections of two bars, and the hardest bar and
+ * why. The model teaches from these instead of reading frets off the tab.
+ */
+export function lessonFacts(tab: Tab, names: string[]) {
+  const where = (n: TabNote) => `${PC_NAMES[mod12(n.midi)]} (${names[n.string]} string, ${n.fret === 0 ? 'open' : `fret ${n.fret}`})`;
+  const perBar = Array.from({ length: tab.bars }, (_, b) => {
+    const evs = tab.events.filter((e) => e.bar === b);
+    const all = evs.flatMap((e) => e.notes);
+    const thumb = [...new Set(all.filter((n) => n.finger === 'p').map(where))];
+    const fingers = [...new Set(all.filter((n) => n.finger && n.finger !== 'p').map((n) => `${n.finger} ${where(n)}`))];
+    const top = evs.map((e) => e.notes.reduce((a, n) => (n.midi > a.midi ? n : a), e.notes[0])).filter(Boolean);
+    const fretted = all.filter((n) => n.fret > 0).map((n) => n.fret);
+    const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
+    const perBeat = evs.length / Math.max(1, tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0]);
+    const high = fretted.length ? Math.max(...fretted) : 0;
+    const chord = evs.find((e) => e.chord)?.chord;
+    const inBar = new Set(evs.map((e) => e.chord).filter(Boolean)).size;
+    const prev = tab.events.filter((e) => e.bar === b - 1 && e.chord).at(-1)?.chord;
+    const changes = !!chord && !!prev && prev !== chord;
+    const score = span * 2 + perBeat * 1.5 + (high > 5 ? 2 : 0) + (inBar > 1 ? 2 : 0) + (changes ? 1 : 0);
+    const name = (c?: string) => (c ? parseChordSymbol(c)?.symbol ?? c : '');
+    const why =
+      span >= 3 ? `a stretch from fret ${Math.min(...fretted)} to fret ${high}`
+      : inBar > 1 ? 'two chords inside one bar'
+      : perBeat > 2 ? 'the busiest picking'
+      : high > 5 ? `the hand moves up to fret ${high}`
+      : changes ? `the change from ${name(prev)} to ${name(chord)} on its first beat`
+      : 'keeping the picking even';
+    return {
+      fact: `bar ${b + 1}${chord ? ` (${parseChordSymbol(chord)?.symbol ?? chord})` : ''}: thumb ${thumb.join(', ') || 'rests'}; fingers ${fingers.join(', ') || 'rest'}; tune (top notes) ${[...new Set(top.map((n) => PC_NAMES[mod12(n.midi)]))].join(' ')}`,
+      score,
+      why,
+    };
+  });
+  const size = tab.bars > 8 ? 4 : 2;
+  const sections = Array.from({ length: Math.ceil(tab.bars / size) }, (_, k) => {
+    const from = k * size + 1;
+    const to = Math.min(tab.bars, from + size - 1);
+    const chords = [...new Set(tab.events.filter((e) => e.bar >= from - 1 && e.bar <= to - 1 && e.chord).map((e) => e.chord!))];
+    return `bars ${from}–${to}${chords.length ? `: ${chords.join(', ')}` : ''}`;
+  });
+  const hard = perBar.reduce((a, x, i) => (x.score > perBar[a].score ? i : a), 0);
+  return { bars: tab.bars, sections, perBar: perBar.map((x) => x.fact), hardestBar: perBar.length ? `bar ${hard + 1}: ${perBar[hard].why}` : null };
 }
 
 /** The chord each bar of a tab spells, for describing a pasted tab truthfully. */
@@ -408,13 +546,14 @@ export function readAsciiTab(text: string, tuning: Tuning, beatsPerBar = 4): Tab
       const keys = [...cols.keys()].sort((a, b2) => a - b2);
       if (!keys.length) continue;
       const span = hi - lo;
-      // Snap each column to the nearest eighth note of the bar.
-      const snap = (c: number) => Math.round(((c - lo) / span) * beatsPerBar * 2) / 2;
+      // Snap each column to the nearest eighth of the bar, or sixteenth when the bar is busier than eighths.
+      const grid = keys.length > beatsPerBar * 2 ? 4 : 2;
+      const snap = (c: number) => Math.round(((c - lo) / span) * beatsPerBar * grid) / grid;
       keys.forEach((c, k) => {
         const at = snap(c);
         const next = k + 1 < keys.length ? snap(keys[k + 1]) : beatsPerBar;
         const notes = cols.get(c)!.sort((x, y) => x.string - y.string);
-        events.push({ at: barIndex * beatsPerBar + at, dur: Math.max(0.5, next - at), notes, bar: barIndex });
+        events.push({ at: barIndex * beatsPerBar + at, dur: Math.max(1 / grid, next - at), notes, bar: barIndex });
       });
       barIndex++;
     }

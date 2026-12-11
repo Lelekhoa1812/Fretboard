@@ -29,6 +29,9 @@ const bodySchema = z.object({
 });
 
 const MAX_USER_CHARS = 4000;
+// A pasted tab (several string rows like e|--0--3--|) may be a whole piece.
+const MAX_TAB_CHARS = 16000;
+const isTab = (text: string) => (text.match(/^\s*[A-Ga-g][#b]?\s*[|:][-0-9|xhpbr/\\~ ]{6,}/gm) ?? []).length >= 4;
 const MAX_BODY_BYTES = 96_000;
 // One downscaled photo is allowed on the latest message only, so the cap is higher then.
 const MAX_BODY_BYTES_WITH_IMAGE = 260_000;
@@ -72,8 +75,8 @@ export async function POST(req: Request) {
   if (!imagesAllowed(last.parts)) {
     return Response.json({ error: 'Attach one small photo (JPEG, PNG or WebP).' }, { status: 400 });
   }
-  if (lastText.length > MAX_USER_CHARS) {
-    return Response.json({ error: `Messages are limited to ${MAX_USER_CHARS} characters.` }, { status: 400 });
+  if (lastText.length > (isTab(lastText) ? MAX_TAB_CHARS : MAX_USER_CHARS)) {
+    return Response.json({ error: isTab(lastText) ? `A pasted tab can be up to ${MAX_TAB_CHARS} characters; paste one section at a time.` : `Messages are limited to ${MAX_USER_CHARS} characters.` }, { status: 400 });
   }
 
   // Wait for a slot; the slot is released when the run ends, fails or the client leaves.

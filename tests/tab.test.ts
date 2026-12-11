@@ -102,3 +102,147 @@ describe('compact notes', () => {
     expect(readNotes('Bb4:1 banana')).toMatchObject({ error: expect.stringMatching(/banana/) });
   });
 });
+
+describe('a playable phrase', () => {
+  it('fills short progressions to four bars and ends on a held pinch', async () => {
+    const { fingerstyle } = await import('@/lib/music/tab');
+    const t = fingerstyle([{ chord: 'G' }, { chord: 'C' }], 'pima-arpeggio', g, [4, 4], 'open', { minBars: 4, cadence: true });
+    expect(t.bars).toBe(4);
+    expect(t.changes.join(' ')).toMatch(/2 times/);
+    const last = t.events.at(-1)!;
+    expect(last.bar).toBe(3);
+    expect(last.dur).toBe(4);
+    expect(last.notes.length).toBeGreaterThanOrEqual(3);
+  });
+  it('folds quick passing chords for beginners', async () => {
+    const { phraseChords } = await import('@/lib/music/tab');
+    const r = phraseChords([{ chord: 'D', beats: 1 }, { chord: 'G', beats: 1 }, { chord: 'D', beats: 1 }, { chord: 'A', beats: 1 }], 4, { simplify: true });
+    expect(r.chords.every((c) => c.beats >= 2)).toBe(true);
+    expect(r.chords.reduce((n, c) => n + c.beats, 0)).toBe(4);
+  });
+  it('alternates the thumb to the fifth', () => {
+    const t = fingerstyle([{ chord: 'C' }], 'travis', g);
+    const thumbs = t.events.flatMap((e) => e.notes.filter((n) => n.finger === 'p').map((n) => n.midi % 12));
+    expect(new Set(thumbs)).toEqual(new Set([0, 7])); // C and G
+  });
+});
+
+describe('jazz and rhythm', () => {
+  it('keeps the 3rd and 7th in the fingers of a jazz voicing', async () => {
+    const { fingerstyle } = await import('@/lib/music/tab');
+    const t = fingerstyle(['Am7', 'D7', 'Gmaj7'].map((c) => ({ chord: c })), 'jazz-comp', g, [4, 4], 'neck');
+    for (const [k, root] of [[0, 9], [1, 2], [2, 7]] as const) {
+      const pcs = new Set(t.events.filter((e) => e.bar === k).flatMap((e) => e.notes.map((n) => (n.midi - root + 120) % 12)));
+      expect(pcs.has(3) || pcs.has(4)).toBe(true); // a 3rd
+      expect(pcs.has(10) || pcs.has(11)).toBe(true); // a 7th
+    }
+  });
+  it('lets each note last until the next, so a comp bar adds up to four beats', async () => {
+    const { fingerstyle } = await import('@/lib/music/tab');
+    const t = fingerstyle([{ chord: 'Dm7' }], 'jazz-comp', g, [4, 4], 'neck');
+    const total = t.events.filter((e) => e.bar === 0).reduce((n, e) => n + e.dur, 0);
+    expect(total).toBeCloseTo(4);
+    expect(t.events.map((e) => e.at)).toEqual([0, 1.5, 2]);
+  });
+});
+
+describe('a pasted tab becomes a lesson', () => {
+  const tabText = [
+    'e|-------0-------|-------3-------|',
+    'B|-----1---1-----|-----0---0-----|',
+    'G|---0-------0---|---0-------0---|',
+    'D|-2-------------|---------------|',
+    'A|-3-------------|---------------|',
+    'E|---------------|-3-------------|',
+  ].join('\n');
+  it('marks thumb and fingers and names each bar', async () => {
+    const { readAsciiTab, teachable } = await import('@/lib/music/tab');
+    const raw = readAsciiTab(tabText, g);
+    if ('error' in raw) throw new Error(raw.error);
+    const t = teachable(raw, 6);
+    expect(t.events.every((e) => e.notes.every((n) => (n.string <= 2 ? n.finger === 'p' : ['i', 'm', 'a'].includes(n.finger!))))).toBe(true);
+    expect(t.events[0].chord).toBe('C');
+  });
+  it('reads sixteenths when a bar is busier than eighths', async () => {
+    const { readAsciiTab } = await import('@/lib/music/tab');
+    const busy = ['e|0-0-0-0-0-0-0-0-0-0-|', 'B|--------------------|', 'G|--------------------|', 'D|--------------------|', 'A|--------------------|', 'E|--------------------|'].join('\n');
+    const raw = readAsciiTab(busy, g);
+    if ('error' in raw) throw new Error(raw.error);
+    expect(raw.events.length).toBe(10);
+  });
+  it('show_tab reads a long tab from the user message when pasted is left out', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+    const out: any = await (buildTools(ws).show_tab as any).execute(
+      { title: 'Mine', kind: 'pasted', source: 'user-supplied', level: 'beginner', bpm: 70 },
+      { toolCallId: 't', messages: [{ role: 'user', content: [{ type: 'text', text: `Make this playable:\n${tabText}` }] }] },
+    );
+    expect(out.applied).toBe(true);
+    expect(out.tab.bars).toBe(2);
+    expect(out.tab.events[0].notes.some((n: any) => n.finger === 'p')).toBe(true);
+  });
+});
+
+describe('the copyright gate', () => {
+  const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+  const run = async (x: any) => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    return (buildTools(ws).show_tab as any).execute({ title: 'X', level: 'beginner', bpm: 70, ...x }, { toolCallId: 't', messages: [] });
+  };
+  const chords = [{ chord: 'Am' }, { chord: 'F' }, { chord: 'C' }, { chord: 'G' }];
+  it('turns a melody for a chords-only piece into an accompaniment, even with notes given', async () => {
+    const out = await run({ kind: 'chord-melody', source: 'chords-only', chords, notes: 'A4:1 B4:1 C5:2' });
+    expect(out.applied).toBe(true);
+    expect(out.kind).toBe('fingerstyle');
+    expect(out.notes.join(' ')).toMatch(/licensed sheet music/);
+  });
+  it('asks for the notes of a public-domain melody', async () => {
+    const out = await run({ kind: 'chord-melody', source: 'public-domain', composerDied: 1849, chords });
+    expect(out.error).toMatch(/public domain, so write its melody/);
+  });
+});
+
+describe('lesson facts', () => {
+  it('names the thumb and finger notes per bar and gives a true reason for the hardest bar', async () => {
+    const { readAsciiTab, teachable, lessonFacts } = await import('@/lib/music/tab');
+    const raw = readAsciiTab(['e|-----0-----|-----0-----|', 'B|---1---1---|---1---1---|', 'G|-0-------0-|-2-------2-|', 'D|-----------|-----------|', 'A|-3---------|-0---------|', 'E|-----------|-----------|'].join('\n'), g);
+    if ('error' in raw) throw new Error(raw.error);
+    const f = lessonFacts(teachable(raw, 6), ['E', 'A', 'D', 'G', 'B', 'e']);
+    expect(f.bars).toBe(2);
+    expect(f.perBar[0]).toMatch(/thumb C \(A string, fret 3\)/);
+    expect(f.hardestBar).not.toMatch(/inside/);
+  });
+});
+
+describe('leaked tool markup', () => {
+  it('is removed from the reply', async () => {
+    const { withoutToolMarkup } = await import('@/lib/agent/markup');
+    expect(withoutToolMarkup('Here it is. <arg_key>kind</arg_key><arg_value>chord-melody</arg_value> Play slowly.')).toBe('Here it is. Play slowly.');
+    expect(withoutToolMarkup('Streaming <arg_va')).toBe('Streaming');
+    expect(withoutToolMarkup('Use the <b>card</b>.')).toBe('Use the <b>card</b>.');
+  });
+});
+describe('ordinary replies', () => {
+  it('keep their indentation', async () => {
+    const { withoutToolMarkup } = await import('@/lib/agent/markup');
+    expect(withoutToolMarkup('- one\n  - nested')).toBe('- one\n  - nested');
+  });
+});
+
+describe('the copyright gate, harder cases', () => {
+  const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+  const chords = [{ chord: 'Am' }, { chord: 'F' }, { chord: 'C' }, { chord: 'G' }];
+  const run = async (x: any, userText = 'Teach me this song') => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    return (buildTools(ws).show_tab as any).execute({ title: 'X', level: 'beginner', bpm: 70, chords, notes: 'A4:1 B4:1 C5:2 E5:1 D5:1', ...x }, { toolCallId: 't', messages: [{ role: 'user', content: userText }] });
+  };
+  it('does not take a named composer\'s tune as an exercise or a traditional tune', async () => {
+    expect((await run({ kind: 'melody', source: 'composed-exercise', composer: 'Yiruma' })).kind).toBe('fingerstyle');
+    expect((await run({ kind: 'melody', source: 'traditional', composer: 'Joe Hisaishi' })).kind).toBe('fingerstyle');
+    expect((await run({ kind: 'melody', source: 'traditional', composer: 'Traditional' })).kind).toBe('melody');
+  });
+  it('takes user-supplied notes only when the user gave them', async () => {
+    expect((await run({ kind: 'melody', source: 'user-supplied' })).kind).toBe('fingerstyle');
+    expect((await run({ kind: 'melody', source: 'user-supplied' }, 'My tune: A4 B4 C5 E5 D5')).kind).toBe('melody');
+  });
+});

@@ -28,6 +28,8 @@ import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { SongCard, type SongInput } from './SongCard';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
+import { PIECES } from '@/lib/songs/pieces';
+import { withoutToolMarkup } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
@@ -585,6 +587,18 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                 </li>
               ))}
             </ul>
+            <h3 className="pieces__title" id="pieces-title">Learn a piece</h3>
+            <ul className="pieces" aria-labelledby="pieces-title">
+              {PIECES.map((p) => (
+                <li key={p.title}>
+                  <button className="piece" onClick={() => send(p.ask)}>
+                    <span className="piece__name">{p.title}</span>
+                    <span className="piece__by">{p.by}</span>
+                    <span className="piece__style">{p.style}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : (
           messages.map((m, i) => (
@@ -657,7 +671,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           rows={1}
           placeholder={dictation.listening ? 'Listening…' : 'Ask the coach'}
           value={input}
-          maxLength={4000}
+          maxLength={16000}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -863,7 +877,7 @@ function Message({
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ShapeProse text={p.text} onSend={onSend} interactive={last && !busy} />
+              <ShapeProse text={withoutToolMarkup(p.text)} onSend={onSend} interactive={last && !busy} />
             </div>
           ) : null;
         }

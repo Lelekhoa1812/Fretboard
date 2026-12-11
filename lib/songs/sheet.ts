@@ -55,8 +55,11 @@ function inlineChords(line: string): string[] | null {
   return m.length && /[a-z]{3,}/i.test(line.replace(/\[[^\]]*\]/g, '')) ? m : null;
 }
 
-export function readChordSheet(text: string): ChordSheet {
+export function readChordSheet(input: unknown): ChordSheet {
   const sheet: ChordSheet = { sections: [], chords: [], chordLines: 0, lyricLines: 0 };
+  // Pages can arrive in other shapes from a provider; only text is read.
+  if (typeof input !== 'string') return sheet;
+  const text = input;
   const key = /\bkey(?:\s+of)?\s*[:=-]?\s*([A-G](?:#|b|♯|♭)?m?)\b(?!\w)/i.exec(text);
   if (key) sheet.key = parseChordSymbol(key[1])?.symbol;
   const capo = /\bcapo\s*[:=-]?\s*(?:on\s*)?(?:fret\s*)?(\d{1,2}|no capo|none)/i.exec(text) ?? /(\d{1,2})(?:st|nd|rd|th)\s+fret\s+capo/i.exec(text);

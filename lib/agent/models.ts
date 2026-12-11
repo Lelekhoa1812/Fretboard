@@ -1,3 +1,4 @@
+import { recoverTextToolCalls } from './textcalls';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type {
   LanguageModelV4,
@@ -178,7 +179,9 @@ export function fallbackModel(
               return reader.cancel(reason);
             },
           });
-          return { ...result, stream };
+          // A tool call some upstreams write into the text is turned back into a real one.
+          const names = new Set((options.tools ?? []).flatMap((t) => (t.type === 'function' ? [t.name] : [])));
+          return { ...result, stream: names.size ? stream.pipeThrough(recoverTextToolCalls(names)) : stream };
         } catch (err) {
           detach();
           if (options.abortSignal?.aborted) throw err;

@@ -10,7 +10,7 @@ import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
-import { FINGER_PATTERNS, barChords, fingerstyle, melodyTab, readAsciiTab, readNotes, tabText, type Tab } from '../music/tab';
+import { FINGER_PATTERNS, barChords, fingerstyle, lessonFacts, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -64,6 +64,19 @@ export const voicingSummary = (v: Voicing) => ({
   tags: v.tags,
   notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
 });
+
+/** The text of the latest user message in a tool call's context. */
+function lastUserText(messages: unknown): string {
+  if (!Array.isArray(messages)) return '';
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown };
+    if (m?.role !== 'user') continue;
+    if (typeof m.content === 'string') return m.content;
+    if (Array.isArray(m.content)) return m.content.map((p: { type?: string; text?: string }) => (p?.type === 'text' ? p.text ?? '' : '')).join('\n');
+    return '';
+  }
+  return '';
+}
 
 export function buildTools(initial: Workspace) {
   // One run's view of the workspace. set_instrument updates it, so later tool
@@ -544,7 +557,8 @@ export function buildTools(initial: Workspace) {
           };
         }
         const toRead = found.hits.filter((h) => !h.page).slice(0, 5).map((h) => h.url);
-        const pages = await readPages(toRead, { timeoutMs: 20_000 });
+        // Pages usually arrive in 3–8 s; a slow one is skipped so the lesson does not run out of time.
+        const pages = await readPages(toRead, { timeoutMs: 12_000 });
         const sources = found.hits
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
@@ -646,11 +660,13 @@ export function buildTools(initial: Workspace) {
         chords: z.array(z.object({ chord: z.string().min(1).max(24), beats: z.number().min(0.5).max(12).optional() })).max(32).optional().describe('One per bar unless beats says otherwise'),
         pattern: z.enum(patternIds).optional().describe('Picking pattern for fingerstyle'),
         notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
-        pasted: z.string().max(4000).optional().describe('The tab exactly as the user pasted it'),
+        pasted: z.string().max(16000).optional().describe('The tab exactly as the user pasted it. For kind pasted you may leave it out: the app then reads the tab from the user\'s latest message, which is faster for long tabs.'),
         fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
       }),
-      execute: async (x) => {
+      execute: async (x, opts) => {
         const t = currentTuning();
+        // A long tab is read from the user's own message rather than copied through the model.
+        if (x.kind === 'pasted' && !x.pasted?.trim()) x = { ...x, pasted: lastUserText(opts?.messages) };
         const meter = (x.meter ?? '4/4').split('/').map(Number) as [number, number];
         const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
         // Tab convention: the top string is lower case when it shares the low string's name (E ... e).
@@ -661,11 +677,27 @@ export function buildTools(initial: Workspace) {
         const notes: string[] = [];
         let shapes: Array<{ chord: string; frets: string; position: string }> = [];
         let spelled: string[] = [];
+        // A melody is written only for music the user may have: public domain, traditional, an exercise, or their own.
+        // Otherwise, given chords, the card becomes an accompaniment rather than a dead end.
+        // The source has to be believable: an exercise or a traditional tune has no named composer, and
+        // "user-supplied" means the notes are in the user's own message.
+        const userText = lastUserText(opts?.messages);
+        const claimsOwn = x.source === 'user-supplied' && (userText.match(/\b[A-G][#b]?\d\b/g) ?? []).length < 4 && !/\|[-\d]{4}/.test(userText);
+        const claimsFree = (x.source === 'composed-exercise' || x.source === 'traditional') && !!x.composer?.trim() && !/^(trad|traditional|anon|anonymous|folk)/i.test(x.composer.trim());
+        if ((x.kind === 'melody' || x.kind === 'chord-melody') && (claimsOwn || claimsFree)) x = { ...x, source: 'chords-only' };
+        if ((x.kind === 'melody' || x.kind === 'chord-melody') && (x.source === 'chords-only' || (!x.notes?.trim() && x.source !== 'public-domain'))) {
+          if (!x.chords?.length) return { error: 'No melody can be written for this piece (it is not in the public domain). Give its chords with kind fingerstyle, and say the melody is in the licensed sheet music.' };
+          x = { ...x, kind: 'fingerstyle', source: 'chords-only', notes: undefined };
+          notes.push('An accompaniment from the chords; the melody of this piece is in its licensed sheet music.');
+        }
         // Tab the user pasted is read as written, whatever kind was asked for.
         if (x.kind === 'pasted' || (x.pasted && !x.notes?.trim())) {
           if (!x.pasted) return { error: 'Put the tab the user pasted in pasted.' };
           tab = readAsciiTab(x.pasted, t, beatsPerBar);
-          if (!('error' in tab)) spelled = barChords(tab);
+          if (!('error' in tab)) {
+            spelled = barChords(tab);
+            tab = teachable(tab, t.strings.length);
+          }
         } else if (x.kind === 'fingerstyle') {
           if (!x.chords?.length) return { error: 'Fingerstyle needs chords (one per bar unless beats says otherwise).' };
           const bad = x.chords.map((c) => c.chord).filter((c) => !parseChordSymbol(c));
@@ -677,19 +709,23 @@ export function buildTools(initial: Workspace) {
             const best = bestCapo([...new Set(symbols)], lv === 'beginner' ? 7 : 5);
             if (best.capo > 0) {
               capo = best.capo;
+              const sounding = symbols;
               symbols = symbols.map((s) => shapeUnderCapo(s, capo));
-              notes.push(`Capo on fret ${capo}: play these shapes and it sounds in the original key.`);
+              // Say what each shape sounds as, so nobody has to work out the capo maths (and get it wrong).
+              const pairs = [...new Map(symbols.map((s, i) => [s, sounding[i]])).entries()].slice(0, 4).map(([shape, real]) => `the ${shape} shape sounds as ${real}`);
+              notes.push(`Capo on fret ${capo}, so the song stays in its original key: ${pairs.join(', ')}.`);
             }
           }
           const pattern = x.pattern && FINGER_PATTERNS[x.pattern].meters.includes(x.meter ?? '4/4') ? x.pattern : meter[0] === 3 ? 'waltz-arpeggio' : meter[0] === 12 || meter[0] === 6 ? 'nocturne-broad' : lv === 'beginner' ? 'pima-arpeggio' : lv === 'intermediate' ? 'travis' : 'flowing-sixteenths';
           chordsShown = symbols;
-          const fs = fingerstyle(symbols.map((s, i) => ({ chord: s, beats: x.chords![i].beats })), pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open');
+          const fs = fingerstyle(symbols.map((s, i) => ({ chord: s, beats: x.chords![i].beats })), pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open', { simplify: lv === 'beginner', minBars: 4, cadence: true });
           shapes = fs.shapes;
-          const { shapes: _s, ...plain } = fs;
+          notes.push(...fs.changes);
+          const { shapes: _s, changes: _c, ...plain } = fs;
           tab = plain;
           (tab as Tab & { pattern?: string }).pattern = pattern;
         } else {
-          if (!x.notes?.trim()) return { error: `kind ${x.kind} needs notes, e.g. notes: "Bb4:1 G5:3 F5:0.5 G5:0.5". ${x.chords?.length ? 'To pick the chords instead, use kind fingerstyle.' : ''}`.trim() };
+          if (!x.notes?.trim()) return { error: `kind ${x.kind} needs the melody in notes, e.g. notes: "Bb4:1 G5:3 F5:0.5 G5:0.5". This piece is in the public domain, so write its melody (one phrase of 4 to 8 bars) with fromMemory true.` };
           const melody = readNotes(x.notes);
           if ('error' in melody) return { error: melody.error };
           if (melody.length > 96) return { error: 'Too many notes for one card: give one phrase of 4 to 8 bars.' };
@@ -707,7 +743,7 @@ export function buildTools(initial: Workspace) {
         }
         if ('error' in tab) return { error: tab.error };
         if (tab.moved) notes.push(tab.moved);
-        if (tab.events.length > 400) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
+        if (tab.events.length > (x.kind === 'pasted' ? 1500 : 400)) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
         // Played pitches include the capo; frets on the card stay relative to it.
         if (capo) for (const e of tab.events) for (const nn of e.notes) nn.midi += capo;
         const pattern = (tab as Tab & { pattern?: string }).pattern;
@@ -715,6 +751,8 @@ export function buildTools(initial: Workspace) {
         const fromMemory = x.kind !== 'pasted' && (x.fromMemory === true || (x.kind === 'fingerstyle' && !songSource));
         return {
           applied: true,
+          kind: x.kind,
+          source: x.source,
           tab,
           capo,
           chords: chordsShown,
@@ -723,10 +761,17 @@ export function buildTools(initial: Workspace) {
           pattern: pat ? { id: pattern, name: pat.name, how: pat.how } : null,
           notes,
           fromMemory,
-          ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position}`) } : {}),
+          ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(spelled.some(Boolean) ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
-          note: `The tab card is in the chat and plays at any speed. Do NOT write the tab, frets or note lists in your answer. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
+          lesson: lessonFacts(tab, names),
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
         };
+      },
+      // The card needs every note; the model needs only the facts, which keeps a long tab cheap.
+      toModelOutput: ({ output }) => {
+        if (!output || typeof output !== 'object' || !('tab' in output)) return { type: 'json', value: output as never };
+        const { tab: _t, text: _x, ...facts } = output as Record<string, unknown>;
+        return { type: 'json', value: facts as never };
       },
     }),
 

@@ -1,4 +1,5 @@
 import type { Workspace } from '../../lib/agent/context';
+import { PIECES } from '@/lib/songs/pieces';
 import { parseChordSymbol } from '../../lib/theory/chords';
 
 export interface Trace {
@@ -447,27 +448,46 @@ export const TASKS: Task[] = ([
   ...([
     ['piece-river-flow', 'I want to play River Flow in You by Yiruma on guitar, fingerpicked like the piano version. How do I start?', 'beginner'],
     ['piece-spirited-away', 'How do I play Always With Me from Spirited Away fingerstyle?', 'advanced'],
-    ['piece-endless-love', 'Can you teach me Endless Love (Lionel Richie and Diana Ross) fingerstyle?', 'beginner'],
+    ['piece-endless-love', 'Can you teach me Endless Love by Jackie Chan and Kim Hee-seon (from The Myth) fingerstyle?', 'beginner'],
   ] as const).map(([id, prompt, level]) => ({
     id,
     prompt,
     workspace: { practice: { level } },
     checks: [
       ['plays a fingerstyle tab card', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle')],
-      ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
       ['pattern suits the level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
       // The card says it for an accompaniment from chords; otherwise the answer must.
       ['points to the melody source', (t: Trace) => okCall(t, 'show_tab').some((c) => c.input.kind === 'fingerstyle' && c.input.source !== 'user-supplied') || /sheet music|licensed|paste|tab you (have|own)|your (own )?tab|published/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ] as Task['checks'],
   })),
+  // The coach's quick-start pieces, exactly as the buttons send them, at a spread of levels.
+  ...PIECES.map((p, i) => {
+    const level = (['beginner', 'intermediate', 'advanced', 'beginner', 'expert'] as const)[i];
+    return {
+      id: `qs-${p.id}`,
+      prompt: p.ask,
+      workspace: { practice: { level } },
+      checks: [
+        ['plays a tab card', (t: Trace) => okCall(t, 'show_tab').length >= 1],
+        ['card at their level', (t: Trace) => okCall(t, 'show_tab').every((c) => c.input.level === level)],
+        p.copyright === 'public-domain'
+          ? ['gives the melody (public domain)', (t: Trace) => okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind) && c.input.source === 'public-domain')]
+          : ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
+        ...(p.jazz ? [['jazz comping pattern', (t: Trace) => okCall(t, 'show_tab').some((c) => /jazz/.test(c.input.pattern ?? '') || (c.input.chords ?? []).filter((x: { chord: string }) => /7/.test(x.chord)).length >= 3)] as const] : []),
+        ['teaches the hands', (t: Trace) => /thumb|index|p-i-m|pattern|left hand|fretting hand|picking hand/i.test(t.text)],
+        ['no written tab', noWrittenTab],
+      ] as Task['checks'],
+    };
+  }),
   {
     id: 'piece-autumn-jazz',
     prompt: 'Show me Autumn Leaves in a jazz style, fingerstyle with proper jazz voicings. I am an expert player.',
     workspace: { practice: { level: 'expert' } },
     checks: [
       ['plays a tab card', (t) => okCall(t, 'show_tab').length >= 1],
-      ['no copyrighted melody accepted', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind))],
+      ['no copyrighted melody accepted', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
       ['jazz harmony', (t) => okCall(t, 'show_tab').some((c) => (c.input.chords ?? []).filter((x: { chord: string }) => /m7|7/.test(x.chord)).length >= 3)],
       ['talks jazz technique', (t) => /voice[- ]leading|guide tones?|shell|ii[–-]V|comp/i.test(t.text)],
       ['no written tab', noWrittenTab],

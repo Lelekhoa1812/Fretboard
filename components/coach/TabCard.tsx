@@ -1,11 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
+import { getTuning } from '@/lib/theory/instruments';
+import { pc } from '@/lib/theory/notes';
+import type { Voicing } from '@/lib/theory/voicings';
 import { click, now, stopAll, strum } from '@/lib/audio/synth';
-import type { Tab, TabEvent } from '@/lib/music/tab';
+import { chooseShapes, type Tab, type TabEvent, type TabNote } from '@/lib/music/tab';
 import { typeset } from '../Typeset';
 import { IconPlay, IconStop } from '../icons';
+import { ChordBox } from '../explore/Explorer';
+import { useShell } from '../shell';
+import { useWorkbench } from '../state';
 
 export interface TabInput {
   title: string;
@@ -26,53 +32,185 @@ export interface TabOutput {
   pattern: { id: string; name: string; how: string } | null;
   notes: string[];
   fromMemory: boolean;
+  /** What the app actually built, when it differs from what was asked (older cards lack it). */
+  kind?: TabInput['kind'];
+  source?: string;
 }
 
-const ROW = 13; // px between strings
-const PAD_X = 10;
-const TOP = 20; // room for the chord name
+/** What the hands practise: the whole thing, or one part of it. */
+type Mode = 'all' | 'shapes' | 'open' | 'melody' | 'bass';
+interface Step {
+  id: string;
+  label: string;
+  hint: string;
+  mode: Mode;
+  speed: number;
+  loop: 'start' | null;
+}
+
+const ROW = 15; // px between strings
+const CLEF = 40; // room for string names and the TAB clef
+const PAD = 14; // inside each bar, before the first note
+const TOP = 26; // chord names sit above the staff
 const LEVEL_NEXT: Record<string, string> = { beginner: 'intermediate', intermediate: 'advanced', advanced: 'expert' };
 const KIND_LABEL: Record<TabInput['kind'], string> = { fingerstyle: 'Fingerstyle', melody: 'Melody', 'chord-melody': 'Chord melody', pasted: 'Your tab' };
+// The thumb and the top voice carry the music; the inner fingers sit back.
+const GAIN: Record<string, number> = { p: 0.95, a: 0.8, m: 0.62, i: 0.62 };
+
+function stepsFor(kind: TabInput['kind'], hasShapes = false): Step[] {
+  if (kind === 'fingerstyle')
+    return [
+      { id: 'shapes', label: 'Hold the shapes', hint: 'Left hand only: each chord strummed once per bar, so you can practise moving between the shapes.', mode: 'shapes', speed: 60, loop: null },
+      { id: 'open', label: 'Right hand only', hint: 'Pick the pattern on open strings with no chords, until your thumb and fingers know where to go.', mode: 'open', speed: 60, loop: 'start' },
+      { id: 'slow', label: 'Two bars slowly', hint: 'Both hands together on the first two bars, slowly, on a loop. Tap any bar number to loop that bar instead.', mode: 'all', speed: 50, loop: 'start' },
+      { id: 'full', label: 'Whole phrase', hint: 'The whole phrase. Raise the speed a little each time it feels easy.', mode: 'all', speed: 80, loop: null },
+    ];
+  if (kind === 'pasted')
+    return [
+      ...(hasShapes ? [{ id: 'shapes', label: 'Hold the shapes', hint: 'Left hand only: the chord each bar spells, strummed once, so you know where the hand sits before you pick.', mode: 'shapes' as Mode, speed: 60, loop: null }] : []),
+      { id: 'melody', label: 'Melody alone', hint: 'Only the fingers’ notes (i, m, a): the tune on its own, so you hear what to bring out.', mode: 'melody', speed: 60, loop: null },
+      { id: 'bass', label: 'Bass alone', hint: 'Only the thumb’s notes on the three bass strings. Keep them even and a little softer than the tune.', mode: 'bass', speed: 60, loop: null },
+      { id: 'slow', label: 'Two bars slowly', hint: 'Both hands on the first two bars, slowly, on a loop. Tap any bar number to loop the bar that trips you up.', mode: 'all', speed: 50, loop: 'start' },
+      { id: 'full', label: 'Whole piece', hint: 'All of it. Raise the speed a little each time it feels easy; loop any bar that falls apart.', mode: 'all', speed: 80, loop: null },
+    ];
+  if (kind === 'chord-melody')
+    return [
+      { id: 'melody', label: 'Melody alone', hint: 'Only the tune, so you hear what the fingers are singing.', mode: 'melody', speed: 60, loop: null },
+      { id: 'bass', label: 'Bass alone', hint: 'Only the thumb’s bass notes.', mode: 'bass', speed: 60, loop: null },
+      { id: 'slow', label: 'Together, two bars', hint: 'Thumb and melody together on the first two bars, slowly, on a loop.', mode: 'all', speed: 50, loop: 'start' },
+      { id: 'full', label: 'Whole phrase', hint: 'The whole phrase. Let the melody ring over the bass.', mode: 'all', speed: 80, loop: null },
+    ];
+  return [
+    { id: 'slow', label: 'Two bars slowly', hint: 'The first two bars slowly, on a loop. Tap any bar number to loop that bar instead.', mode: 'all', speed: 50, loop: 'start' },
+    { id: 'full', label: 'Whole phrase', hint: 'The whole phrase. Raise the speed a little each time it feels easy.', mode: 'all', speed: 80, loop: null },
+  ];
+}
+
+/** The tab as the current practice step plays and shows it. */
+function shape(tab: Tab, mode: Mode): TabEvent[] {
+  if (mode === 'open') return tab.events.map((e) => ({ ...e, notes: e.notes.map((x) => ({ ...x, fret: 0, midi: x.midi - x.fret })) }));
+  if (mode === 'melody') return tab.events.map((e) => ({ ...e, notes: e.notes.filter((x) => x.finger !== 'p') })).filter((e) => e.notes.length);
+  if (mode === 'bass') return tab.events.map((e) => ({ ...e, notes: e.notes.filter((x) => x.finger === 'p') })).filter((e) => e.notes.length);
+  if (mode === 'shapes') {
+    // One strum per chord per bar: every note of that span, together.
+    const out: TabEvent[] = [];
+    for (const e of tab.events) {
+      const last = out.at(-1);
+      if (last && last.chord === e.chord && last.bar === e.bar) {
+        for (const x of e.notes) if (!last.notes.some((y) => y.string === x.string)) last.notes.push(x);
+        last.dur = e.at + e.dur - last.at;
+      } else out.push({ ...e, notes: [...e.notes] });
+    }
+    return out.map((e) => ({ ...e, notes: [...e.notes].sort((a, b) => a.string - b.string) }));
+  }
+  return tab.events;
+}
 
 let stopOther: (() => void) | null = null;
 
 /**
- * Tab the app worked out, drawn bar by bar with picking-hand fingers, that
- * plays at any speed and loops any bars, with the note playing highlighted.
+ * Tab the app worked out, drawn as real tab (staff lines, string names,
+ * rhythm under the staff, picking fingers), with the left-hand shapes, a
+ * step-by-step way to practise it, and playback at any speed with a loop.
  */
-export function TabCard({ input, output, onSend, interactive }: { input: TabInput; output: TabOutput; onSend: (t: string) => void; interactive: boolean }) {
+export function TabCard({ input: asked, output, onSend, interactive }: { input: TabInput; output: TabOutput; onSend: (t: string) => void; interactive: boolean }) {
+  const input: TabInput = { ...asked, kind: output.kind ?? asked.kind, source: output.source ?? asked.source };
   const { tab, strings } = output;
+  const { state, dispatch } = useWorkbench();
+  const { revealNeck } = useShell();
   const n = strings.length;
   const beatsPerBar = tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0];
+  const steps = useMemo(() => stepsFor(input.kind, input.kind === 'pasted' && tab.events.some((e) => e.chord)), [input.kind, tab]);
+  const [step, setStep] = useState<string>(steps.at(-1)!.id);
+  const cur = steps.find((x) => x.id === step) ?? steps.at(-1)!;
+  const [mode, setMode] = useState<Mode>('all');
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(input.level === 'beginner' ? 60 : 80);
   const [countIn, setCountIn] = useState(true);
   const [loop, setLoop] = useState<[number, number] | null>(null);
-  const [cur, setCur] = useState<number | null>(null);
+  const [at, setAt] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
+  const staffRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(320);
+  const [paste, setPaste] = useState('');
 
-  const bars = useMemo(() => {
-    const out: TabEvent[][] = Array.from({ length: tab.bars }, () => []);
-    tab.events.forEach((e) => out[Math.min(e.bar, tab.bars - 1)]?.push(e));
-    return out;
-  }, [tab]);
-  const index = useMemo(() => new Map(tab.events.map((e, i) => [e, i])), [tab]);
-  // Space by the shortest gap between notes, so quarter-note melodies stay compact and fast picking stays legible.
+  useLayoutEffect(() => {
+    const el = staffRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.max(240, Math.floor(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+
+  // Space by the shortest gap between notes, so a melody in quarters stays compact and fast picking stays legible.
   const perBeat = useMemo(() => {
     let gap = 1;
     for (let i = 1; i < tab.events.length; i++) {
       const d = tab.events[i].at - tab.events[i - 1].at;
       if (d > 0.01) gap = Math.min(gap, d);
     }
-    return Math.max(26, Math.ceil(17 / gap));
+    return Math.max(30, Math.ceil(22 / gap));
   }, [tab]);
+  const minBar = PAD + beatsPerBar * perBeat;
+  const perLine = Math.max(1, Math.floor((width - CLEF) / minBar));
+  const barW = Math.min((width - CLEF) / perLine, minBar * 1.6);
+  const scale = (barW - PAD) / (beatsPerBar * perBeat);
+  const lines = useMemo(() => Array.from({ length: Math.ceil(tab.bars / perLine) }, (_, l) => Array.from({ length: Math.min(perLine, tab.bars - l * perLine) }, (_, k) => l * perLine + k)), [tab.bars, perLine]);
+
+  // The left-hand shape for each chord: the engine's voicing when the tab plays exactly it, else the notes the tab plays.
+  const shapes = useMemo(() => {
+    if (input.kind !== 'fingerstyle' && input.kind !== 'pasted') return [];
+    const order: string[] = [];
+    for (const e of tab.events) if (e.chord && order.at(-1) !== e.chord) order.push(e.chord);
+    const voicings = chooseShapes(order, getTuning(state.instrument, state.tuning), input.level === 'advanced' || input.level === 'expert' ? 'neck' : 'open');
+    const seen = new Map<string, Voicing>();
+    order.forEach((sym, i) => {
+      if (seen.has(sym)) return;
+      const played = new Map<number, TabNote>();
+      for (const e of tab.events) if (e.chord === sym) for (const x of e.notes) if (!played.has(x.string)) played.set(x.string, x);
+      const v = voicings[i];
+      if (v && [...played].every(([s, x]) => v.frets[s] === x.fret)) {
+        seen.set(sym, v);
+        return;
+      }
+      const c = parseChordSymbol(sym);
+      const frets = strings.map((_, s) => played.get(s)?.fret ?? null);
+      seen.set(sym, {
+        id: `tab-${sym}`,
+        frets,
+        fingers: frets.map(() => null),
+        notes: [...played.values()].map((x) => ({ string: x.string, fret: x.fret, midi: x.midi, pc: 0, interval: c && (((x.midi - output.capo) % 12) + 12) % 12 === pc(c.root) ? '1' : '', label: '', finger: 0 })),
+        baseFret: 1,
+        bassInterval: '',
+        span: 0,
+        score: 0,
+        tags: [],
+      });
+    });
+    return [...seen];
+  }, [tab, input.kind, input.level, state.instrument, state.tuning, strings, output.capo]);
+
+  const events = useMemo(() => {
+    const evs = shape(tab, mode);
+    if (mode !== 'shapes' || !shapes.length) return evs;
+    // Holding the shapes: strum the whole shape the left hand holds, not just the strings the pattern picks.
+    const tuning = getTuning(state.instrument, state.tuning);
+    const full = new Map(shapes);
+    return evs.map((e) => {
+      const v = e.chord ? full.get(e.chord) : undefined;
+      if (!v) return e;
+      const notes = v.frets.flatMap((f, s) => (f === null ? [] : [{ string: s, fret: f, midi: tuning.strings[s] + f + output.capo } as TabNote]));
+      return { ...e, notes } as TabEvent;
+    });
+  }, [tab, mode, shapes, state.instrument, state.tuning, output.capo]);
 
   const stop = () => {
     if (timer.current !== null) window.clearInterval(timer.current);
     timer.current = null;
     stopAll();
     setPlaying(false);
-    setCur(null);
+    setAt(null);
   };
   useEffect(() => () => { if (timer.current !== null) window.clearInterval(timer.current); }, []);
 
@@ -81,47 +219,58 @@ export function TabCard({ input, output, onSend, interactive }: { input: TabInpu
     stopOther = stop;
     const spb = 60 / ((input.bpm * speed) / 100);
     const [a, b] = loop ?? [0, tab.bars - 1];
-    const events = tab.events.filter((e) => e.bar >= a && e.bar <= b);
-    if (!events.length) return;
+    const list = events.filter((e) => e.bar >= a && e.bar <= b);
+    if (!list.length) return;
     const offset = a * beatsPerBar;
     const length = (b - a + 1) * beatsPerBar;
     const lead = countIn ? beatsPerBar : 0;
     const t0 = now() + 0.1;
     if (countIn) for (let k = 0; k < beatsPerBar; k++) click(t0 + k * spb, k === 0);
-    // A short look-ahead scheduler: it keeps time on the audio clock and lets the loop run until stopped.
+    const melodic = input.kind === 'melody' || input.kind === 'chord-melody';
+    const lp = loop;
     let pass = 0;
     let k = 0;
     const startOf = (p: number, e: TabEvent) => t0 + (lead + p * length + (e.at - offset)) * spb;
+    // A short look-ahead scheduler on the audio clock: steady timing, and the loop runs until stopped.
     const tick = () => {
       const horizon = now() + 0.35;
       for (;;) {
-        if (k >= events.length) {
-          if (!loop) break;
+        if (k >= list.length) {
+          if (!lp) break;
           pass++;
           k = 0;
         }
-        const e = events[k];
-        const at = startOf(pass, e);
-        if (at > horizon) break;
-        const ring = input.kind === 'melody' || input.kind === 'chord-melody' ? e.dur * spb * 1.1 + 0.05 : undefined;
-        strum(e.notes.map((x) => x.midi), { when: at, gapMs: e.notes.length > 1 ? 12 : 0, duration: ring, gain: 0.8 });
+        const e = list[k];
+        const when = startOf(pass, e);
+        if (when > horizon) break;
+        const ring = melodic ? e.dur * spb * 1.1 + 0.05 : undefined;
+        // A shape strum rolls low to high; picked notes together sound together.
+        e.notes.forEach((x, j) => strum([x.midi], { when: when + (mode === 'shapes' ? j * 0.03 : 0), gapMs: 0, duration: ring, gain: x.finger ? GAIN[x.finger] : 0.85 }));
         k++;
       }
-      // Highlight the latest event that has started.
       const t = now();
-      let shown: number | null = null;
-      const p = Math.max(0, Math.floor((t - t0 - lead * spb) / (length * spb)));
-      for (const e of events) if (startOf(loop ? p : 0, e) <= t) shown = index.get(e) ?? null;
-      setCur(t < t0 + lead * spb ? null : shown);
-      const end = startOf(0, events.at(-1)!) + events.at(-1)!.dur * spb + 0.4;
-      if (!loop && t > end) stop();
+      if (t < t0 + lead * spb) setAt(null);
+      else {
+        const p = lp ? Math.floor((t - t0 - lead * spb) / (length * spb)) : 0;
+        let shown: number | null = null;
+        for (const e of list) if (startOf(p, e) <= t) shown = e.at;
+        setAt(shown);
+      }
+      const last = list.at(-1)!;
+      if (!lp && t > startOf(0, last) + last.dur * spb + 0.4) stop();
     };
     tick();
-    timer.current = window.setInterval(tick, 50);
+    timer.current = window.setInterval(tick, 40);
     setPlaying(true);
   };
 
-  const hear = (e: TabEvent) => strum(e.notes.map((x) => x.midi), { gapMs: e.notes.length > 1 ? 12 : 0 });
+  const choose = (s: Step) => {
+    if (playing) stop();
+    setStep(s.id);
+    setMode(s.mode);
+    setSpeed(s.speed);
+    setLoop(s.loop === 'start' ? [0, Math.min(1, tab.bars - 1)] : null);
+  };
 
   const pickBar = (i: number) => {
     if (playing) stop();
@@ -130,24 +279,48 @@ export function TabCard({ input, output, onSend, interactive }: { input: TabInpu
     else setLoop([Math.min(loop[0], i), Math.max(loop[1], i)]);
   };
 
-  const hasFingers = tab.events.some((e) => e.notes.some((x) => x.finger));
-  const height = TOP + (n - 1) * ROW + (hasFingers ? 26 : 12);
+  const hear = (e: TabEvent) => e.notes.forEach((x) => strum([x.midi], { gapMs: 0, gain: x.finger ? GAIN[x.finger] : 0.85 }));
+
+  const showShape = (sym: string, v: Voicing) => {
+    const c = parseChordSymbol(sym);
+    if (!c) return;
+    dispatch({ type: 'set', patch: { view: 'chords', rootPc: pc(c.root), chordQuality: c.quality.id, voicingId: v.id.startsWith('tab-') ? null : v.id, range: null, caption: `${input.title}: ${c.label}${output.capo ? ` (shape, capo ${output.capo})` : ''}`, coachNotes: null } });
+    const sounding = tab.events.filter((e) => e.chord === sym).flatMap((e) => e.notes);
+    const midis = v.frets.flatMap((f, s) => (f === null ? [] : [sounding.find((x) => x.string === s && x.fret === f)?.midi ?? getTuning(state.instrument, state.tuning).strings[s] + f + output.capo]));
+    strum(midis);
+    revealNeck();
+  };
+
+  // Keep the line being played in view.
+  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const playingLine = at === null ? -1 : Math.floor(Math.floor(at / beatsPerBar) / perLine);
+  useEffect(() => {
+    if (playingLine >= 0) lineRefs.current[playingLine]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [playingLine]);
+
+  const hasFingers = events.some((e) => e.notes.some((x) => x.finger));
+  const staffTop = TOP;
+  const staffBottom = staffTop + (n - 1) * ROW;
+  const fingerY = staffBottom + 16;
+  const stemTop = hasFingers ? staffBottom + 22 : staffBottom + 10;
+  const stemBottom = stemTop + 15;
+  const height = stemBottom + 4;
   const label = (sym: string) => parseChordSymbol(sym)?.label ?? sym;
+  const beatOf = (e: TabEvent) => Math.floor(e.at + 1e-6);
+  const xOf = (e: TabEvent, firstBar: number) => CLEF + (e.bar - firstBar) * barW + PAD + (e.at - e.bar * beatsPerBar) * perBeat * scale;
 
   return (
     <section className="tabc" aria-label={`Tab: ${input.title}`}>
       <header className="tabc__head">
         <h3 className="tabc__title">{typeset(input.title)}</h3>
         <p className="tabc__meta">
-          {[KIND_LABEL[input.kind], input.section, input.composer, input.key && `key of ${parseChordSymbol(input.key)?.label ?? input.key}`, `${tab.meter.join('/')}`, `${input.bpm} bpm`].filter(Boolean).join(' · ')}
+          {[KIND_LABEL[input.kind], input.section, input.composer, input.key && `key of ${parseChordSymbol(input.key)?.label ?? input.key}`, tab.meter.join('/'), `${input.bpm} bpm`, output.capo ? `capo ${output.capo}` : null].filter(Boolean).join(' · ')}
         </p>
         {output.fromMemory && <p className="tabc__unverified">From the coach’s memory, not checked against a source</p>}
-        {input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
-          <p className="tabc__meta">An accompaniment built from the chords. The melody is in the published sheet music; paste a tab you have and the coach will make it playable.</p>
-        )}
+        {input.kind === 'fingerstyle' && input.source !== 'user-supplied' && <p className="tabc__meta">An accompaniment built from the chords. The melody is in the published sheet music; paste a tab you have and the coach will make it playable.</p>}
       </header>
 
-      {(output.capo > 0 || output.notes.length > 0 || output.pattern) && (
+      {(output.notes.length > 0 || output.pattern) && (
         <ul className="tabc__notes">
           {output.notes.map((x) => (
             <li key={x}>{x}</li>
@@ -160,70 +333,149 @@ export function TabCard({ input, output, onSend, interactive }: { input: TabInpu
         </ul>
       )}
 
-      <div className="tabc__bars" role="group" aria-label="Tab, bar by bar. Select a bar number to loop it.">
-        {bars.map((evs, i) => {
-          const w = PAD_X * 2 + beatsPerBar * perBeat;
-          const chordAt = evs.filter((e, j) => e.chord && (j === 0 || evs[j - 1].chord !== e.chord));
-          const inLoop = loop && i >= loop[0] && i <= loop[1];
+      {shapes.length > 0 && (
+        <div className="tabc__shapes" role="group" aria-label="Left-hand shapes. Select one to see it on the fretboard.">
+          {shapes.map(([sym, v]) => (
+            <button key={sym} className="tabc__shape" onClick={() => showShape(sym, v)} aria-label={`${label(sym)}: show the shape on the fretboard and hear it`}>
+              <ChordBox voicing={v} strings={n} />
+              <span>{label(sym)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="tabc__steps" role="radiogroup" aria-label="Practise it step by step">
+        {steps.map((s, i) => (
+          <button key={s.id} role="radio" aria-checked={s.id === step} className="tabc__step" onClick={() => choose(s)}>
+            <span className="tabc__stepno" aria-hidden>{i + 1}</span>
+            {s.label}
+          </button>
+        ))}
+      </div>
+      <p className="tabc__hint">{cur.hint}</p>
+
+      <div className="tabc__staff" ref={staffRef} role="group" aria-label="Tab, line by line. Select a bar number to loop it; select a note to hear it.">
+        {lines.map((bars, l) => {
+          const w = CLEF + bars.length * barW;
+          const first = bars[0];
+          const lineEvents = events.filter((e) => e.bar >= first && e.bar <= bars.at(-1)!);
+          const playingEvent = at === null ? null : lineEvents.find((e) => Math.abs(e.at - at) < 1e-6) ?? null;
+          // Beams join the short notes of one beat; a lone short note gets a flag.
+          const groups = new Map<number, TabEvent[]>();
+          for (const e of lineEvents) if (e.dur < 1 - 1e-6) groups.set(beatOf(e), [...(groups.get(beatOf(e)) ?? []), e]);
+          const chordAt = new Set<TabEvent>();
+          let lastChord: string | undefined;
+          for (const e of lineEvents) {
+            if (e.chord && e.chord !== lastChord) chordAt.add(e);
+            lastChord = e.chord;
+          }
           return (
-            <figure key={i} className={`tabc__bar ${inLoop ? 'is-loop' : ''}`}>
-              <button className="tabc__barno" onClick={() => pickBar(i)} aria-pressed={!!inLoop} aria-label={`Bar ${i + 1}${inLoop ? ', looping' : ', loop this bar'}`}>
-                {i + 1}
-              </button>
-              <svg width={w} height={height} viewBox={`0 0 ${w} ${height}`} role="img" aria-label={`Bar ${i + 1}: ${evs.map((e) => e.notes.map((x) => `${strings[x.string]} string fret ${x.fret}`).join(' with ')).join(', then ')}`}>
-                {strings.map((_, s) => (
-                  <line key={s} x1={0} x2={w} y1={TOP + (n - 1 - s) * ROW} y2={TOP + (n - 1 - s) * ROW} className="tabc__string" />
-                ))}
-                <line x1={w - 0.5} x2={w - 0.5} y1={TOP} y2={TOP + (n - 1) * ROW} className="tabc__barline" />
-                {chordAt.map((e) => (
-                  <text key={`c${e.at}`} x={PAD_X + (e.at - i * beatsPerBar) * perBeat} y={11} className="tabc__chord">
-                    {label(e.chord!)}
+            <div key={l} className="tabc__line" ref={(el) => { lineRefs.current[l] = el; }}>
+              <svg width={w} height={height} viewBox={`0 0 ${w} ${height}`} role="img" aria-label={`Bars ${first + 1} to ${bars.at(-1)! + 1}`}>
+                {strings.map((name, s) => (
+                  <text key={`n${s}`} x={9} y={staffTop + (n - 1 - s) * ROW + 3.5} className="tabc__sname" textAnchor="middle">
+                    {name}
                   </text>
                 ))}
-                {evs.map((e) => {
-                  const cx = PAD_X + (e.at - i * beatsPerBar) * perBeat + 6;
-                  const on = cur !== null && index.get(e) === cur;
+                {['T', 'A', 'B'].map((ch, j) => (
+                  <text key={ch} x={27} y={staffTop + ((n - 1) * ROW) / 2 - 9 + j * 12} className="tabc__clef" textAnchor="middle">
+                    {ch}
+                  </text>
+                ))}
+                {strings.map((_, s) => (
+                  <line key={`s${s}`} x1={CLEF - 4} x2={w} y1={staffTop + (n - 1 - s) * ROW} y2={staffTop + (n - 1 - s) * ROW} className="tabc__string" />
+                ))}
+                <line x1={CLEF - 4} x2={CLEF - 4} y1={staffTop} y2={staffBottom} className="tabc__barline" />
+                {bars.map((b, k) => {
+                  const x0 = CLEF + k * barW;
+                  const inLoop = loop && b >= loop[0] && b <= loop[1];
                   return (
-                    <g key={e.at} className={`tabc__ev ${on ? 'is-on' : ''}`} onClick={() => hear(e)}>
-                      {e.notes.map((nt) => {
-                        const y = TOP + (n - 1 - nt.string) * ROW;
-                        const wide = String(nt.fret).length > 1;
+                    <g key={`b${b}`}>
+                      {inLoop && <rect x={x0} y={staffTop - 5} width={barW} height={staffBottom - staffTop + 10} className="tabc__loopbg" />}
+                      <line x1={x0 + barW - 0.5} x2={x0 + barW - 0.5} y1={staffTop} y2={staffBottom} className={b === tab.bars - 1 ? 'tabc__barline tabc__barline--end' : 'tabc__barline'} />
+                    </g>
+                  );
+                })}
+                {playingEvent && <rect x={xOf(playingEvent, first) - 9} y={staffTop - 7} width={18} height={staffBottom - staffTop + 14} rx={4} className="tabc__cursor" />}
+                {lineEvents.map((e) => {
+                  const x = xOf(e, first);
+                  const on = playingEvent === e;
+                  const fingers = [...new Set(e.notes.map((y) => y.finger).filter(Boolean))].join('');
+                  const lone = e.dur < 1 - 1e-6 && (groups.get(beatOf(e))?.length ?? 0) === 1;
+                  const dotted = [0.75, 1.5, 3].some((d) => Math.abs(e.dur - d) < 1e-6);
+                  return (
+                    <g key={`e${e.at}`} className={`tabc__ev ${on ? 'is-on' : ''}`} onClick={() => hear(e)} role="presentation">
+                      {chordAt.has(e) && mode !== 'open' && (
+                        <text x={x - 5} y={12} className="tabc__chord">{label(e.chord!)}</text>
+                      )}
+                      {e.notes.map((y) => {
+                        const cy = staffTop + (n - 1 - y.string) * ROW;
+                        const wide = String(y.fret).length > 1;
                         return (
-                          <g key={nt.string}>
-                            <rect x={cx - (wide ? 8 : 5.5)} y={y - 6.5} width={wide ? 16 : 11} height={13} rx={3} className="tabc__nbg" />
-                            <text x={cx} y={y + 4} className="tabc__fret" textAnchor="middle">
-                              {nt.fret}
-                            </text>
+                          <g key={y.string}>
+                            <rect x={x - (wide ? 9 : 6)} y={cy - 7.5} width={wide ? 18 : 12} height={15} rx={3} className="tabc__nbg" />
+                            <text x={x} y={cy + 4.5} className="tabc__fret" textAnchor="middle">{y.fret}</text>
                           </g>
                         );
                       })}
-                      {hasFingers && (
-                        <text x={cx} y={TOP + (n - 1) * ROW + 18} className="tabc__finger" textAnchor="middle">
-                          {[...new Set(e.notes.map((x) => x.finger).filter(Boolean))].join('')}
-                        </text>
-                      )}
+                      {hasFingers && fingers && <text x={x} y={fingerY} className="tabc__finger" textAnchor="middle">{fingers}</text>}
+                      {e.dur < 2 - 1e-6 && <line x1={x} x2={x} y1={stemTop} y2={stemBottom} className="tabc__stem" />}
+                      {lone && <path d={`M ${x} ${stemBottom} q 6 -3 7 -9`} className="tabc__flag" />}
+                      {lone && e.dur <= 0.25 + 1e-6 && <path d={`M ${x} ${stemBottom - 4} q 6 -3 7 -9`} className="tabc__flag" />}
+                      {dotted && <circle cx={x + 4} cy={stemBottom - 2} r={1.4} className="tabc__dot" />}
+                    </g>
+                  );
+                })}
+                {[...groups.values()].filter((g) => g.length > 1).map((g) => {
+                  const x1 = xOf(g[0], first);
+                  const x2 = xOf(g.at(-1)!, first);
+                  return (
+                    <g key={`beam${g[0].at}`}>
+                      <line x1={x1} x2={x2} y1={stemBottom} y2={stemBottom} className="tabc__beam" />
+                      {g.every((e) => e.dur <= 0.25 + 1e-6) && <line x1={x1} x2={x2} y1={stemBottom - 4} y2={stemBottom - 4} className="tabc__beam" />}
                     </g>
                   );
                 })}
               </svg>
-            </figure>
+              <div className="tabc__barnos" style={{ paddingLeft: CLEF }}>
+                {bars.map((b) => {
+                  const inLoop = loop && b >= loop[0] && b <= loop[1];
+                  return (
+                    <button key={b} className={`tabc__barno ${inLoop ? 'is-loop' : ''}`} style={{ width: barW }} onClick={() => pickBar(b)} aria-pressed={!!inLoop} aria-label={`Bar ${b + 1}${inLoop ? ', looping' : ', loop this bar'}`}>
+                      {b + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
 
       <div className="tabc__controls">
-        <button className="btn btn--primary btn--sm" onClick={playing ? stop : start} aria-label={playing ? 'Stop' : loop ? `Play bars ${loop[0] + 1} to ${loop[1] + 1} on a loop` : 'Play'}>
+        <button className="btn btn--primary btn--sm" onClick={() => (playing ? stop() : start())} aria-label={playing ? 'Stop' : loop ? `Play bars ${loop[0] + 1} to ${loop[1] + 1} on a loop` : 'Play'}>
           {playing ? <IconStop width={14} height={14} /> : <IconPlay width={14} height={14} />}
           {playing ? 'Stop' : loop ? (loop[0] === loop[1] ? `Loop bar ${loop[0] + 1}` : `Loop bars ${loop[0] + 1}–${loop[1] + 1}`) : 'Play'}
         </button>
         <label className="tabc__speed">
-          <span>Speed {speed}%</span>
-          <input type="range" min={25} max={100} step={5} value={speed} onChange={(e) => { if (playing) stop(); setSpeed(Number(e.target.value)); }} aria-valuetext={`${speed} percent, ${Math.round((input.bpm * speed) / 100)} bpm`} />
+          <span>Speed {speed}% · {Math.round((input.bpm * speed) / 100)} bpm</span>
+          <input type="range" min={25} max={100} step={5} value={speed} onChange={(e) => { if (playing) stop(); setSpeed(Number(e.target.value)); }} aria-label="Speed" aria-valuetext={`${speed} percent, ${Math.round((input.bpm * speed) / 100)} bpm`} />
         </label>
         <label className="tabc__check">
           <input type="checkbox" checked={countIn} onChange={(e) => setCountIn(e.target.checked)} /> Count-in
         </label>
       </div>
+
+      {interactive && input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
+        <details className="tabc__paste">
+          <summary>Have the real tab? Paste it here</summary>
+          <p className="tabc__meta">Paste a tab you have for “{input.title}” (from a book, a lesson or a video’s description), one line per string. The coach turns it into this kind of card, with picking fingers, shapes and practice steps.</p>
+          <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={7} spellCheck={false} aria-label={`Tab for ${input.title}`} placeholder={'e|-----0-----|\nB|---1---1---|\nG|-0-------0-|\nD|-----------|\nA|-3---------|\nE|-----------|'} />
+          <button className="btn btn--primary btn--sm" disabled={!/\|.*\d/.test(paste)} onClick={() => onSend(`Here is a tab I have for "${input.title}". Make it playable and teach it to me at my level, section by section:\n${paste.trim()}`)}>
+            Make it playable
+          </button>
+        </details>
+      )}
 
       <details className="tabc__text">
         <summary>Tab as text</summary>
@@ -240,7 +492,7 @@ export function TabCard({ input, output, onSend, interactive }: { input: TabInpu
           <button className="btn btn--secondary btn--sm" onClick={() => onSend(`Next phrase of "${input.title}", please.`)}>
             Next phrase
           </button>
-          <button className="btn btn--secondary btn--sm" onClick={() => onSend(`I'm stuck on ${loop ? `bar${loop[0] === loop[1] ? '' : 's'} ${loop[0] + 1}${loop[0] === loop[1] ? '' : `–${loop[1] + 1}`}` : 'the hardest part'} of "${input.title}". How should I practise it?`)}>
+          <button className="btn btn--secondary btn--sm" onClick={() => onSend(`I'm stuck on ${loop ? `bar${loop[0] === loop[1] ? '' : 's'} ${loop[0] + 1}${loop[0] === loop[1] ? '' : `–${loop[1] + 1}`}` : 'the hardest part'} of "${input.title}" (step: ${cur.label.toLowerCase()}). How should I practise it?`)}>
             Help with {loop ? (loop[0] === loop[1] ? `bar ${loop[0] + 1}` : `bars ${loop[0] + 1}–${loop[1] + 1}`) : 'the hard part'}
           </button>
         </div>
