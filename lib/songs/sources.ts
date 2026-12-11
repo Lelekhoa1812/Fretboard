@@ -68,6 +68,8 @@ export interface RankedSheet<T> {
  * sources agree with, then the fullest. A lone sheet from an unrated site is
  * never preferred over a rated one that says something different.
  */
+const SIMPLIFIED = /\b(easy|easier|simplified|simple|beginners?|no[- ]capo|no[- ]barre|3[- ]chords?)\b/i;
+
 export function rankSheets<T extends { url: string; title: string; chords: string[]; sections: number }>(items: T[], title: string, artist?: string): RankedSheet<T>[] {
   const sets = items.map((x) => new Set(x.chords));
   const agreeing = (i: number) =>
@@ -81,7 +83,10 @@ export function rankSheets<T extends { url: string; title: string; chords: strin
       const { trust } = siteTrust(item.url);
       const about = aboutSong(item, title, artist);
       const agree = agreeing(i);
-      const score = trust * 2 + agree * 1.5 + Math.min(item.sections, 8) * 0.25 + (about.song ? 1 : -4) + about.artist * 1.5;
+      // A simplified sheet ("easy version", "no capo", "beginner") is a step away from the recording,
+      // and the app makes its own easier levels, so it ranks below a sheet of the chords as played.
+      const simplified = SIMPLIFIED.test(`${item.title} ${item.url}`) ? 3 : 0;
+      const score = trust * 2 + agree * 1.5 + Math.min(item.sections, 8) * 0.25 + (about.song ? 1 : -4) + about.artist * 1.5 - simplified;
       return { item, score, trust, agree };
     })
     .sort((a, b) => b.score - a.score);

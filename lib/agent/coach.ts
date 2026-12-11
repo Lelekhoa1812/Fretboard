@@ -1,7 +1,8 @@
-import { convertToModelMessages, isStepCount, pruneMessages, safeValidateUIMessages, streamText, type ModelMessage, type UIMessage } from 'ai';
+import { convertToModelMessages, experimental_createSteering, isStepCount, pruneMessages, safeValidateUIMessages, streamText, type ModelMessage, type UIMessage } from 'ai';
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
+import { cutGuard, leakGuard, reviewAnswer } from './guards';
 import { buildTools } from './tools';
 
 export const MAX_STEPS = 6;
@@ -11,13 +12,15 @@ export interface CoachRunOptions {
   workspace: Workspace;
   abortSignal?: AbortSignal;
   models?: string[];
-  onEvent?: (e: { type: 'model' | 'fallback' | 'end' | 'error' | 'abort' | 'call' | 'history'; detail: string }) => void;
+  /** A model to use instead of the gateway chain (tests). */
+  model?: Parameters<typeof streamText>[0]['model'];
+  onEvent?: (e: { type: 'model' | 'fallback' | 'end' | 'error' | 'abort' | 'call' | 'history' | 'guard'; detail: string }) => void;
 }
 
 export async function runCoach(opts: CoachRunOptions) {
   const workspace = workspaceSchema.parse(opts.workspace);
   let servedBy = '';
-  const model = fallbackModel(opts.models ?? coachModelChain(), {
+  const model = opts.model ?? fallbackModel(opts.models ?? coachModelChain(), {
     onModelSelected: (id) => {
       servedBy = id;
       opts.onEvent?.({ type: 'model', detail: id });
@@ -26,19 +29,43 @@ export async function runCoach(opts: CoachRunOptions) {
   });
 
   const tools = buildTools(workspace);
+  // One review per answer: the app checks what the model wrote and called, and
+  // if something is wrong (a shape the engine reads differently, a claim that
+  // something is on the fretboard with no display call, note facts with no
+  // tool) it adds one more step with a note that asks for the fix.
+  const steering = experimental_createSteering();
+  const called: string[] = [];
+  let said = '';
+  let reviewed = false;
+  const instructions = buildInstructions();
   const result = streamText({
     model,
-    instructions: buildInstructions(),
+    // Tools that read the web get their own allowance (each has inner deadlines shorter than this).
+    timeout: { totalMs: 110_000, stepMs: 80_000, toolMs: 5_000, tools: { find_songMs: 40_000, web_lookupMs: 30_000, show_tabMs: 20_000 } },
+    instructions,
     messages: await prepareMessages(opts.messages, workspace, tools, (d) => opts.onEvent?.({ type: 'history', detail: d })),
     tools,
     stopWhen: isStepCount(MAX_STEPS),
     // The last allowed step must write the answer rather than call more tools.
     prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: 'none' as const } : undefined),
+    experimental_steering: steering,
+    experimental_transform: [
+      leakGuard(instructions, () => opts.onEvent?.({ type: 'guard', detail: 'instructions recited; answer cut' })),
+      cutGuard((err) => opts.onEvent?.({ type: 'guard', detail: `stream cut after the answer began: ${describe(err)}` })),
+    ],
+    onStepEnd: (step) => {
+      called.push(...step.toolCalls.map((c) => c.toolName));
+      said += step.text;
+      if (reviewed || step.toolCalls.length) return;
+      const note = reviewAnswer({ text: said, called }, workspace);
+      if (!note) return;
+      reviewed = true;
+      opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });
+      void steering.queue(note);
+    },
     maxOutputTokens: 3000,
     temperature: 0.3,
     maxRetries: 0, // the fallback chain handles provider failures
-    // Tools that read the web get their own allowance (each has inner deadlines shorter than this).
-    timeout: { totalMs: 110_000, stepMs: 80_000, toolMs: 5_000, tools: { find_songMs: 40_000, web_lookupMs: 30_000, show_tabMs: 20_000 } },
     abortSignal: opts.abortSignal,
     onEnd: ({ totalUsage, steps }) =>
       opts.onEvent?.({
@@ -79,7 +106,9 @@ export async function prepareMessages(
   note?: (detail: string) => void,
 ): Promise<ModelMessage[]> {
   const firstUser = ui.findIndex((m) => m.role === 'user');
-  const trimmed = await trustedHistory(firstUser > 0 ? ui.slice(firstUser) : ui, tools, note);
+  // App checks added mid-answer (steering notes) were for that answer only.
+  const unsteered = ui.map((m) => ({ ...m, parts: m.parts.filter((p) => (p.type as string) !== 'steering-message') }));
+  const trimmed = await trustedHistory(firstUser > 0 ? unsteered.slice(firstUser) : unsteered, tools, note);
   const converted = await convertToModelMessages(trimmed, { ignoreIncompleteToolCalls: true });
   const pruned = pruneMessages({
     messages: converted,

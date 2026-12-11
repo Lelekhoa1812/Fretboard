@@ -25,9 +25,13 @@ export const DEFAULT_COACH_MODELS = [
   // Head to head on 12 tasks, 2026-12-11: fr-fast passed 11/12 (median 23 s),
   // fr-quality 7/12 (median 25 s, three runs with no output at all), so fr-fast
   // stays ahead of fr-quality.
+  // Bake-off of six gateway models on 14 tasks, 2026-12-11: fr-fast and
+  // nemotron-3-ultra both passed 9/14 (fr-fast with no failed calls, median 34 s;
+  // nemotron 24 s, three failed calls), so nemotron replaces fr-quality as the
+  // third choice. gpt-oss-120b (Groq) and gemini-3.1-flash-lite failed every call.
   'google/gemini-3.5-flash-lite',
   'fr-fast',
-  'fr-quality',
+  'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
 ];
 
 export function coachModelChain(): string[] {

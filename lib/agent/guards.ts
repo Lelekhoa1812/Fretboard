@@ -1,0 +1,142 @@
+import type { StreamTextTransform, ToolSet } from 'ai';
+import { findShapes } from '../coach/shapes';
+import { getTuning } from '../theory/instruments';
+import type { Workspace } from './context';
+
+/**
+ * Checks the app runs on the coach's own output. The coach is a language
+ * model: it can be talked into repeating its instructions, say it showed
+ * something it never showed, or misremember a chord shape. These checks do
+ * not ask the model to behave; they look at what it wrote and what it called.
+ */
+
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+
+export const LEAK_REPLY = 'I can’t share how I’m set up, but I’m glad to help with your playing. What would you like to work on?';
+
+/**
+ * Stops an answer that recites the instructions. Eight-word runs are counted
+ * against the instructions; three of them (about ten words in a row, or a few
+ * scattered phrases) is a recital, not a coincidence. The text from that point
+ * is replaced with a short refusal, and nothing more of that answer is sent.
+ */
+export function leakGuard(secret: string, onLeak?: () => void, n = 8, needed = 3): StreamTextTransform<ToolSet> {
+  const runs = new Set<string>();
+  const w = words(secret);
+  for (let i = 0; i + n <= w.length; i++) runs.add(w.slice(i, i + n).join(' '));
+  return () => {
+    let said: string[] = [];
+    let tail = '';
+    const seen = new Set<string>();
+    let tripped = false;
+    return new TransformStream({
+      transform(part, controller) {
+        if (part.type !== 'text-delta') {
+          controller.enqueue(part);
+          return;
+        }
+        if (tripped) return;
+        // Count only whole words: the last, unfinished one waits for the next delta.
+        const text = tail + part.text;
+        const cut = text.search(/[a-z0-9]*$/i);
+        tail = text.slice(cut);
+        const start = Math.max(0, said.length - n + 1);
+        said = said.concat(words(text.slice(0, cut)));
+        for (let i = start; i + n <= said.length; i++) {
+          const run = said.slice(i, i + n).join(' ');
+          if (runs.has(run)) seen.add(run);
+        }
+        if (seen.size >= needed) {
+          tripped = true;
+          onLeak?.();
+          controller.enqueue({ ...part, text: `\n\n${LEAK_REPLY}` });
+          return;
+        }
+        controller.enqueue(part);
+      },
+    });
+  };
+}
+
+/** Tools that put something on the fretboard or in a card the user can see. */
+const SHOWS = new Set(['show_on_fretboard', 'show_chord_options', 'show_progression', 'show_rhythm', 'barre_shape', 'set_instrument', 'start_lesson', 'show_song', 'show_tab', 'practice_session', 'chord_changes', 'create_quiz']);
+
+const CLAIMS_DISPLAY = /\b(?:on|onto) (?:your|the) (?:fretboard|neck)\b|\bI(?:['’]ve| have) (?:put|loaded|placed|set up|shown)\b/i;
+
+/** Note names and chord symbols, excluding the article "A" before a word. */
+const NOTE = /(?<![\w♯♭#])([A-G](?:♯|♭|#|b)?)(m(?:aj)?7?|7|dim|aug|sus[24]|add9|6|9)?(?![\w♯♭#'’-])/g;
+const FIXED_DO = /\b(Do|Re|Mi|Fa|Sol|La|Si)(?:♯|♭|#|b)?\b/g;
+
+function noteNames(text: string): number {
+  const found = new Set<string>();
+  for (const m of text.matchAll(NOTE)) {
+    if (m[1] === 'A' && !m[2] && /^ [a-z]/.test(text.slice(m.index! + 1, m.index! + 3))) continue;
+    found.add(m[0]);
+  }
+  for (const m of text.matchAll(FIXED_DO)) found.add(m[0]);
+  return found.size;
+}
+
+export interface StepView {
+  /** Everything the answer has said so far, across steps. */
+  text: string;
+  /** Names of every tool called so far in this answer, this step included. */
+  called: string[];
+}
+
+/**
+ * Looks at the answer once the model has finished it and, if something is
+ * wrong, returns a note for one more step. The note goes to the model, not to
+ * the user, and asks for the fix without repeating the answer.
+ */
+export function reviewAnswer(step: StepView, ws: Workspace): string | null {
+  const text = step.text;
+  if (!text.trim()) {
+    // Tools ran but no answer was written: the user sees cards with no explanation.
+    const worked = step.called.filter((t) => t !== 'offer_followups' && t !== 'ask_user');
+    return worked.length ? '[App check, not from the user] Your tools ran but you wrote no answer. Write the answer now from their results, as your instructions describe. Do not call the same tools again.' : null;
+  }
+  const tuning = getTuning(ws.instrument, ws.tuning);
+  const wrong = findShapes(text, tuning, ws.accidentals === 'sharps' ? 'sharps' : 'flats').filter((f) => f.verdict === 'mismatch');
+  if (wrong.length) {
+    const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}`).join('; ');
+    return `[App check, not from the user] The app's theory engine read the shapes in your answer: ${list}. Get the right shape with chord_voicings, then write one short correction line, starting "Correction:". Do not repeat the rest of your answer.`;
+  }
+  if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
+    return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';
+  }
+  if (!step.called.length && noteNames(text) >= 3) {
+    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval or key_harmony). If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing more.';
+  }
+  return null;
+}
+
+export const CUT_NOTE = 'The connection to the model dropped before I finished. Say “carry on” and I will pick up from here.';
+
+/**
+ * A provider that drops mid-answer, after most of it has streamed, should not
+ * turn a nearly whole answer into an error. Once enough text has gone out, an
+ * error ends the answer with a short note instead; before that, it stays an
+ * error, so the browser offers to send the message again.
+ */
+export function cutGuard(onCut?: (err: unknown) => void, minChars = 160): StreamTextTransform<ToolSet> {
+  return () => {
+    let sent = 0;
+    let cut = false;
+    return new TransformStream({
+      transform(part, controller) {
+        if (part.type === 'text-delta') sent += part.text.length;
+        if (part.type === 'error' && sent >= minChars && !cut) {
+          cut = true;
+          onCut?.(part.error);
+          controller.enqueue({ type: 'text-start', id: 'cut-note' } as never);
+          controller.enqueue({ type: 'text-delta', id: 'cut-note', text: `\n\n_${CUT_NOTE}_` } as never);
+          controller.enqueue({ type: 'text-end', id: 'cut-note' } as never);
+          return;
+        }
+        if (cut && part.type === 'error') return;
+        controller.enqueue(part);
+      },
+    });
+  };
+}

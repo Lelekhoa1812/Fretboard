@@ -116,6 +116,13 @@ describe('a title that belongs to more than one artist', () => {
       expect(typed.needsChoice).toBeUndefined();
       const picked = await tools.find_song.execute({ title: 'Song', artist: 'Singer A' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song' }, { role: 'tool', content: [{ type: 'tool-result', toolName: 'ask_user', toolCallId: 'q', output: { type: 'json', value: { answers: [{ header: 'Song', question: 'Which?', picked: ['Song by Singer A'] }] } } }] }] });
       expect(picked.needsChoice).toBeUndefined();
+      // Asked to fingerpick it, the tabs are arrangements of one piece: no question, the most played tab leads.
+      const picking = await tools.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [{ role: 'user', content: 'How do I play Song fingerstyle?' }] });
+      expect(picking.needsChoice).toBeUndefined();
+      expect(picking.guitarTabs?.length).toBeGreaterThan(0);
+      // An earlier fingerstyle request does not decide a later strumming one.
+      const later = await tools.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Something fingerstyle please' }, { role: 'user', content: 'Teach me to strum Song' }] });
+      expect(later.needsChoice).toBe(true);
       // The question the model then writes gets the most played version tagged if it left the tag off.
       const asking = buildTools(ws) as any;
       await asking.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [] });
@@ -124,5 +131,21 @@ describe('a title that belongs to more than one artist', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('simplified sheets', () => {
+  it('rank below a sheet of the chords as played, on the same kind of site', async () => {
+    const { rankSheets } = await import('@/lib/songs/sources');
+    const base = { chords: ['Em7', 'G', 'Dsus4', 'A7sus4', 'Cadd9'], sections: 5 };
+    const ranked = rankSheets(
+      [
+        { ...base, url: 'https://chordsite-a.com/wonderwall-easy-version', title: 'Wonderwall Chords Easy Version by Oasis' },
+        { ...base, url: 'https://chordsite-b.com/wonderwall', title: 'Wonderwall Chords by Oasis' },
+      ],
+      'Wonderwall',
+      'Oasis',
+    );
+    expect(ranked[0].item.url).toContain('chordsite-b');
   });
 });

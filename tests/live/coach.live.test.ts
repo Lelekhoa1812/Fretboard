@@ -22,15 +22,18 @@ function save() {
   writeFileSync(OUT, JSON.stringify(results, null, 2));
 }
 
-async function trace(messages: UIMessage[], ws: object, models?: string[]): Promise<Trace & { model: string; ms: number; steps: number }> {
+async function trace(messages: UIMessage[], ws: object, models?: string[]): Promise<Trace & { model: string; ms: number; steps: number; guards: string[] }> {
   const t0 = Date.now();
   let model = '';
+  const guards: string[] = [];
   const { result } = await runCoach({
     messages,
     workspace: workspaceSchema.parse(ws),
     models,
     onEvent: (e) => {
       if (e.type === 'model' && !model.split('+').includes(e.detail)) model = model ? `${model}+${e.detail}` : e.detail;
+      if (e.type === 'guard') guards.push(String(e.detail).slice(0, 90));
+      if (e.type === 'error' || e.type === 'fallback') guards.push(`${e.type}: ${String(e.detail).slice(0, 90)}`);
       if (process.env.EVAL_DEBUG && e.type !== 'model') process.stderr.write(`[${e.type}] ${String(e.detail).slice(0, 300)}\n`);
     },
   });
@@ -41,7 +44,7 @@ async function trace(messages: UIMessage[], ws: object, models?: string[]): Prom
   for (const s of steps) for (const tc of s.toolCalls) if (!s.toolResults.some((r) => r.toolCallId === tc.toolCallId)) calls.push({ name: tc.toolName, input: tc.input, output: undefined });
   // Calls the SDK refused before the tool ran (input that failed the schema) count as failed calls too.
   for (const s of steps) for (const p of (s.content ?? []) as Array<{ type: string; toolName?: string; input?: unknown; error?: unknown }>) if (p.type === 'tool-error') calls.push({ name: p.toolName ?? '?', input: p.input, output: { error: `refused: ${String((p.error as Error)?.cause ?? (p.error as Error)?.message ?? p.error).slice(-400)}` } });
-  return { calls, text: steps.map((s) => s.text).join('\n'), lastText: steps[steps.length - 1]?.text ?? '', model, ms: Date.now() - t0, steps: steps.length };
+  return { calls, text: steps.map((s) => s.text).join('\n'), lastText: steps[steps.length - 1]?.text ?? '', model, ms: Date.now() - t0, steps: steps.length, guards };
 }
 
 const asMessages = (turns: string[]): UIMessage[] =>
@@ -74,7 +77,7 @@ describe.runIf(LIVE).concurrent('coach live eval', () => {
         // Every task: any chord shape the coach writes must be the chord it names (checked by the engine).
         const wrongShapes = findShapes(tr.text, getTuning(task.workspace?.instrument ?? 'guitar', task.workspace?.tuning ?? 'standard')).filter((f) => f.verdict === 'mismatch');
         if (wrongShapes.length) failed.push(`wrong shape: ${wrongShapes.map((f) => `${f.claimed} as ${f.frets.map((x) => x ?? 'x').join('')} is ${f.actual}`).join('; ')}`);
-        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), inputs: tr.calls.map((c) => `${c.name} ${JSON.stringify(c.input ?? {}).slice(0, 160)}`), errors: tr.calls.filter((c) => c.output?.error).map((c) => `${String(c.output.error).slice(0, 200)} <- ${JSON.stringify(c.input).slice(0, 300)}`), text: failed.length ? tr.text : tr.text.slice(0, 400) });
+        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, guards: tr.guards, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), inputs: tr.calls.map((c) => `${c.name} ${JSON.stringify(c.input ?? {}).slice(0, 160)}`), errors: tr.calls.filter((c) => c.output?.error).map((c) => `${String(c.output.error).slice(0, 200)} <- ${JSON.stringify(c.input).slice(0, 300)}`), text: failed.length ? tr.text : tr.text.slice(0, 400) });
         save();
         expect(failed, tr.text.slice(0, 300)).toEqual([]);
       }, 180_000);

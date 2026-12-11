@@ -148,6 +148,15 @@ function userSaid(messages: unknown): string {
 }
 
 /** True when the user named this artist (most of its words), not just the model. */
+/** The last user message alone, so an earlier request does not decide this one. */
+function lastUserTurn(messages: unknown): unknown[] {
+  if (!Array.isArray(messages)) return [];
+  for (let i = messages.length - 1; i >= 0; i--) if ((messages[i] as { role?: string })?.role === 'user') return [messages[i]];
+  return [];
+}
+
+const FINGERPICK = /finger ?(style|pick|picked|picking)|note[- ]for[- ]note|note by note|the melody|chord[- ]melody|classical guitar|solo guitar/;
+
 function userNamed(artist: string | undefined, messages: unknown): boolean {
   if (!artist) return false;
   const said = userSaid(messages);
@@ -188,6 +197,8 @@ export function buildTools(initial: Workspace) {
   const currentTuning = () => getTuning(ws.instrument, ws.tuning);
   // Whether this answer found the song online; show_song marks memory charts from it, not from the model.
   let songSource: string | null = null;
+  // How far the last lookup's chords can be trusted, shown on the song card.
+  let songCheck: { reliability: string; confidence: 'high' | 'medium' | 'low'; agree: number; of: number } | null = null;
   // The sections find_song read, so a whole-song card does not need the model to copy them.
   let foundSections: Array<{ name: string; chords: string[]; repeats: number }> | null = null;
   // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
@@ -724,10 +735,19 @@ export function buildTools(initial: Workspace) {
         const tabNote = tabs.length
           ? ` guitarTabs lists note-for-note guitar tabs of this song on Songsterr. When the user wants to fingerpick it, play its melody or play it note for note, call show_tab with kind pasted and url set to the first guitarTabs url (the card then plays the real tab, credited), instead of an accompaniment from chords. For strumming and singing, use the chords as usual.`
           : '';
-        const guitarTabs = tabs.length ? { guitarTabs: tabs.map((t) => ({ title: t.title, artist: t.artist, url: t.url, difficulty: t.difficulty ?? null })) } : {};
 
+        // Songsterr credits each tab to its arranger, so a piece asked for fingerstyle comes back as several
+        // "artists" that are one composition: the most played arrangement is the answer, with nothing to ask.
+        // Naming one version's artist settles it too.
+        const lastAsk = userSaid(lastUserTurn(opts?.messages));
+        const wantsTab = tabs.length > 0 && FINGERPICK.test(lastAsk);
+        const namedVersion = tabVersions.some((v) => userNamed(v.artist, opts?.messages));
+const guitarTabs = tabs.length ? { guitarTabs: tabs.map((t) => ({ title: t.title, artist: t.artist, url: t.url, difficulty: t.difficulty ?? null })) } : {};
+        const pickedNote = wantsTab && !artist && tabVersions.length >= 2
+          ? ` Several arrangements of "${title}" exist; the first guitarTabs entry is the one most players use. Name it in one clause (title and who it is by), so the user can say if they meant another.`
+          : '';
         // No artist named and the title belongs to more than one: the user decides which, before any teaching.
-        if (!artist && !standard) {
+        if (!artist && !standard && !wantsTab && !namedVersion) {
           const fromWeb = new Map<string, number>();
           for (const h of hits) {
             const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
@@ -764,7 +784,7 @@ export function buildTools(initial: Workspace) {
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
-          return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? tabNote.trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
+          return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? (tabNote + pickedNote).trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
         // Instrumental when the sheets have no sung lines under their chords, or when most results are
         // piano, sheet-music or soundtrack pages (the search results' own evidence, not the user's words).
@@ -777,6 +797,7 @@ export function buildTools(initial: Workspace) {
         const best = top.item;
         songSource = best.url;
         const confidence = confidenceOf(top);
+        songCheck = { reliability: siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
         return {
           ...guitarTabs,
           searched: true,
@@ -798,7 +819,8 @@ export function buildTools(initial: Workspace) {
             'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
             (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
             ' If sources disagree, say so.' +
-            tabNote,
+            tabNote +
+            pickedNote,
         };
       },
     }),
@@ -840,6 +862,8 @@ export function buildTools(initial: Workspace) {
           arrangements,
           groove: g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null,
           fromMemory,
+          // From the lookup itself (not the model): which kind of site, and how many others agree.
+          check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
           yourLevel: lv,
           note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
         };

@@ -41,6 +41,8 @@ export interface WorkbenchState {
   progression: Progression | null;
   progressionIndex: number;
   theme: 'light' | 'dark' | 'system';
+  /** Left-handed: the neck is drawn mirrored, nut on the right (or the lowest string on the right, upright). */
+  leftHanded: boolean;
 }
 
 export const initialState: WorkbenchState = {
@@ -64,6 +66,7 @@ export const initialState: WorkbenchState = {
   progression: null,
   progressionIndex: 0,
   theme: 'system',
+  leftHanded: false,
 };
 
 export type Action =
@@ -114,6 +117,7 @@ const PERSIST_KEYS: (keyof WorkbenchState)[] = [
   'keyScale',
   'keySevenths',
   'theme',
+  'leftHanded',
   'progression',
 ];
 const STORAGE_KEY = 'fretboard.workbench.v2';

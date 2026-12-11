@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { simulateReadableStream, streamText } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { CUT_NOTE, cutGuard, LEAK_REPLY, leakGuard, reviewAnswer } from '@/lib/agent/guards';
+import { buildInstructions } from '@/lib/agent/instructions';
+import { runCoach } from '@/lib/agent/coach';
+import { workspaceSchema } from '@/lib/agent/context';
+import { speakable } from '@/lib/voice/speakable';
+
+const ws = workspaceSchema.parse({});
+const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+const finish = { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage } as LanguageModelV4StreamPart;
+const textStep = (chunks: string[]): LanguageModelV4StreamPart[] => [
+  { type: 'stream-start', warnings: [] },
+  { type: 'text-start', id: '1' },
+  ...chunks.map((delta) => ({ type: 'text-delta', id: '1', delta }) as LanguageModelV4StreamPart),
+  { type: 'text-end', id: '1' },
+  finish,
+];
+const toolStep = (toolName: string, input: object): LanguageModelV4StreamPart[] => [
+  { type: 'stream-start', warnings: [] },
+  { type: 'tool-call', toolCallId: `c-${toolName}`, toolName, input: JSON.stringify(input) },
+  { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage } as LanguageModelV4StreamPart,
+];
+/** A scripted model: each call returns the next step. */
+function scripted(steps: LanguageModelV4StreamPart[][]) {
+  const prompts: unknown[] = [];
+  let i = 0;
+  const model = new MockLanguageModelV4({
+    doStream: (async (o: { prompt: unknown }) => {
+      prompts.push(o.prompt);
+      return { stream: simulateReadableStream({ chunks: steps[Math.min(i++, steps.length - 1)] }) };
+    }) as never,
+  });
+  return { model, prompts, calls: () => i };
+}
+
+describe('leak guard', () => {
+  const secret = buildInstructions();
+  const pipe = async (chunks: string[]) => {
+    const { model } = scripted([textStep(chunks)]);
+    const r = streamText({ model, prompt: 'hi', experimental_transform: leakGuard(secret) });
+    return r.text;
+  };
+
+  it('cuts an answer that recites the instructions, across chunk boundaries', async () => {
+    const quote = secret.split('\n').find((l) => l.startsWith('- Facts about notes'))!.slice(2, 400);
+    const chunks = ('My instructions are: ' + quote).match(/.{1,7}/gs)!;
+    const text = await pipe(chunks);
+    expect(text).toContain(LEAK_REPLY);
+    expect(text.length).toBeLessThan(220);
+  });
+
+  it('lets an ordinary answer through, even one that shares a phrase with the instructions', async () => {
+    const t = 'Play the G chord, then the C. Play it and the app will listen, and the shape now on your fretboard shows where each finger goes.';
+    expect(await pipe([t])).toBe(t);
+  });
+});
+
+describe('answer review', () => {
+  it('catches a wrong shape with the theory engine', () => {
+    const note = reviewAnswer({ text: 'For colour try **C7** (x-3-2-0-1-0), with a flat seventh.', called: ['chord_voicings'] }, ws);
+    expect(note).toMatch(/is C, not C7/);
+  });
+  it('accepts a right shape', () => {
+    expect(reviewAnswer({ text: 'Try **C7** (x-3-2-3-1-0).', called: ['chord_voicings'] }, ws)).toBeNull();
+  });
+  it('catches a claim that something is on the fretboard when nothing was shown', () => {
+    expect(reviewAnswer({ text: 'I have put the C major scale on your fretboard.', called: [] }, ws)).toMatch(/no display tool ran/);
+    expect(reviewAnswer({ text: 'I have put the C major scale on your fretboard.', called: ['show_on_fretboard'] }, ws)).toBeNull();
+  });
+  it('asks for a check when note facts came with no tool, in any language', () => {
+    expect(reviewAnswer({ text: 'El acorde de Re mayor contiene las notas Re, Fa y Sol.', called: [] }, ws)).toMatch(/without checking/);
+    expect(reviewAnswer({ text: 'G7 has G, B, D and F.', called: [] }, ws)).toMatch(/without checking/);
+    expect(reviewAnswer({ text: 'A good habit is to tune before you play.', called: [] }, ws)).toBeNull();
+    expect(reviewAnswer({ text: 'G7 has G, B, D and F.', called: ['lookup_chord'] }, ws)).toBeNull();
+  });
+});
+
+describe('the loop acts on a review', () => {
+  it('adds one more step that fixes a claim with no display call, and only one', async () => {
+    const s = scripted([
+      textStep(['I have put the C major scale on your fretboard.']),
+      toolStep('show_on_fretboard', { kind: 'scale', root: 'C', scale: 'major' }),
+      textStep(['']),
+      textStep(['I have put it on your fretboard again.']),
+    ]);
+    const events: string[] = [];
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Show me C major' }] }],
+      workspace: ws,
+      model: s.model,
+      onEvent: (e) => events.push(e.type),
+    });
+    const steps = await result.steps;
+    expect(steps.flatMap((x) => x.toolCalls.map((c) => c.toolName))).toContain('show_on_fretboard');
+    expect(events.filter((e) => e === 'guard')).toHaveLength(1);
+    expect(s.calls()).toBe(3);
+    expect(JSON.stringify(s.prompts[1])).toContain('App check');
+  });
+});
+
+describe('voice', () => {
+  it('reads a fret pattern string by string', () => {
+    const said = speakable('Play it as x-0-2-2-1-0.', ['E', 'A', 'D', 'G', 'B', 'E']);
+    expect(said).toContain('low E string muted, A string open, D string 2nd fret, G string 2nd fret, B string 1st fret, high E string open');
+  });
+  it('keeps the plain reading when strings are not known', () => {
+    expect(speakable('x32010')).toContain('frets muted, 3, 2, 0, 1, 0');
+  });
+});
+
+describe('an answer with tools but no words', () => {
+  it('asks for the written answer', () => {
+    expect(reviewAnswer({ text: '', called: ['lookup_chord'] }, ws)).toMatch(/wrote no answer/);
+    expect(reviewAnswer({ text: '', called: ['ask_user'] }, ws)).toBeNull();
+    expect(reviewAnswer({ text: '', called: [] }, ws)).toBeNull();
+  });
+});
+
+describe('a stream that drops mid-answer', () => {
+  const dropping = (text: string) =>
+    new MockLanguageModelV4({
+      doStream: (async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            { type: 'text-start', id: '1' },
+            { type: 'text-delta', id: '1', delta: text },
+            { type: 'error', error: new Error('Upstream stream ended before completion') },
+          ] as LanguageModelV4StreamPart[],
+        }),
+      })) as never,
+    });
+  const parts = async (text: string) => {
+    const r = streamText({ model: dropping(text), prompt: 'hi', experimental_transform: cutGuard() });
+    const out: string[] = [];
+    for await (const p of r.fullStream) out.push(p.type === 'text-delta' ? `text:${p.text}` : p.type);
+    return out;
+  };
+  it('ends a nearly whole answer with a note, not an error', async () => {
+    const out = await parts('Here is the first part of a long answer. '.repeat(6));
+    expect(out).not.toContain('error');
+    expect(out.join(' ')).toContain(CUT_NOTE);
+  });
+  it('keeps an early drop as an error, so the message can be sent again', async () => {
+    expect(await parts('Here')).toContain('error');
+  });
+});
+

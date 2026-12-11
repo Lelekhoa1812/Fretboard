@@ -66,3 +66,14 @@ describe('shapes: string names in headings', () => {
     expect(one('The easiest Am chord is the open position:\n\n**Fingering (from low E to high E):**\n\nx 0 2 2 1 0')).toMatchObject({ claimed: 'Am', verdict: 'ok' });
   });
 });
+
+describe('the article "A"', () => {
+  it('is not read as the chord a shape claims', () => {
+    const f = one('The ii chord in Bb major is **Cm7**.\n\nA common fingering is: **x-3-5-3-4-3** (barre at fret 3).');
+    expect(f.verdict).not.toBe('mismatch');
+    expect(f.claimed).toBeUndefined();
+  });
+  it('still reads A as the chord when it names one', () => {
+    expect(one('A chord: x02220').claimed).toBe('A');
+  });
+});

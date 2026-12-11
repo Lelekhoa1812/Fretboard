@@ -4229,3 +4229,64 @@ tspan.acc {
 .ask__muted {
   color: var(--ink-3);
 }
+
+/* Left-handed neck: the picture is mirrored, and each label is flipped back in place so it still reads. */
+.neck--lefty .neck__svg {
+  transform: scaleX(-1);
+}
+.neck--lefty .neck__svg text {
+  transform: scaleX(-1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.neck--lefty .neck__names {
+  transform: scaleX(-1);
+}
+.neck--lefty .neck__name {
+  transform: translateX(-50%) scaleX(-1);
+}
+
+.field--check {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+.field--check input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.field__hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.song__trust {
+  color: var(--ink-3);
+}
+.song__trust--low {
+  color: var(--signal);
+}
+
+.msg__why {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  margin-top: var(--s-1);
+}
+.msg__whyq {
+  color: var(--ink-2);
+}
+.chip--sm {
+  padding: 4px 10px;
+}
+
+.receipt__time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Display, Mark } from '@/lib/display';
 import { typesetInterval } from '@/lib/display';
 import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
@@ -77,6 +77,13 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
 
   const layout = useMemo(() => layoutFor(frets, vertical ? null : avail), [frets, vertical, avail]);
 
+  // A mirrored neck has its nut on the right, so start the scroller at that end (and back at the left when unmirrored).
+  useLayoutEffect(() => {
+    const scroller = wrapRef.current?.parentElement;
+    if (!scroller || vertical) return;
+    scroller.scrollLeft = state.leftHanded ? scroller.scrollWidth : 0;
+  }, [state.leftHanded, vertical, frets, avail]);
+
   const stringGap = vertical ? 46 : 38;
   const margin = vertical ? 26 : 22;
   const across = margin * 2 + stringGap * (nStrings - 1);
@@ -100,10 +107,12 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
   const [focus, setFocus] = useState<[number, number]>([0, 0]);
   const cellRefs = useRef(new Map<string, SVGRectElement>());
   const move = (e: KeyboardEvent, s: number, f: number) => {
-    const towardHigh = vertical ? 'ArrowRight' : 'ArrowUp';
-    const towardLow = vertical ? 'ArrowLeft' : 'ArrowDown';
-    const up = vertical ? 'ArrowDown' : 'ArrowRight';
-    const down = vertical ? 'ArrowUp' : 'ArrowLeft';
+    // Mirrored for a left-handed neck, so the arrows still move the way the picture does.
+    const [right, left] = state.leftHanded ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+    const towardHigh = vertical ? right : 'ArrowUp';
+    const towardLow = vertical ? left : 'ArrowDown';
+    const up = vertical ? 'ArrowDown' : right;
+    const down = vertical ? 'ArrowUp' : left;
     let ns = s;
     let nf = f;
     if (e.key === towardHigh) ns = Math.min(nStrings - 1, s + 1);
@@ -127,7 +136,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
   const midAcross = (strPos(0) + strPos(nStrings - 1)) / 2;
 
   return (
-    <figure ref={wrapRef} className={`neck neck--${orientation}`}>
+    <figure ref={wrapRef} className={`neck neck--${orientation}${state.leftHanded ? ' neck--lefty' : ''}`}>
       {vertical && (
         <div className="neck__names" aria-hidden style={{ width: '100%', maxWidth: W }}>
           {tuning.strings.map((_, s) => (

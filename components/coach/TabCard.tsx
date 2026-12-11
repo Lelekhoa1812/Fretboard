@@ -125,7 +125,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const input: TabInput = { ...asked, kind: output.kind ?? asked.kind, source: output.source ?? asked.source, bpm: output.bpm ?? asked.bpm };
   const { tab: written, strings } = output;
   const { state, dispatch } = useWorkbench();
-  const { revealNeck } = useShell();
+  const { revealNeck, toast } = useShell();
   const n = strings.length;
   // A tab someone else wrote can be thinned to its melody and bass, for a learner not ready for every note.
   const easier = useMemo(() => {
@@ -147,6 +147,12 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const maxBpm = Math.max(MAX_BPM, input.bpm);
   const [tempo, setTempo] = useState(() => pace(input.level === 'beginner' ? 60 : 80));
   const [countIn, setCountIn] = useState(true);
+  // A click on every beat while it plays, at whatever tempo is set.
+  const [metronome, setMetronome] = useState(false);
+  // Speed trainer: loops the passage and raises the tempo every two passes, up to the original.
+  const [trainer, setTrainer] = useState(false);
+  // Light the notes being played on the neck above, as they sound.
+  const [follow, setFollow] = useState(true);
   const [loop, setLoop] = useState<[number, number] | null>(null);
   // A whole song comes in chapters (intro, verse, chorus…): one is shown and played at a time, or all of it.
   const chapters = tab.sections && tab.sections.length > 1 ? tab.sections : null;
@@ -262,52 +268,86 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const start = () => {
     stopOther?.();
     stopOther = stop;
-    const spb = 60 / tempo;
-    const [a, b] = loop ?? range;
+    // The speed trainer loops whatever is in view when no bars are picked.
+    const lp = loop ?? (trainer ? range : null);
+    const [a, b] = lp ?? range;
     const list = events.filter((e) => e.bar >= a && e.bar <= b);
-    if (!list.length) return;
+    if (!list.length) {
+      toast(a === b ? `Bar ${a + 1} is a rest, with no notes to play. Pick a bar with notes.` : `Bars ${a + 1} to ${b + 1} have no notes to play.`);
+      return;
+    }
     const offset = a * beatsPerBar;
     const length = (b - a + 1) * beatsPerBar;
+    let bpm = tempo;
+    const step = Math.max(2, Math.round(input.bpm * 0.05));
+    const target = Math.max(tempo, input.bpm);
     const lead = countIn ? beatsPerBar : 0;
     const t0 = now() + 0.1;
-    if (countIn) for (let k = 0; k < beatsPerBar; k++) click(t0 + k * spb, k === 0);
+    if (countIn) for (let k = 0; k < beatsPerBar; k++) click(t0 + (k * 60) / bpm, k === 0);
     const melodic = input.kind === 'melody' || input.kind === 'chord-melody';
-    const lp = loop;
-    let pass = 0;
+    // Each pass of the loop has its own start and tempo, so the trainer can speed up between passes.
+    const passes: { start: number; spb: number }[] = [{ start: t0 + (lead * 60) / bpm, spb: 60 / bpm }];
+    const timeOf = (p: number, beat: number) => passes[p].start + beat * passes[p].spb;
     let k = 0;
-    const startOf = (p: number, e: TabEvent) => t0 + (lead + p * length + (e.at - offset)) * spb;
+    let beat = 0;
     // A short look-ahead scheduler on the audio clock: steady timing, and the loop runs until stopped.
     const tick = () => {
       const horizon = now() + 0.35;
       for (;;) {
         if (k >= list.length) {
           if (!lp) break;
-          pass++;
+          const prev = passes.at(-1)!;
+          if (trainer && passes.length % 2 === 0 && bpm < target) {
+            bpm = Math.min(target, bpm + step);
+            setTempo(bpm);
+          }
+          passes.push({ start: prev.start + length * prev.spb, spb: 60 / bpm });
           k = 0;
         }
         const e = list[k];
-        const when = startOf(pass, e);
+        const p = passes.length - 1;
+        const when = timeOf(p, e.at - offset);
         if (when > horizon) break;
-        const ring = melodic ? e.dur * spb * 1.1 + 0.05 : undefined;
+        const ring = melodic ? e.dur * passes[p].spb * 1.1 + 0.05 : undefined;
         // A shape strum rolls low to high; picked notes together sound together.
         e.notes.forEach((x, j) => strum([x.midi], { when: when + (mode === 'shapes' ? j * 0.03 : 0), gapMs: 0, duration: ring, gain: x.finger ? GAIN[x.finger] : 0.85 }));
         k++;
       }
+      if (metronome) {
+        for (;;) {
+          const p = Math.floor(beat / length);
+          if (p >= passes.length || (!lp && beat >= length)) break;
+          const when = timeOf(p, beat % length);
+          if (when > horizon) break;
+          click(when, (beat % length) % beatsPerBar === 0);
+          beat++;
+        }
+      }
       const t = now();
-      if (t < t0 + lead * spb) setAt(null);
+      if (t < passes[0].start) setAt(null);
       else {
-        const p = lp ? Math.floor((t - t0 - lead * spb) / (length * spb)) : 0;
+        let p = passes.length - 1;
+        while (p > 0 && passes[p].start > t) p--;
         let shown: number | null = null;
-        for (const e of list) if (startOf(p, e) <= t) shown = e.at;
+        for (const e of list) if (timeOf(p, e.at - offset) <= t) shown = e.at;
         setAt(shown);
       }
       const last = list.at(-1)!;
-      if (!lp && t > startOf(0, last) + last.dur * spb + 0.4) stop();
+      if (!lp && t > timeOf(0, last.at - offset) + last.dur * passes[0].spb + 0.4) stop();
     };
     tick();
     timer.current = window.setInterval(tick, 40);
     setPlaying(true);
   };
+
+  // The neck above follows the tab: the notes sounding now are lit where the tab plays them.
+  useEffect(() => {
+    if (!follow || !playing || at === null) return;
+    const ev = events.find((e) => Math.abs(e.at - at) < 1e-6);
+    if (!ev?.notes.length || strings.length !== getTuning(state.instrument, state.tuning).strings.length) return;
+    dispatch({ type: 'set', patch: { view: 'notes', notePcs: [], coachNotes: null, range: null, voicingId: null, tapped: ev.notes.map((x) => `${x.string}:${x.fret + output.capo}`), caption: `${input.title}, bar ${ev.bar + 1}${ev.chord ? ` (${label(ev.chord)})` : ''}` } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at, follow, playing]);
 
   const choose = (s: Step) => {
     if (playing) stop();
@@ -562,7 +602,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       </div>
 
       <div className="tabc__controls">
-        <button className="btn btn--primary btn--sm" onClick={() => (playing ? stop() : start())} aria-label={playing ? 'Stop' : loop ? `Play bars ${loop[0] + 1} to ${loop[1] + 1} on a loop` : 'Play'}>
+        <button className="btn btn--primary btn--sm" onClick={() => (playing ? stop() : start())} aria-label={playing ? 'Stop' : loop ? (loop[0] === loop[1] ? `Play bar ${loop[0] + 1} on a loop` : `Play bars ${loop[0] + 1} to ${loop[1] + 1} on a loop`) : 'Play'}>
           {playing ? <IconStop width={14} height={14} /> : <IconPlay width={14} height={14} />}
           {playing ? 'Stop' : loop ? (loop[0] === loop[1] ? `Loop bar ${loop[0] + 1}` : `Loop bars ${loop[0] + 1}–${loop[1] + 1}`) : chapters && chapter !== null ? `Play ${chapters[chapter].name}` : 'Play'}
         </button>
@@ -573,7 +613,21 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
         <label className="tabc__check">
           <input type="checkbox" checked={countIn} onChange={(e) => setCountIn(e.target.checked)} /> Count-in
         </label>
+        <label className="tabc__check">
+          <input type="checkbox" checked={metronome} onChange={(e) => { if (playing) stop(); setMetronome(e.target.checked); }} /> Click
+        </label>
+        <label className="tabc__check">
+          <input type="checkbox" checked={trainer} onChange={(e) => { if (playing) stop(); setTrainer(e.target.checked); }} /> Speed trainer
+        </label>
+        <label className="tabc__check">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Show on neck
+        </label>
       </div>
+      {trainer && (
+        <p className="tabc__meta" role="status">
+          {tempo >= input.bpm ? `At the original tempo, ${input.bpm} bpm: the loop keeps going until you stop it.` : `Speed trainer: ${tempo} bpm now, ${Math.max(2, Math.round(input.bpm * 0.05))} bpm faster every two passes, up to ${input.bpm}. Stop and lower the tempo if it falls apart.`}
+        </p>
+      )}
 
       {interactive && input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
         <details className="tabc__paste" ref={pasteRef}>

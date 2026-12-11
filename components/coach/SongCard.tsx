@@ -37,7 +37,15 @@ const siteOf = (u: string) => {
  * A song broken down for learning: sections and chords, one arrangement per
  * level (worked out by the app), playable chips and a groove to strum along.
  */
-export function SongCard({ song, arrangements, groove, onSend, interactive }: { song: SongInput; arrangements: Arrangement[]; groove: Rhythm | null; onSend: (t: string) => void; interactive: boolean }) {
+export interface SourceCheck {
+  /** What kind of site it is, e.g. "rated by players". */
+  reliability: string;
+  confidence: 'high' | 'medium' | 'low';
+  agree: number;
+  of: number;
+}
+
+export function SongCard({ song, arrangements, groove, check, onSend, interactive }: { song: SongInput; arrangements: Arrangement[]; groove: Rhythm | null; check?: SourceCheck | null; onSend: (t: string) => void; interactive: boolean }) {
   const progress = useProgress();
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
@@ -73,6 +81,14 @@ export function SongCard({ song, arrangements, groove, onSend, interactive }: { 
               <a href={song.sourceUrl} target="_blank" rel="noopener noreferrer">
                 {site}
               </a>
+              {check && (
+                <span className={`song__trust song__trust--${check.confidence}`}>
+                  {' · '}
+                  {check.reliability}
+                  {' · '}
+                  {check.of === 0 ? 'no other source to compare' : check.agree > 0 ? `${check.agree} of ${check.of} other ${check.of === 1 ? 'source agrees' : 'sources agree'}` : `the ${check.of === 1 ? 'other source differs' : `${check.of} other sources differ`}: check against the recording`}
+                </span>
+              )}
             </>
           )}
         </p>

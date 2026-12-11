@@ -4,7 +4,24 @@
  */
 const ROMAN: Record<string, string> = { i: 'one', ii: 'two', iii: 'three', iv: 'four', v: 'five', vi: 'six', vii: 'seven' };
 
-export function speakable(md: string): string {
+const ORD = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+
+/** "x 0 2 2 1 0" on E A D G B E becomes "low E string muted, A string open, D string 2nd fret, …". */
+function byString(cells: string[], strings: string[]): string {
+  const name = (i: number) => {
+    const n = strings[i];
+    const repeated = strings.indexOf(n) !== strings.lastIndexOf(n);
+    if (!repeated) return `${n} string`;
+    return `${i === strings.indexOf(n) ? 'low' : 'high'} ${n} string`;
+  };
+  return cells.map((c, i) => `${name(i)} ${/x/i.test(c) ? 'muted' : c === '0' ? 'open' : `${ORD(Number(c))} fret`}`).join(', ');
+}
+
+/**
+ * @param strings Open-string names from the lowest, e.g. ["E","A","D","G","B","E"];
+ * with them a fret pattern is read string by string.
+ */
+export function speakable(md: string, strings?: string[]): string {
   let t = md
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
@@ -20,6 +37,7 @@ export function speakable(md: string): string {
     const cells = m.includes(' ') || m.includes('-') ? m.split(/[ -]/) : m.split('');
     if (cells.length < 4 || cells.length > 8 || !cells.every((c) => /^(x|\d{1,2})$/i.test(c))) return m;
     if (/^\d{4}$/.test(m)) return m; // a year or a plain number, not frets
+    if (strings && cells.length === strings.length) return byString(cells, strings);
     return 'frets ' + cells.map((c) => (/x/i.test(c) ? 'muted' : c)).join(', ');
   });
   // Roman-numeral progressions such as ii–V–I or IV-V.

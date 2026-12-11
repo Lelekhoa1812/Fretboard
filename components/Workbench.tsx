@@ -232,6 +232,13 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
               ))}
             </select>
           </label>
+          <label className="field field--check">
+            <input type="checkbox" checked={state.leftHanded} onChange={(e) => dispatch({ type: 'set', patch: { leftHanded: e.target.checked } })} />
+            <span>
+              Left-handed neck
+              <span className="field__hint">Mirrors the neck so it matches a left-handed instrument: the nut on the right, or the lowest string on the right when upright.</span>
+            </span>
+          </label>
         </>
       )}
     </div>

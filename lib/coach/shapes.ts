@@ -78,6 +78,8 @@ function claimedBefore(text: string, at: number): string | undefined {
     const after = window.slice(idx + m[0].length);
     // A lone letter is often a string or note name ("the A string", "A–C–E–G"), not a chord.
     if (plain && !m[3] && (/\b(low|high|open|bottom|top|the)\s+$/i.test(window.slice(0, idx)) || /^\s*-?\s*(string|note|shape|form|\()/i.test(after) || /^\s*[–,/]\s*[A-G]/.test(after) || /[A-G][♯♭#b]?\s*[–,/]\s*$/.test(window.slice(0, idx)))) continue;
+    // "A common fingering…": the article opening a sentence, not the chord.
+    if (sym === 'A' && !m[3] && !m[4] && /^\s+[a-z]/.test(after) && !/^\s+(chord|major|minor|then|and|or|to)\b/.test(after) && /(^|[.!?:]\s+|\n\s*(?:[-*]\s+)?)$/.test(window.slice(0, idx))) continue;
     last = sym;
     if (m[1]) lastBold = sym;
   }

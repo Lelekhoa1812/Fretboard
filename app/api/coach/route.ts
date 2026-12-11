@@ -134,6 +134,12 @@ export async function POST(req: Request) {
         if (e.type === 'error') console.error('[coach] error', e.detail);
         if (e.type === 'abort') done();
         if (e.type === 'history') console.warn('[coach] history', e.detail);
+        if (e.type === 'guard') {
+          // An app check caught the answer: a recital of the instructions, a wrong shape, a claim with no action.
+          const kind = /stream cut/.test(e.detail) ? 'cut' : /recited/.test(e.detail) ? 'leak' : /shapes/.test(e.detail) ? 'shape' : /no display/.test(e.detail) ? 'claim' : /wrote no answer/.test(e.detail) ? 'silent' : 'facts';
+          console.warn('[coach] guard', kind);
+          metric('coach.guard', 1, { kind });
+        }
         if (e.type === 'call') {
           const c = JSON.parse(e.detail) as { model: string; ttfoMs: number | null; responseMs: number; inTokens?: number; outTokens?: number };
           if (c.ttfoMs != null) metric('coach.ttfo_ms', c.ttfoMs, { model: c.model || 'none' });

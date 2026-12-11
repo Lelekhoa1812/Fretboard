@@ -161,7 +161,7 @@ describe('coach history', () => {
     expect(JSON.stringify(out)).not.toContain('stray');
     expect(JSON.stringify(out)).not.toContain('tool-call');
     const last = out.length - 1;
-    expect(String(out[last - 1].content)).toContain('<workspace>');
+    expect(String(out[last - 1].content)).toContain('<workspace note=');
     expect(JSON.stringify(out[last].content)).toContain('and G?');
   });
 });

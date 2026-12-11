@@ -25,7 +25,8 @@ import { ShapeProse } from './ShapeProse';
 import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
 import { TabCard, type TabInput, type TabOutput } from './TabCard';
-import { SongCard, type SongInput } from './SongCard';
+import { FIX_MESSAGE, REASON_LABEL, REASONS, type Reason } from '@/lib/coach/feedback';
+import { SongCard, type SongInput, type SourceCheck } from './SongCard';
 import { LevelPicker } from './LevelPicker';
 import { AskCard, askLead, askQuestions, type AskOutput } from './AskCard';
 import { answeredQuestion } from '@/lib/agent/ask';
@@ -155,7 +156,7 @@ function sanitise(messages: unknown): UIMessage[] {
     .filter((m): m is UIMessage => !!m && typeof m === 'object' && typeof (m as UIMessage).id === 'string' && Array.isArray((m as UIMessage).parts) && ((m as UIMessage).role === 'user' || (m as UIMessage).role === 'assistant'))
     .map((m) => ({
       ...m,
-      parts: m.parts.filter((p) => p.type !== 'reasoning' && p.type !== 'file' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error' || (p.type === 'tool-ask_user' && p.state === 'input-available'))),
+      parts: m.parts.filter((p) => p.type !== 'reasoning' && p.type !== 'file' && (p.type as string) !== 'steering-message' && (!isToolPart(p) || p.state === 'output-available' || p.state === 'output-error' || (p.type === 'tool-ask_user' && p.state === 'input-available'))),
     }))
     .filter((m) => m.parts.length > 0);
 }
@@ -488,11 +489,17 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
     const text = lastAssistant.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     return { id: lastAssistant.id, text, final: status === 'ready' || status === 'error', failed: status === 'error' };
   }, [messages, lastAssistant, status]);
+  // Spoken names of the open strings ("E", "A", …; flats as words would read badly, so sharps are spelled out).
+  const openStrings = useMemo(
+    () => getTuning(state.instrument, state.tuning).strings.map((m) => noteLabel(noteFromPc(mod12(m), state.accidentals)).replace('♭', ' flat').replace('♯', ' sharp')),
+    [state.instrument, state.tuning, state.accidentals],
+  );
   const voice = useVoiceMode({
     onUtterance: (t) => send(t),
     onInterrupt: () => stop(),
     answer: voiceAnswer,
     lastAnswerId: lastAssistant?.id ?? null,
+    strings: openStrings,
   });
   voiceOn.current = voice.active;
 
@@ -942,7 +949,7 @@ function Message({
           ))}
         </ul>
       )}
-      {text && !(last && busy) && <MessageActions id={message.id} text={text} canRegenerate={last} onRegenerate={onRegenerate} />}
+      {text && !(last && busy) && <MessageActions id={message.id} text={text} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} />}
     </div>
   );
 }
@@ -959,20 +966,23 @@ function followupsOf(m: UIMessage): { label: string; message: string }[] {
 }
 
 const FEEDBACK_KEY = 'fretboard.feedback.v1';
-function logFeedback(id: string, value: 'up' | 'down') {
+function logFeedback(id: string, value: 'up' | 'down', reason?: Reason) {
   try {
     const all = JSON.parse(localStorage.getItem(FEEDBACK_KEY) ?? '{}');
-    all[id] = { value, t: Date.now() };
+    all[id] = { value, reason, t: Date.now() };
     const keep = Object.entries(all).slice(-200);
     localStorage.setItem(FEEDBACK_KEY, JSON.stringify(Object.fromEntries(keep)));
   } catch {
     /* feedback is best-effort */
   }
+  // Only the verdict and reason go to the server, never the conversation.
+  void fetch('/api/feedback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id.slice(0, 80), value, reason }), keepalive: true }).catch(() => {});
 }
 
-function MessageActions({ id, text, canRegenerate, onRegenerate }: { id: string; text: string; canRegenerate: boolean; onRegenerate: () => void }) {
+function MessageActions({ id, text, canRegenerate, onRegenerate, onSend }: { id: string; text: string; canRegenerate: boolean; onRegenerate: () => void; onSend?: (t: string) => void }) {
   const { toast } = useShell();
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
+  const [reason, setReason] = useState<Reason | null>(null);
   return (
     <div className="msg__actions" role="group" aria-label="Answer actions">
       <button
@@ -1006,11 +1016,42 @@ function MessageActions({ id, text, canRegenerate, onRegenerate }: { id: string;
         aria-pressed={vote === 'down'}
         onClick={() => {
           setVote('down');
+          setReason(null);
           logFeedback(id, 'down');
         }}
       >
         {vote === 'down' ? 'Not right ✓' : 'Not right'}
       </button>
+      {vote === 'down' && (
+        <div className="msg__why" role="group" aria-label="What was wrong?">
+          {reason === null ? (
+            <>
+              <span className="msg__whyq">What was wrong?</span>
+              {REASONS.map((r) => (
+                <button
+                  key={r}
+                  className="chip chip--sm"
+                  onClick={() => {
+                    setReason(r);
+                    logFeedback(id, 'down', r);
+                  }}
+                >
+                  {REASON_LABEL[r]}
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              <span className="msg__whyq" role="status">Thanks, noted: {REASON_LABEL[reason].toLowerCase()}.</span>
+              {canRegenerate && onSend && (
+                <button className="chip chip--sm" onClick={() => onSend(FIX_MESSAGE[reason])}>
+                  Ask the coach to fix it
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1025,7 +1066,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   if (name === 'chord_from_frets' && done && !part.output?.error && Array.isArray(part.input?.frets)) {
     return <FretsCard initial={part.input!.frets as (number | null)[]} instrument={part.input?.instrument as string | undefined} tuning={part.input?.tuning as string | undefined} />;
   }
-  if (name === 'save_practice_plan') return done && !part.output?.error && part.input ? <PlanCard input={part.input} /> : done ? null : <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a practice plan…</span></div>;
+  if (name === 'save_practice_plan') return done && !part.output?.error && part.input ? <PlanCard input={part.input} /> : done ? null : <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Writing a practice plan…</span><Elapsed /></div>;
   if (name === 'create_quiz' && done && part.output?.quiz) {
     return <QuizCard quiz={part.output.quiz as Quiz} onDone={(summary) => onSend(summary)} record={recordAnswers} interactive={last} />;
   }
@@ -1041,7 +1082,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
     );
   }
   if (name === 'show_song' && done && part.output?.applied && part.input) {
-    return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} onSend={onSend} interactive={last} />;
+    return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} check={(part.output.check ?? null) as SourceCheck | null} onSend={onSend} interactive={last} />;
   }
   if (name === 'show_tab' && done && part.output?.applied && part.input) {
     return <TabCard input={part.input as unknown as TabInput} output={part.output as unknown as TabOutput} onSend={onSend} interactive={last} />;
@@ -1051,7 +1092,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   }
   if (name === 'practice_session') {
     if (done && part.output?.applied && part.input) return <SessionCard session={part.input as unknown as Session} extras={(part.output.extras ?? []) as Array<{ rhythm?: Rhythm; quiz?: Quiz }>} onSend={onSend} interactive={last} />;
-    if (!done) return <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Building your practice session…</span></div>;
+    if (!done) return <div className="receipt receipt--pending"><span className="receipt__dot" aria-hidden /><span>Building your practice session…</span><Elapsed /></div>;
   }
   if (name === 'start_lesson' && done && !part.output?.error && part.input) {
     return <LessonCard lesson={part.input as unknown as Lesson} onSend={onSend} interactive={last} />;
@@ -1067,6 +1108,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
     <div className={`receipt ${done ? '' : 'receipt--pending'}`}>
       {done ? <IconCheck width={16} height={16} /> : <span className="receipt__dot" aria-hidden />}
       <span>{done ? text : `${text}…`}</span>
+      {!done && <Elapsed />}
       {reapply && (
         <button className="link" onClick={() => {
             applyTool(name, part.output!, state, dispatch, part.input);
@@ -1077,6 +1119,17 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
       )}
     </div>
   );
+}
+
+/** Seconds a slow step has been running, shown after five so a long lookup does not look stuck. */
+function Elapsed() {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const t0 = Date.now();
+    const id = window.setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return secs >= 5 ? <span className="receipt__time" aria-hidden>{secs} s</span> : null;
 }
 
 function ChordOptions({ options }: { options: { symbol: string; why: string; voicingId?: string }[] }) {

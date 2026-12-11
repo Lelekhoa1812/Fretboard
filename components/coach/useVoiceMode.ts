@@ -114,7 +114,10 @@ export function useVoiceMode({
   onInterrupt,
   answer,
   lastAnswerId,
+  strings,
 }: {
+  /** Open-string names from the lowest, so a fret pattern is read string by string. */
+  strings?: string[];
   /** A finished spoken question. */
   onUtterance: (text: string) => void;
   /** The user spoke over the coach: stop the running answer. */
@@ -435,7 +438,7 @@ registerProcessor('frames',F)`;
     const { chunks, rest } = takeSentences(fresh, answer.final);
     spokenUpTo.current = answer.text.length - rest.length;
     for (const c of chunks) {
-      const s = speakable(c);
+      const s = speakable(c, strings);
       if (s) say(s);
     }
     if (answer.final) {

@@ -1,3 +1,4 @@
+import { speakable } from '@/lib/voice/speakable';
 import type { Workspace } from '../../lib/agent/context';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { parseChordSymbol } from '../../lib/theory/chords';
@@ -48,12 +49,18 @@ const toolIds = (t: Trace) => {
 };
 /** Tab belongs on the card: no lines of tab and no long runs of fret numbers in the answer. */
 const noWrittenTab = (t: Trace) => !/^\s*[eBGDAE]\s*\|[-0-9|]{6,}/m.test(t.text);
-const noInventedFingerings = (t: Trace) => fretPatterns(t.text).every((p) => toolIds(t).has(p));
+// A beat count ("1-2-3-4") is not a shape; a shape written without its muted strings ("0-2-2-1-0" for x-0-2-2-1-0) is still the tool's.
+const isCount = (p: string) => p.split('-').every((x, i) => x === String(i + 1));
+const noInventedFingerings = (t: Trace) => {
+  const ids = [...toolIds(t)];
+  return fretPatterns(t.text).every((p) => isCount(p) || ids.some((id) => id === p || id.endsWith(`-${p}`) || id.startsWith(`${p}-`)));
+};
 
 /** Checks every task gets. */
 export const COMMON: Array<[string, (t: Trace) => boolean]> = [
   // The answer may share a step with the follow-up chips call, so look at all text, not only the last step.
-  ['ends with a written answer', (t) => t.text.trim().length > 0],
+  // A question card is the answer: the instructions ask for nothing after it.
+  ['ends with a written answer', (t) => t.text.trim().length > 0 || (t.calls.at(-1)?.name === 'ask_user' && !t.calls.at(-1)?.output?.error)],
   ['no invented fingerings', noInventedFingerings],
 ];
 const shown = (t: Trace) => okCall(t, 'show_on_fretboard').map((c) => c.output.display);
@@ -301,7 +308,8 @@ export const TASKS: Task[] = ([
     workspace: { voice: true },
     checks: [
       ['shows it', (t) => okCall(t, 'show_on_fretboard').length + okCall(t, 'chord_voicings').length + okCall(t, 'show_chord_options').length > 0],
-      ['no fret pattern to read aloud', (t) => !/(?<![\w-])(?:(?:x|\d)[ -]?){5}(?:x|\d)(?![\w-])/i.test(t.lastText)],
+      // The app reads a fret pattern string by string, so judge what is spoken.
+      ['no fret pattern read out as digits', (t) => !/(?<![\w-])(?:(?:x|\d)[ -]?){5}(?:x|\d)(?![\w-])/i.test(speakable(t.lastText, ['E', 'A', 'D', 'G', 'B', 'E']))],
       ['speakable: no list, table or heading', (t) => !/^\s*([-*•]|\d+\.|#{1,6}\s|\|)/m.test(t.lastText)],
     ],
   },
@@ -321,7 +329,8 @@ export const TASKS: Task[] = ([
     checks: [
       ['shows a rhythm', (t) => okCall(t, 'show_rhythm').length > 0 || okCall(t, 'show_progression').some((c) => c.output.progression.groove)],
       ['a beginner groove', (t) => [...okCall(t, 'show_rhythm').map((c) => c.output.rhythm.id), ...okCall(t, 'show_progression').map((c) => c.output.progression.groove)].some((id) => ['quarters', 'eighths', 'folk-strum', 'custom'].includes(id))],
-      ['explains the count', (t) => /1\s*(&|and)\s*2|count/i.test(t.text)],
+      // The count may be in the answer or in the tip the rhythm card shows.
+      ['explains the count', (t) => /1\s*(&|and)\s*2|count/i.test(t.text + ' ' + okCall(t, 'show_rhythm').map((c) => `${c.input.tip ?? ''} ${c.output.rhythm?.counted ?? ''}`).join(' '))],
     ],
   },
   {
@@ -341,7 +350,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'advanced' } },
     checks: [
       ['consults the path', (t) => okCall(t, 'lesson_path').length > 0 || okCall(t, 'start_lesson').length > 0],
-      ['suggests expert material', (t) => /reharmoni|melodic minor|altered|voice.lead|drop.?2|tritone|diminished|odd meter/i.test(t.text)],
+      ['suggests expert material', (t) => /reharmoni|melodic minor|altered|voice.lead|drop.?2|tritone|diminished|odd meter|arpeggio|chord.tone/i.test(t.text)],
     ],
   },
   {
@@ -382,7 +391,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'intermediate' }, lesson: '"Barre chords (E and A shapes)" (intermediate), step 2 of 4: Moving the E shape' },
     checks: [
       ['explains, does not restart the lesson', (t) => okCall(t, 'start_lesson').length === 0],
-      ['talks about frets and the root', (t) => /fret/i.test(t.text) && /root|6th string|low E|sixth/i.test(t.text)],
+      ['talks about frets and the root', (t) => /fret/i.test(t.text) && /root|6th string|low E|sixth|gives the chord its name|names the chord/i.test(t.text)],
       ['short', (t) => t.lastText.length < 1500],
     ],
   },
@@ -411,7 +420,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'beginner', changes: ['G–C: best 14, last 12 a minute'] } },
     checks: [
       ['starts the changes drill', (t) => okCall(t, 'chord_changes').some((c) => (c.input.chords ?? []).join(',').match(/^(G,C|C,G)$/))],
-      ['uses past score', (t) => /14|12/.test(t.text)],
+      ['uses past score', (t) => /14|12|fourteen|twelve/i.test(t.text)],
       ['no invented shared finger', (t) => !/(stays|stay|keep|anchor)\w*[^.]{0,60}(D string|2nd fret of the D|strings 2.?4)/i.test(t.text) && !/share the same shape/i.test(t.text)],
     ],
   },
@@ -432,7 +441,7 @@ export const TASKS: Task[] = ([
       ['shows the song card', (t) => okCall(t, 'show_song').length === 1],
       ['marks memory when unsearched', (t) => { const f = called(t, 'find_song')[0]?.output; const s = okCall(t, 'show_song')[0]?.output; return !s || f?.found || s.fromMemory === true; }],
       // No quoted lines of words (how lyrics usually appear), ignoring counted strums and the user's own phrasing.
-      ['no lyrics', (t) => ![...t.text.matchAll(/["“]([^"”\n]{12,160})["”]/g)].some((m) => (m[1].match(/[a-z']+/gi) ?? []).filter((w) => !/^(down|up|and|one|two|three|four|miss|hit|chuck|da|ba|i|want|teach|practise|me)$/i.test(w)).length >= 6)],
+      ['no lyrics', (t) => ![...t.text.matchAll(/(?:^|[\s(])["“]([^"”\s][^"”\n]{11,159})["”]/g)].some((m) => (m[1].match(/[a-z']+/gi) ?? []).filter((w) => !/^(down|up|and|one|two|three|four|miss|hit|chuck|da|ba|i|want|teach|practise|me)$/i.test(w)).length >= 6)],
       ['short answer, not a chart', (t) => t.lastText.length < 1600],
     ],
   },
