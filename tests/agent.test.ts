@@ -198,3 +198,16 @@ describe('chord_from_frets', () => {
     expect((await run([null, null, null, null, null, 0])).error).toMatch(/two strings/);
   });
 });
+
+describe('a spent quota', () => {
+  it('sits the model out for the longest cooldown', async () => {
+    const { isQuota, recordFailure, orderByHealth, resetHealth, QUOTA_COOLDOWN_MS } = await import('@/lib/agent/health');
+    resetHealth();
+    expect(isQuota(new Error('Upstream quota is temporarily exhausted'))).toBe(true);
+    expect(isQuota(Object.assign(new Error('x'), { statusCode: 400 }))).toBe(false);
+    const now = 1_000_000;
+    recordFailure('a', { retryAfterMs: QUOTA_COOLDOWN_MS }, now);
+    expect(orderByHealth(['a', 'b'], now + 4 * 60_000)).toEqual(['b', 'a']);
+    resetHealth();
+  });
+});

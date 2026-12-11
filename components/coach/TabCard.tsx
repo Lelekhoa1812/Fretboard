@@ -49,6 +49,8 @@ interface Step {
 }
 
 const ROW = 15; // px between strings
+const MIN_BPM = 30;
+const MAX_BPM = 220;
 const CLEF = 40; // room for string names and the TAB clef
 const PAD = 14; // inside each bar, before the first note
 const TOP = 26; // chord names sit above the staff
@@ -125,14 +127,29 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const cur = steps.find((x) => x.id === step) ?? steps.at(-1)!;
   const [mode, setMode] = useState<Mode>('all');
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(input.level === 'beginner' ? 60 : 80);
+  // Tempo in bpm, from a slow practice pace up to well past the original.
+  const pace = (pct: number) => Math.max(MIN_BPM, Math.round((input.bpm * pct) / 100));
+  const maxBpm = Math.max(MAX_BPM, input.bpm);
+  const [tempo, setTempo] = useState(() => pace(input.level === 'beginner' ? 60 : 80));
   const [countIn, setCountIn] = useState(true);
   const [loop, setLoop] = useState<[number, number] | null>(null);
+  // A whole song comes in chapters (intro, verse, chorus…): one is shown and played at a time, or all of it.
+  const chapters = tab.sections && tab.sections.length > 1 ? tab.sections : null;
+  const [chapter, setChapter] = useState<number | null>(chapters ? 0 : null);
+  const range: [number, number] = chapters && chapter !== null ? [chapters[chapter].from, chapters[chapter].to] : [0, tab.bars - 1];
   const [at, setAt] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
   const staffRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   const [paste, setPaste] = useState('');
+  const pasteRef = useRef<HTMLDetailsElement>(null);
+  const openPaste = () => {
+    const d = pasteRef.current;
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    d.querySelector('textarea')?.focus({ preventScroll: true });
+  };
 
   useLayoutEffect(() => {
     const el = staffRef.current;
@@ -156,7 +173,18 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const perLine = Math.max(1, Math.floor((width - CLEF) / minBar));
   const barW = Math.min((width - CLEF) / perLine, minBar * 1.6);
   const scale = (barW - PAD) / (beatsPerBar * perBeat);
-  const lines = useMemo(() => Array.from({ length: Math.ceil(tab.bars / perLine) }, (_, l) => Array.from({ length: Math.min(perLine, tab.bars - l * perLine) }, (_, k) => l * perLine + k)), [tab.bars, perLine]);
+  // Lines of bars; each chapter starts on a new line under its name.
+  const [r0, r1] = range;
+  const lines = useMemo(() => {
+    const parts = chapters ? chapters.filter((c) => c.to >= r0 && c.from <= r1) : [{ name: '', from: r0, to: r1, repeats: undefined }];
+    return parts.flatMap((c) => {
+      const count = c.to - c.from + 1;
+      return Array.from({ length: Math.ceil(count / perLine) }, (_, l) => ({
+        title: l === 0 && chapters ? `${c.name}${c.repeats ? ` · play ${c.repeats} times` : ''}` : '',
+        bars: Array.from({ length: Math.min(perLine, count - l * perLine) }, (_, k) => c.from + l * perLine + k),
+      }));
+    });
+  }, [chapters, r0, r1, perLine]);
 
   // The left-hand shape for each chord: the engine's voicing when the tab plays exactly it, else the notes the tab plays.
   const shapes = useMemo(() => {
@@ -217,8 +245,8 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const start = () => {
     stopOther?.();
     stopOther = stop;
-    const spb = 60 / ((input.bpm * speed) / 100);
-    const [a, b] = loop ?? [0, tab.bars - 1];
+    const spb = 60 / tempo;
+    const [a, b] = loop ?? range;
     const list = events.filter((e) => e.bar >= a && e.bar <= b);
     if (!list.length) return;
     const offset = a * beatsPerBar;
@@ -268,8 +296,14 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
     if (playing) stop();
     setStep(s.id);
     setMode(s.mode);
-    setSpeed(s.speed);
-    setLoop(s.loop === 'start' ? [0, Math.min(1, tab.bars - 1)] : null);
+    setTempo(pace(s.speed));
+    setLoop(s.loop === 'start' ? [range[0], Math.min(range[0] + 1, range[1])] : null);
+  };
+
+  const pickChapter = (c: number | null) => {
+    if (playing) stop();
+    setChapter(c);
+    setLoop(null);
   };
 
   const pickBar = (i: number) => {
@@ -293,7 +327,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
 
   // Keep the line being played in view.
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const playingLine = at === null ? -1 : Math.floor(Math.floor(at / beatsPerBar) / perLine);
+  const playingLine = at === null ? -1 : lines.findIndex((ln) => ln.bars.includes(Math.floor(at / beatsPerBar + 1e-9)));
   useEffect(() => {
     if (playingLine >= 0) lineRefs.current[playingLine]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [playingLine]);
@@ -317,7 +351,18 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
           {[KIND_LABEL[input.kind], input.section, input.composer, input.key && `key of ${parseChordSymbol(input.key)?.label ?? input.key}`, tab.meter.join('/'), `${input.bpm} bpm`, output.capo ? `capo ${output.capo}` : null].filter(Boolean).join(' · ')}
         </p>
         {output.fromMemory && <p className="tabc__unverified">From the coach’s memory, not checked against a source</p>}
-        {input.kind === 'fingerstyle' && input.source !== 'user-supplied' && <p className="tabc__meta">An accompaniment built from the chords. The melody is in the published sheet music; paste a tab you have and the coach will make it playable.</p>}
+        {input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
+          <div className="tabc__honest" role="note">
+            <p>
+              <strong>Chords only, not the melody.</strong> This plays the song’s chords with a picking pattern, so it will not sound like the recording’s tune. The melody is copyrighted, so the coach does not write it out. Paste a tab you have (from a book, a lesson or a video’s description) and it becomes a card like this one, note for note.
+            </p>
+            {interactive && (
+              <button className="btn btn--secondary btn--sm" onClick={openPaste}>
+                Paste the melody tab
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       {(output.notes.length > 0 || output.pattern) && (
@@ -344,18 +389,32 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
         </div>
       )}
 
+      {chapters && (
+        <div className="tabc__chapters" role="radiogroup" aria-label="Chapters of the song: play one at a time">
+          {chapters.map((c, i) => (
+            <button key={i} role="radio" aria-checked={chapter === i} className="tabc__chapter" onClick={() => pickChapter(i)}>
+              {c.name}
+              <span className="tabc__chapterbars">{c.from === c.to ? `bar ${c.from + 1}` : `bars ${c.from + 1}–${c.to + 1}`}{c.repeats ? ` ×${c.repeats}` : ''}</span>
+            </button>
+          ))}
+          <button role="radio" aria-checked={chapter === null} className="tabc__chapter" onClick={() => pickChapter(null)}>
+            Whole song<span className="tabc__chapterbars">{tab.bars} bars</span>
+          </button>
+        </div>
+      )}
+
       <div className="tabc__steps" role="radiogroup" aria-label="Practise it step by step">
         {steps.map((s, i) => (
           <button key={s.id} role="radio" aria-checked={s.id === step} className="tabc__step" onClick={() => choose(s)}>
             <span className="tabc__stepno" aria-hidden>{i + 1}</span>
-            {s.label}
+            {s.id === 'full' && chapters ? (chapter === null ? 'Whole song' : 'Whole chapter') : s.label}
           </button>
         ))}
       </div>
       <p className="tabc__hint">{cur.hint}</p>
 
       <div className="tabc__staff" ref={staffRef} role="group" aria-label="Tab, line by line. Select a bar number to loop it; select a note to hear it.">
-        {lines.map((bars, l) => {
+        {lines.map(({ bars, title }, l) => {
           const w = CLEF + bars.length * barW;
           const first = bars[0];
           const lineEvents = events.filter((e) => e.bar >= first && e.bar <= bars.at(-1)!);
@@ -370,7 +429,8 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
             lastChord = e.chord;
           }
           return (
-            <div key={l} className="tabc__line" ref={(el) => { lineRefs.current[l] = el; }}>
+            <div key={`${chapter}-${l}`} className="tabc__line" ref={(el) => { lineRefs.current[l] = el; }}>
+              {title && <h4 className="tabc__linetitle">{title}</h4>}
               <svg width={w} height={height} viewBox={`0 0 ${w} ${height}`} role="img" aria-label={`Bars ${first + 1} to ${bars.at(-1)! + 1}`}>
                 {strings.map((name, s) => (
                   <text key={`n${s}`} x={9} y={staffTop + (n - 1 - s) * ROW + 3.5} className="tabc__sname" textAnchor="middle">
@@ -455,11 +515,11 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       <div className="tabc__controls">
         <button className="btn btn--primary btn--sm" onClick={() => (playing ? stop() : start())} aria-label={playing ? 'Stop' : loop ? `Play bars ${loop[0] + 1} to ${loop[1] + 1} on a loop` : 'Play'}>
           {playing ? <IconStop width={14} height={14} /> : <IconPlay width={14} height={14} />}
-          {playing ? 'Stop' : loop ? (loop[0] === loop[1] ? `Loop bar ${loop[0] + 1}` : `Loop bars ${loop[0] + 1}–${loop[1] + 1}`) : 'Play'}
+          {playing ? 'Stop' : loop ? (loop[0] === loop[1] ? `Loop bar ${loop[0] + 1}` : `Loop bars ${loop[0] + 1}–${loop[1] + 1}`) : chapters && chapter !== null ? `Play ${chapters[chapter].name}` : 'Play'}
         </button>
         <label className="tabc__speed">
-          <span>Speed {speed}% · {Math.round((input.bpm * speed) / 100)} bpm</span>
-          <input type="range" min={25} max={100} step={5} value={speed} onChange={(e) => { if (playing) stop(); setSpeed(Number(e.target.value)); }} aria-label="Speed" aria-valuetext={`${speed} percent, ${Math.round((input.bpm * speed) / 100)} bpm`} />
+          <span>Tempo {tempo} bpm{tempo === input.bpm ? ' (original)' : ` · original ${input.bpm}`}</span>
+          <input type="range" min={MIN_BPM} max={maxBpm} step={1} value={tempo} onChange={(e) => { if (playing) stop(); setTempo(Number(e.target.value)); }} aria-label="Tempo" aria-valuetext={`${tempo} beats per minute; the original is ${input.bpm}`} />
         </label>
         <label className="tabc__check">
           <input type="checkbox" checked={countIn} onChange={(e) => setCountIn(e.target.checked)} /> Count-in
@@ -467,8 +527,8 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       </div>
 
       {interactive && input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
-        <details className="tabc__paste">
-          <summary>Have the real tab? Paste it here</summary>
+        <details className="tabc__paste" ref={pasteRef}>
+          <summary>Paste the melody tab</summary>
           <p className="tabc__meta">Paste a tab you have for “{input.title}” (from a book, a lesson or a video’s description), one line per string. The coach turns it into this kind of card, with picking fingers, shapes and practice steps.</p>
           <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={7} spellCheck={false} aria-label={`Tab for ${input.title}`} placeholder={'e|-----0-----|\nB|---1---1---|\nG|-0-------0-|\nD|-----------|\nA|-3---------|\nE|-----------|'} />
           <button className="btn btn--primary btn--sm" disabled={!/\|.*\d/.test(paste)} onClick={() => onSend(`Here is a tab I have for "${input.title}". Make it playable and teach it to me at my level, section by section:\n${paste.trim()}`)}>

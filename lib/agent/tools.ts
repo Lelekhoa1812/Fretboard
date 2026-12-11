@@ -10,7 +10,7 @@ import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
-import { FINGER_PATTERNS, barChords, fingerstyle, lessonFacts, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
+import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -66,6 +66,9 @@ export const voicingSummary = (v: Voicing) => ({
 });
 
 /** The text of the latest user message in a tool call's context. */
+/** The most notes one card carries (a whole song or a pasted piece), so the chat history stays small. */
+const MAX_SONG_EVENTS = 2000;
+
 function lastUserText(messages: unknown): string {
   if (!Array.isArray(messages)) return '';
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -85,6 +88,8 @@ export function buildTools(initial: Workspace) {
   const currentTuning = () => getTuning(ws.instrument, ws.tuning);
   // Whether this answer found the song online; show_song marks memory charts from it, not from the model.
   let songSource: string | null = null;
+  // The sections find_song read, so a whole-song card does not need the model to copy them.
+  let foundSections: Array<{ name: string; chords: string[]; repeats: number }> | null = null;
 
   return {
     lookup_chord: tool({
@@ -585,7 +590,7 @@ export function buildTools(initial: Workspace) {
           bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
           tuning: best.sheet.tuning ?? null,
           // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
-          sections: best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; }),
+          sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
           chords: best.sheet.chords,
           agreement: `${agree} of ${sources.length - 1} other sources agree on these chords`,
           // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
@@ -659,6 +664,8 @@ export function buildTools(initial: Workspace) {
         key: z.string().max(8).optional(),
         chords: z.array(z.object({ chord: z.string().min(1).max(24), beats: z.number().min(0.5).max(12).optional() })).max(32).optional().describe('One per bar unless beats says otherwise'),
         pattern: z.enum(patternIds).optional().describe('Picking pattern for fingerstyle'),
+        wholeSong: z.boolean().optional().describe('Fingerstyle: arrange the whole song from the sections find_song just found (no need to repeat them); the card splits it into chapters the user plays one at a time'),
+        sections: z.array(z.object({ name: z.string().min(1).max(40), chords: z.array(z.string().min(1).max(24)).min(1).max(32).describe('One per bar'), repeats: z.number().int().min(1).max(16).optional() })).max(16).optional().describe('Fingerstyle: the whole song as sections in playing order, when find_song found none (otherwise use wholeSong)'),
         notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
         pasted: z.string().max(16000).optional().describe('The tab exactly as the user pasted it. For kind pasted you may leave it out: the app then reads the tab from the user\'s latest message, which is faster for long tabs.'),
         fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
@@ -666,6 +673,9 @@ export function buildTools(initial: Workspace) {
       execute: async (x, opts) => {
         const t = currentTuning();
         // A long tab is read from the user's own message rather than copied through the model.
+        // A tab in the user's latest message is what they want to learn: the card plays it as written,
+        // never notes the model made up instead.
+        if (x.kind !== 'pasted' && !x.pasted?.trim() && looksLikeTab(lastUserText(opts?.messages))) x = { ...x, kind: 'pasted', source: 'user-supplied', notes: undefined };
         if (x.kind === 'pasted' && !x.pasted?.trim()) x = { ...x, pasted: lastUserText(opts?.messages) };
         const meter = (x.meter ?? '4/4').split('/').map(Number) as [number, number];
         const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
@@ -699,11 +709,18 @@ export function buildTools(initial: Workspace) {
             tab = teachable(tab, t.strings.length);
           }
         } else if (x.kind === 'fingerstyle') {
-          if (!x.chords?.length) return { error: 'Fingerstyle needs chords (one per bar unless beats says otherwise).' };
-          const bad = x.chords.map((c) => c.chord).filter((c) => !parseChordSymbol(c));
+          // The song's parts: the sections find_song read, the sections given, or one phrase of chords.
+          const parts: Array<{ name: string; chords: Array<{ chord: string; beats?: number }>; repeats?: number }> =
+            x.sections?.length ? x.sections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
+            : x.wholeSong && foundSections?.length ? foundSections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
+            : x.chords?.length ? [{ name: x.section ?? 'Phrase', chords: x.chords }]
+            : [];
+          if (!parts.length) return { error: x.wholeSong ? 'No sections to arrange: call find_song first, or give sections (name and chords, one per bar).' : 'Fingerstyle needs chords (one per bar unless beats says otherwise), or wholeSong after find_song.' };
+          x = { ...x, chords: parts.flatMap((p) => p.chords) };
+          const bad = x.chords!.map((c) => c.chord).filter((c) => !parseChordSymbol(c));
           if (bad.length) return { error: `Unreadable chords: ${[...new Set(bad)].join(', ')}. ${chordSymbolDoc}` };
           const lv = x.level as 'beginner' | 'intermediate' | 'advanced' | 'expert';
-          let symbols = x.chords.map((c) => (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(parseChordSymbol(c.chord)!, lv) : parseChordSymbol(c.chord)!.symbol));
+          let symbols = x.chords!.map((c) => (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(parseChordSymbol(c.chord)!, lv) : parseChordSymbol(c.chord)!.symbol));
           if (symbols.some((s, i) => s !== parseChordSymbol(x.chords![i].chord)!.symbol)) notes.push('Some chords are simplified for this level; they still fit.');
           if (lv === 'beginner' || lv === 'intermediate') {
             const best = bestCapo([...new Set(symbols)], lv === 'beginner' ? 7 : 5);
@@ -717,8 +734,20 @@ export function buildTools(initial: Workspace) {
             }
           }
           const pattern = x.pattern && FINGER_PATTERNS[x.pattern].meters.includes(x.meter ?? '4/4') ? x.pattern : meter[0] === 3 ? 'waltz-arpeggio' : meter[0] === 12 || meter[0] === 6 ? 'nocturne-broad' : lv === 'beginner' ? 'pima-arpeggio' : lv === 'intermediate' ? 'travis' : 'flowing-sixteenths';
-          chordsShown = symbols;
-          const fs = fingerstyle(symbols.map((s, i) => ({ chord: s, beats: x.chords![i].beats })), pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open', { simplify: lv === 'beginner', minBars: 4, cadence: true });
+          chordsShown = [...new Set(symbols)];
+          let k = 0;
+          const arranged = parts.map((p) => ({ ...p, chords: p.chords.map((c) => ({ chord: symbols[k++], beats: c.beats })) }));
+          let fs = fingerstyleSong(arranged, pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open', { simplify: lv === 'beginner' });
+          // A very long song at a busy pattern would overflow one card: keep whole chapters from the start.
+          if (fs.sections && fs.events.length > MAX_SONG_EVENTS) {
+            const secs = fs.sections;
+            let keep = secs.length;
+            while (keep > 1 && fs.events.filter((e) => e.bar <= secs[keep - 1].to).length > MAX_SONG_EVENTS) keep--;
+            const last = secs[keep - 1].to;
+            fs = { ...fs, events: fs.events.filter((e) => e.bar <= last), bars: last + 1, sections: secs.slice(0, keep) };
+            notes.push(`This card holds the first ${keep} of ${secs.length} chapters (${secs.slice(keep).map((c) => c.name).join(', ')} next); ask for the rest when these feel easy.`);
+          }
+          if (fs.sections) notes.push(`The whole song in ${fs.sections.length} chapters; pick one to play it on its own.`);
           shapes = fs.shapes;
           notes.push(...fs.changes);
           const { shapes: _s, changes: _c, ...plain } = fs;
@@ -743,7 +772,7 @@ export function buildTools(initial: Workspace) {
         }
         if ('error' in tab) return { error: tab.error };
         if (tab.moved) notes.push(tab.moved);
-        if (tab.events.length > (x.kind === 'pasted' ? 1500 : 400)) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
+        if (tab.events.length > (x.kind === 'pasted' || tab.sections ? MAX_SONG_EVENTS : 400)) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
         // Played pitches include the capo; frets on the card stay relative to it.
         if (capo) for (const e of tab.events) for (const nn of e.notes) nn.midi += capo;
         const pattern = (tab as Tab & { pattern?: string }).pattern;
@@ -764,7 +793,7 @@ export function buildTools(initial: Workspace) {
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(spelled.some(Boolean) ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names),
-          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first), using only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.

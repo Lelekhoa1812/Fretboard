@@ -62,6 +62,17 @@ export function isTransient(err: unknown): boolean {
   return s == null || s === 408 || s === 409 || s === 425 || s === 429 || s >= 500;
 }
 
+/**
+ * A spent quota (HTTP 429, or the gateway's "quota exhausted" message) lasts
+ * minutes, not seconds; each retry costs a visitor about 12 s before the next
+ * model starts, so such a model sits out for the longest cooldown.
+ */
+export const QUOTA_COOLDOWN_MS = MAX_COOLDOWN_MS;
+export function isQuota(err: unknown): boolean {
+  const e = err as { statusCode?: number; message?: string } | null;
+  return e?.statusCode === 429 || /quota|exhausted|rate.?limit|too many requests/i.test(String(e?.message ?? err ?? ''));
+}
+
 /** Retry-After from an AI SDK APICallError, if present. */
 export function retryAfterMs(err: unknown): number | undefined {
   const headers = (err as { responseHeaders?: Record<string, string> } | null)?.responseHeaders;

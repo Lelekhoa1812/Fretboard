@@ -36,6 +36,47 @@ export interface Tab {
   events: TabEvent[];
   /** Highest fret used: how far up the neck the piece goes. */
   maxFret: number;
+  /** Chapters of a whole song or piece (bars from..to, 0-based, inclusive), in playing order. */
+  sections?: TabSection[];
+}
+
+export interface TabSection {
+  name: string;
+  from: number;
+  to: number;
+  /** How many times the section is played in the song (the card writes it out once). */
+  repeats?: number;
+}
+
+/** Whether a message holds ASCII tab: four or more string lines such as e|--0--3--|. */
+export function looksLikeTab(text: string): boolean {
+  return (text.match(/^\s*[A-Ga-g][#b]?\s*[|:][-0-9|xhpbr/\\~ ]{6,}/gm) ?? []).length >= 4;
+}
+
+/**
+ * A whole song as fingerstyle: each section arranged on its own (so a chapter
+ * starts cleanly on its first bar), then joined, with the held ending only on
+ * the last one. Short sections are not padded, so the chapters match the song.
+ */
+export function fingerstyleSong(parts: Array<{ name: string; chords: Array<{ chord: string; beats?: number }>; repeats?: number }>, patternId: string, tuning: Tuning, meter: [number, number] = [4, 4], position: 'open' | 'neck' = 'open', opts: { simplify?: boolean } = {}) {
+  const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
+  const one = parts.length === 1;
+  const events: TabEvent[] = [];
+  const sections: TabSection[] = [];
+  const shapes: ReturnType<typeof fingerstyle>['shapes'] = [];
+  const changes = new Set<string>();
+  let bar = 0;
+  let maxFret = 0;
+  parts.forEach((p, i) => {
+    const t = fingerstyle(p.chords, patternId, tuning, meter, position, { simplify: opts.simplify, minBars: one ? 4 : 0, cadence: i === parts.length - 1 });
+    for (const e of t.events) events.push({ ...e, at: e.at + bar * beatsPerBar, bar: e.bar + bar });
+    sections.push({ name: p.name, from: bar, to: bar + t.bars - 1, ...(p.repeats && p.repeats > 1 ? { repeats: p.repeats } : {}) });
+    for (const sh of t.shapes) if (!shapes.some((x) => x.chord === sh.chord && x.frets === sh.frets)) shapes.push(sh);
+    for (const c of t.changes) changes.add(c);
+    maxFret = Math.max(maxFret, t.maxFret);
+    bar += t.bars;
+  });
+  return { meter, bars: bar, events, maxFret, ...(one ? {} : { sections }), shapes, changes: [...changes] };
 }
 
 /** "E4", "F#3", "Bb5" -> MIDI (C4 = 60). */
@@ -379,6 +420,25 @@ export function lessonFacts(tab: Tab, names: string[]) {
       why,
     };
   });
+  const chordsIn = (from: number, to: number) => [...new Set(tab.events.filter((e) => e.bar >= from && e.bar <= to && e.chord).map((e) => parseChordSymbol(e.chord!)?.symbol ?? e.chord!))];
+  const hardestIn = (from: number, to: number) => {
+    let h = from;
+    for (let b = from; b <= to; b++) if (perBar[b].score > perBar[h].score) h = b;
+    return h;
+  };
+  // A whole song: facts per chapter, with the opening bars of each, so a long song stays short to read.
+  if (tab.sections?.length) {
+    const chapters = tab.sections.map((c) => {
+      const h = hardestIn(c.from, c.to);
+      return {
+        chapter: `${c.name} (bars ${c.from + 1}–${c.to + 1}${c.repeats ? `, played ${c.repeats} times` : ''}): ${chordsIn(c.from, c.to).join(', ')}`,
+        opening: perBar.slice(c.from, Math.min(c.to, c.from + 1) + 1).map((x) => x.fact),
+        hardestBar: `bar ${h + 1}: ${perBar[h].why}`,
+      };
+    });
+    const h = hardestIn(0, tab.bars - 1);
+    return { bars: tab.bars, chapters, hardestBar: `bar ${h + 1} (${tab.sections.find((c) => h >= c.from && h <= c.to)?.name}): ${perBar[h].why}` };
+  }
   const size = tab.bars > 8 ? 4 : 2;
   const sections = Array.from({ length: Math.ceil(tab.bars / size) }, (_, k) => {
     const from = k * size + 1;

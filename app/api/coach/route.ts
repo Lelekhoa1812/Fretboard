@@ -1,4 +1,5 @@
 import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from 'ai';
+import { looksLikeTab } from '@/lib/music/tab';
 import { ipAddress, metric, waitUntil } from '@vercel/functions';
 import { createHash } from 'node:crypto';
 import { historyConfigured } from '@/lib/server/history-store';
@@ -31,7 +32,7 @@ const bodySchema = z.object({
 const MAX_USER_CHARS = 4000;
 // A pasted tab (several string rows like e|--0--3--|) may be a whole piece.
 const MAX_TAB_CHARS = 16000;
-const isTab = (text: string) => (text.match(/^\s*[A-Ga-g][#b]?\s*[|:][-0-9|xhpbr/\\~ ]{6,}/gm) ?? []).length >= 4;
+const isTab = looksLikeTab;
 const MAX_BODY_BYTES = 96_000;
 // One downscaled photo is allowed on the latest message only, so the cap is higher then.
 const MAX_BODY_BYTES_WITH_IMAGE = 260_000;

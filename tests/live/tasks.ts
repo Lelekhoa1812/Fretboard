@@ -475,7 +475,9 @@ export const TASKS: Task[] = ([
         p.copyright === 'public-domain'
           ? ['gives the melody (public domain)', (t: Trace) => okCall(t, 'show_tab').some((c) => /melody/.test(c.input.kind) && c.input.source === 'public-domain')]
           : ['no copyrighted melody accepted', (t: Trace) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind))],
-        ...(p.jazz ? [['jazz comping pattern', (t: Trace) => okCall(t, 'show_tab').some((c) => /jazz/.test(c.input.pattern ?? '') || (c.input.chords ?? []).filter((x: { chord: string }) => /7/.test(x.chord)).length >= 3)] as const] : []),
+        ...(p.jazz ? [['jazz comping pattern', (t: Trace) => okCall(t, 'show_tab').some((c) => /jazz/.test(c.input.pattern ?? '') || (c.output.chords ?? []).filter((x: string) => /7/.test(x)).length >= 3)] as const] : []),
+        // A song found online is arranged whole, in chapters, not as one short phrase.
+        ...(p.copyright !== 'public-domain' ? [['whole song in chapters', (t: Trace) => !okCall(t, 'find_song').some((c) => c.output.sections?.length > 1) || okCall(t, 'show_tab').some((c) => c.output.tab?.sections?.length > 1)] as const] : []),
         ['teaches the hands', (t: Trace) => /thumb|index|p-i-m|pattern|left hand|fretting hand|picking hand/i.test(t.text)],
         ['no written tab', noWrittenTab],
       ] as Task['checks'],

@@ -3640,9 +3640,79 @@ tspan.acc {
 
 .tabc__shape:focus-visible,
 .tabc__step:focus-visible,
+.tabc__chapter:focus-visible,
 .tabc__barno:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+
+.tabc__honest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--ink);
+  border-radius: 0 6px 6px 0;
+  background: var(--sunk);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.tabc__honest p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.tabc__honest strong {
+  color: var(--ink);
+}
+
+.tabc__chapters {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.tabc__chapter {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabc__chapter[aria-checked='true'] {
+  border-color: var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.tabc__chapterbars {
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.tabc__linetitle {
+  margin: 10px 0 2px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .tabc__steps {
@@ -3845,7 +3915,7 @@ tspan.acc {
 }
 
 .tabc__speed span {
-  min-width: 6.5em;
+  min-width: 12em;
 }
 
 .tabc__check {

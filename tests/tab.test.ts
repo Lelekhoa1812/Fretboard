@@ -209,7 +209,7 @@ describe('lesson facts', () => {
     if ('error' in raw) throw new Error(raw.error);
     const f = lessonFacts(teachable(raw, 6), ['E', 'A', 'D', 'G', 'B', 'e']);
     expect(f.bars).toBe(2);
-    expect(f.perBar[0]).toMatch(/thumb C \(A string, fret 3\)/);
+    expect(f.perBar?.[0]).toMatch(/thumb C \(A string, fret 3\)/);
     expect(f.hardestBar).not.toMatch(/inside/);
   });
 });
@@ -244,5 +244,53 @@ describe('the copyright gate, harder cases', () => {
   it('takes user-supplied notes only when the user gave them', async () => {
     expect((await run({ kind: 'melody', source: 'user-supplied' })).kind).toBe('fingerstyle');
     expect((await run({ kind: 'melody', source: 'user-supplied' }, 'My tune: A4 B4 C5 E5 D5')).kind).toBe('melody');
+  });
+});
+
+describe('a whole song as fingerstyle', () => {
+  const parts = [
+    { name: 'Intro', chords: [{ chord: 'Am' }, { chord: 'F' }] },
+    { name: 'Verse', chords: [{ chord: 'C' }, { chord: 'G' }, { chord: 'Am' }, { chord: 'F' }], repeats: 2 },
+    { name: 'Chorus', chords: [{ chord: 'F' }, { chord: 'G' }, { chord: 'C' }, { chord: 'Am' }] },
+  ];
+  it('arranges every section in order, as chapters', async () => {
+    const { fingerstyleSong, lessonFacts } = await import('@/lib/music/tab');
+    const t = fingerstyleSong(parts, 'travis', g);
+    expect(t.bars).toBe(10);
+    expect(t.sections).toEqual([{ name: 'Intro', from: 0, to: 1 }, { name: 'Verse', from: 2, to: 5, repeats: 2 }, { name: 'Chorus', from: 6, to: 9 }]);
+    // Every chapter starts on its own first chord, and only the last ends on a held chord.
+    expect(t.events.find((e) => e.bar === 2)!.chord).toBe('C');
+    expect(t.events.filter((e) => e.bar === 9).length).toBeLessThan(t.events.filter((e) => e.bar === 5).length);
+    for (const e of t.events) expect(e.bar).toBe(Math.floor(e.at / 4));
+    const f = lessonFacts(t, ['E', 'A', 'D', 'G', 'B', 'e']);
+    expect(f.chapters?.map((c) => c.chapter)).toEqual(['Intro (bars 1–2): Am, F', 'Verse (bars 3–6, played 2 times): C, G, Am, F', 'Chorus (bars 7–10): F, G, C, Am']);
+  });
+  const run = async (x: any) => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+    return (buildTools(ws).show_tab as any).execute({ title: 'X', level: 'intermediate', bpm: 70, ...x }, { toolCallId: 't', messages: [] });
+  };
+  it('asks for find_song first when wholeSong has nothing to arrange', async () => {
+    expect((await run({ kind: 'fingerstyle', source: 'chords-only', wholeSong: true })).error).toMatch(/find_song first/);
+  });
+  it('is built by show_tab from the sections given', async () => {
+    const out = await run({ kind: 'fingerstyle', source: 'chords-only', sections: parts.map((p) => ({ name: p.name, chords: p.chords.map((c) => c.chord), repeats: p.repeats })) });
+    expect(out.error).toBeUndefined();
+    expect(out.tab.sections.map((c: { name: string }) => c.name)).toEqual(['Intro', 'Verse', 'Chorus']);
+    expect(out.note).toMatch(/3 chapters/);
+  });
+});
+
+describe('a tab in the user message', () => {
+  it('is played as written, even when the model asks for a melody with notes of its own', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+    const tabText = ['e|-------0-------|-------3-------|', 'B|-----1---1-----|-----0---0-----|', 'G|---0-------0---|---0-------0---|', 'D|-2-------------|---------------|', 'A|---------------|---------------|', 'E|---------------|-3-------------|'].join('\n');
+    const out = await (buildTools(ws).show_tab as any).execute(
+      { title: 'X', level: 'beginner', bpm: 70, kind: 'melody', source: 'composed-exercise', notes: 'E4:1 F#4:1 G4:1 A4:1 B4:4' },
+      { toolCallId: 't', messages: [{ role: 'user', content: `Make this playable:\n${tabText}` }] },
+    );
+    expect(out.kind).toBe('pasted');
+    expect(out.tab.bars).toBe(2);
   });
 });

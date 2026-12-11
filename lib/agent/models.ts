@@ -6,7 +6,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { isTransient, orderByHealth, recordFailure, recordSuccess, retryAfterMs } from './health';
+import { isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordFailure, recordSuccess, retryAfterMs } from './health';
 
 /**
  * FreeRouter is an OpenAI-compatible gateway. Free-tier upstreams come and go
@@ -67,7 +67,7 @@ class EmptyResponseError extends Error {
 }
 
 function noteFailure(modelId: string, err: unknown) {
-  if (err instanceof EmptyResponseError || isTransient(err)) recordFailure(modelId, { retryAfterMs: retryAfterMs(err) });
+  if (err instanceof EmptyResponseError || isTransient(err)) recordFailure(modelId, { retryAfterMs: Math.max(retryAfterMs(err) ?? 0, isQuota(err) ? QUOTA_COOLDOWN_MS : 0) });
 }
 
 export function fallbackModel(
