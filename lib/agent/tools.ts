@@ -10,6 +10,8 @@ import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
 import { findTabs, loadTabPage, songsterrIdOf, tabLinkIn, type FoundTab, type TabPage } from '../songs/tabpage';
 import { analyseTab, creditOf, namesSong, TEXTURE_LABEL } from '../songs/tabqa';
+import { keyOfChords, keyOfNotes, keysMatch, sameHarmony, soundingKey } from '../songs/harmony';
+import { ugSearch, ugSheet, type UgSheet, type UgStrum } from '../songs/ultimate';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
@@ -156,6 +158,26 @@ function lastUserTurn(messages: unknown): unknown[] {
   return [];
 }
 
+/**
+ * Checks a chord sheet's key against the key a note-for-note tab of the same song really plays. Only a
+ * confirmation is reported: a key read from a tab's notes is noisy (riffs, solos and arrangements lean away
+ * from the song's key), so a difference is not evidence the sheet is wrong. Tabs are often written without
+ * the capo the chords use, so a match as written counts too.
+ */
+export function crossCheckKey(sheet: { chords: string[]; sections: Array<{ chords: string[] }>; capo?: number }, page: TabPage | null): { verdict: 'matches'; line: string } | null {
+  if (!page?.ok || !page.tab) return null;
+  const seq = sheet.sections.flatMap((x) => x.chords);
+  const fromChords = keyOfChords(seq.length >= 2 ? seq : sheet.chords);
+  const fromTab = keyOfNotes(page.tab.events.flatMap((e) => e.notes.map((n) => ({ midi: n.midi + (page.capo ?? 0), beats: e.dur }))));
+  if (!fromChords || !fromTab || fromChords.fit < 0.75 || fromTab.strength < 0.75) return null;
+  const sounds = { tonic: (fromChords.tonic + (sheet.capo ?? 0)) % 12, mode: fromChords.mode };
+  if (keysMatch(sounds, fromTab)) return { verdict: 'matches', line: `key agrees with the Songsterr tab (${fromTab.label})` };
+  // The tab written in the shapes without the capo (a sheet "G, capo 1" and a tab in G).
+  const written = fromTab && keyOfNotes(page.tab.events.flatMap((e) => e.notes.map((n) => ({ midi: n.midi, beats: e.dur }))));
+  if (sheet.capo && written && keysMatch(fromChords, written)) return { verdict: 'matches', line: `shapes agree with the Songsterr tab (${written.label}, written without the capo)` };
+  return null;
+}
+
 const FINGERPICK = /finger ?(style|pick|picked|picking)|note[- ]for[- ]note|note by note|the melody|chord[- ]melody|classical guitar|solo guitar/;
 
 function userNamed(artist: string | undefined, messages: unknown): boolean {
@@ -199,7 +221,7 @@ export function buildTools(initial: Workspace) {
   // Whether this answer found the song online; show_song marks memory charts from it, not from the model.
   let songSource: string | null = null;
   // How far the last lookup's chords can be trusted, shown on the song card.
-  let songCheck: { reliability: string; confidence: 'high' | 'medium' | 'low'; agree: number; of: number } | null = null;
+  let songCheck: { reliability: string; confidence: 'high' | 'medium' | 'low'; agree: number; of: number; tab?: { verdict: 'matches'; line: string } } | null = null;
   // The sections find_song read, so a whole-song card does not need the model to copy them.
   let foundSections: Array<{ name: string; chords: string[]; repeats: number }> | null = null;
   // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
@@ -210,6 +232,8 @@ export function buildTools(initial: Workspace) {
   // The names the song was searched under, so show_tab can check the tab it loads is that song.
   let soughtTitles: string[] = [];
   let soughtArtist: string | undefined;
+  // Strumming written down on the sheet the coach teaches from, so show_song can play it rather than a guess.
+  let sheetStrums: { url: string; strums: UgStrum[] } | null = null;
   // The versions find_song last offered, most played first: the card marks that one when the model forgets to.
   let offeredVersions: Array<{ artist: string }> = [];
 
@@ -731,17 +755,32 @@ export function buildTools(initial: Workspace) {
         const fingerAsk = FINGERPICK.test(userSaid(lastUserTurn(opts?.messages)));
         const tabSearch = findTabs(title, artist, { aka, level: ws.practice?.level, fingerstyle: fingerAsk, deep: fingerAsk, verify: fingerAsk, timeoutMs: fingerAsk ? 26_000 : 8_000 });
         // Two searches at once: the open web, and the sites where players rate and correct transcriptions.
-        const [open, trusted] = await Promise.all([
+        // Ultimate Guitar's own search too: players rate every version there, so the best-rated sheet is found
+        // even when the general search misses it, and its rating says how far to trust it.
+        const ugType = ws.instrument === 'ukulele' ? 'Ukulele Chords' : 'Chords';
+        const ugRead: Promise<UgSheet[]> = ugSearch(title, artist, { titles: [title, ...(aka ?? [])], timeoutMs: 6_000 })
+          .then((vs) => Promise.all(vs.filter((v) => v.type === ugType).slice(0, 3).map((v) => ugSheet(v.url, { timeoutMs: 8_000 }))))
+          .then((xs) => xs.filter((x): x is UgSheet => !!x))
+          .catch(() => []);
+        const [open, trusted, ugSheets] = await Promise.all([
           webSearch(query, { numResults: 8, timeoutMs: 15_000 }),
           webSearch(query, { numResults: 6, includeDomains: TRUSTED_SITES, timeoutMs: 15_000 }),
+          ugRead,
         ]);
+        const ugByUrl = new Map(ugSheets.map((u) => [u.url, u]));
         const { tabs, versions: tabVersions, steps: tabSteps, aliases, loaded } = await tabSearch;
         foundTabs = tabs;
         checkedPages = loaded;
         soughtTitles = [title, ...(aka ?? []), ...aliases];
         soughtArtist = artist;
+        // The best note-for-note tab, read at the same time as the chord sheets, so the sheet's key can be checked
+        // against what the tab really plays.
+        // Only the artist's own part counts: an arrangement (Laurence Juber's "Let It Be") may be in another key.
+        const keyTab = tabs.find((t) => !t.arranger && !/finger ?style|acoustic|cover|arrange|solo|classical|live/i.test(`${t.title} ${t.url}`) && (!artist || namesSong({ title: t.artist }, [artist]) || namesSong({ title: artist }, [t.artist])));
+        const tabProbe: Promise<TabPage | null> = keyTab ? (loaded.get(keyTab.url) ? Promise.resolve(loaded.get(keyTab.url)!) : loadTabPage(keyTab.url, { timeoutMs: 8_000 }).catch(() => null)) : Promise.resolve(null);
         const seen = new Set<string>();
-        const hits = [...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
+        const ugHits = ugSheets.map((u) => ({ url: u.url, title: `${u.song} Chords by ${u.artist}`, page: u.text, text: undefined as string | undefined, highlights: undefined as string[] | undefined }));
+        const hits = [...ugHits, ...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
           if (!h.url || seen.has(h.url) || siteTrust(h.url).trust === 0) return false;
           seen.add(h.url);
           return true;
@@ -804,7 +843,7 @@ const guitarTabs = tabs.length
           }
         }
 
-        if (!open.ok && !trusted.ok) {
+        if (!open.ok && !trusted.ok && !ugSheets.length) {
           return {
             ...guitarTabs,
             searched: false,
@@ -817,9 +856,15 @@ const guitarTabs = tabs.length
         // Read the pages about this song, rated sites first; a slow one is skipped so the lesson does not run out of time.
         const relevant = hits.filter((h) => aboutSong(h, title, artist).song);
         const pool = (relevant.length ? relevant : hits).sort((a, b) => siteTrust(b.url).trust - siteTrust(a.url).trust);
-        const pages = await readPages(pool.filter((h) => !h.page).slice(0, 6).map((h) => h.url), { timeoutMs: 12_000 });
+        // Ultimate Guitar pages the general search found are read directly (the page reader cannot see their chords).
+        const toRead = pool.filter((h) => !h.page && !ugByUrl.has(h.url)).slice(0, 6).map((h) => h.url);
+        const isUg = (u: string) => /^https:\/\/tabs\.ultimate-guitar\.com\/tab\//.test(u);
+        const [pages] = await Promise.all([
+          readPages(toRead.filter((u) => !isUg(u)), { timeoutMs: 12_000 }),
+          Promise.all(toRead.filter(isUg).slice(0, 2).map((u) => ugSheet(u, { timeoutMs: 8_000 }).then((x) => x && ugByUrl.set(u, x)))),
+        ]);
         const sources = pool
-          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
+          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, rating: ugByUrl.get(h.url) ? { stars: ugByUrl.get(h.url)!.rating, votes: ugByUrl.get(h.url)!.votes } : undefined, sheet: readChordSheet(ugByUrl.get(h.url)?.text ?? h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
           return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? (tabNote + pickedNote).trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
@@ -835,21 +880,32 @@ const guitarTabs = tabs.length
         const best = top.item;
         songSource = best.url;
         const confidence = confidenceOf(top);
-        songCheck = { reliability: siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
+        const rated = best.rating && best.rating.votes >= 20 ? `rated ${best.rating.stars.toFixed(1)} by ${best.rating.votes.toLocaleString('en-AU')} players` : null;
+        songCheck = { reliability: rated ?? siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
+        // A capo is borrowed only from a sheet with the same chords as written: a capo on a sheet in other shapes is not this sheet's.
+        const capoOf = best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined && sameHarmony(x.sheet.chords, best.sheet.chords).shift === 0 && sameHarmony(x.sheet.chords, best.sheet.chords).agree)?.sheet.capo;
+        const tabKey = crossCheckKey({ ...best.sheet, capo: capoOf }, await tabProbe);
+        const strums = ugByUrl.get(best.url)?.strums ?? [];
+        sheetStrums = strums.length ? { url: best.url, strums } : null;
+        if (tabKey) songCheck.tab = { verdict: tabKey.verdict, line: tabKey.line };
         return {
           ...guitarTabs,
           searched: true,
           found: true,
-          source: { site: best.site, url: best.url, title: best.title, reliability: siteTrust(best.url).why },
+          source: { site: best.site, url: best.url, title: best.title, reliability: rated ?? siteTrust(best.url).why },
           confidence,
-          key: best.sheet.key ?? null,
-          capo: best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined)?.sheet.capo ?? null,
+          // The key the song sounds in (with a capo, the chords are shapes in another key).
+          key: soundingKey(best.sheet.sections.flatMap((x) => x.chords).length >= 2 ? best.sheet.sections.flatMap((x) => x.chords) : best.sheet.chords, capoOf, best.sheet.key) ?? null,
+          // A capo is borrowed only from a sheet with the same chords as written: a capo on a sheet in other shapes is not this sheet's.
+          capo: capoOf ?? null,
           bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
           tuning: best.sheet.tuning ?? null,
           // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
           sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
           chords: best.sheet.chords,
           agreement: `${top.agree} of ${sources.length - 1} other sources agree on these chords`,
+          ...(tabKey ? { checkedAgainstTab: tabKey.line } : {}),
+          ...(strums.length ? { strumming: strums.map((x) => ({ part: x.part, pattern: x.pattern, bpm: x.bpm ?? null })) } : {}),
           // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
           instrumental,
           others: ranked.slice(1, 4).map((x) => ({ site: x.item.site, reliability: siteTrust(x.item.url).why, chords: x.item.chords.slice(0, 12), capo: x.item.sheet.capo ?? null })),
@@ -857,6 +913,8 @@ const guitarTabs = tabs.length
             'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
             (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
             ' If sources disagree, say so.' +
+            (strums.length ? ' The sheet\'s transcriber wrote down the strumming (strumming): call show_song with sourceStrum true so the card plays it, and say it is the strumming from the sheet.' : '') +
+
             tabNote +
             pickedNote,
         };
@@ -884,6 +942,7 @@ const guitarTabs = tabs.length
         capo: z.number().int().min(0).max(11).optional().describe('The capo the chords are written for, from the source'),
         bpm: z.number().int().min(40).max(240).optional(),
         groove: z.enum(grooveIds).optional().describe('A strumming groove that fits the song'),
+        sourceStrum: z.boolean().optional().describe('True to use the strumming written on the source sheet (when find_song returned strumming) instead of a groove'),
         sections: z.array(z.object({ name: z.string().max(30), chords: z.array(z.string().min(1).max(24)).min(1).max(32), repeats: z.number().int().min(1).max(16).optional() })).min(1).max(12),
         sourceUrl: z.string().max(300).optional(),
         fromMemory: z.boolean().optional(),
@@ -895,10 +954,24 @@ const guitarTabs = tabs.length
         const fromMemory = !songSource || song.fromMemory === true;
         const lv = (ws.practice?.level ?? 'beginner') as (typeof LEVELS)[number];
         const g = song.groove ? GROOVE_BY_ID.get(song.groove) : undefined;
+        // The sheet's own strumming, only from the sheet the coach found (never a pattern the model wrote).
+        const st = song.sourceStrum && sheetStrums && song.sourceUrl === sheetStrums.url ? sheetStrums.strums[0] : undefined;
+        const fromSheet = st
+          ? {
+              id: 'from-sheet',
+              name: `Strumming from the sheet${st.part ? ` (${st.part})` : ''}`,
+              meter: st.pattern.length === st.perBeat * 3 ? '3/4' : '4/4',
+              perBeat: st.perBeat,
+              pattern: st.pattern,
+              swing: 0,
+              bpm: st.bpm ?? song.bpm ?? 90,
+              how: `As the sheet's transcriber wrote it down: D is a down strum, U an up strum, - the hand keeps moving without hitting the strings.`,
+            }
+          : null;
         return {
           applied: true,
           arrangements,
-          groove: g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null,
+          groove: fromSheet ?? (g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null),
           fromMemory,
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,

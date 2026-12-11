@@ -22,6 +22,8 @@ export function titleWords(s: string, keepBrackets = false, keepStop = false): s
   const cjk = t.match(CJK) ?? [];
   t = t.replace(CJK, ' ').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd');
   const latin = t
+    // "Heaven's" is "heavens" and "Knockin'" is "knockin", as sites that drop apostrophes write them.
+    .replace(/(\p{L})['’`](?=\p{L}|\s|$)/gu, '$1')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w && (keepStop || !STOP.has(w)) && (w.length > 1 || /\d/.test(w)));

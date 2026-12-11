@@ -19,6 +19,8 @@ export interface SongInput {
   title: string;
   artist?: string;
   key?: string;
+  /** The capo the source's chords are written for. */
+  capo?: number;
   bpm?: number;
   sourceUrl?: string;
   fromMemory?: boolean;
@@ -43,6 +45,8 @@ export interface SourceCheck {
   confidence: 'high' | 'medium' | 'low';
   agree: number;
   of: number;
+  /** The sheet's key checked against a note-for-note tab of the song. */
+  tab?: { verdict: 'matches'; line: string };
 }
 
 export function SongCard({ song, arrangements, groove, check, onSend, interactive }: { song: SongInput; arrangements: Arrangement[]; groove: Rhythm | null; check?: SourceCheck | null; onSend: (t: string) => void; interactive: boolean }) {
@@ -70,7 +74,7 @@ export function SongCard({ song, arrangements, groove, check, onSend, interactiv
       <header className="song__head">
         <h3 className="song__title">{typeset(song.title)}</h3>
         <p className="song__meta">
-          {[song.artist, song.key && `key of ${parseChordSymbol(song.key)?.label ?? song.key}`, song.bpm && `${song.bpm} bpm`].filter(Boolean).join(' · ')}
+          {[song.artist, song.key && (song.capo ? `sounds in ${parseChordSymbol(song.key)?.label ?? song.key}, capo ${song.capo}` : `key of ${parseChordSymbol(song.key)?.label ?? song.key}`), song.bpm && `${song.bpm} bpm`].filter(Boolean).join(' · ')}
         </p>
         <p className="song__source">
           {song.fromMemory || !song.sourceUrl ? (
@@ -87,6 +91,7 @@ export function SongCard({ song, arrangements, groove, check, onSend, interactiv
                   {check.reliability}
                   {' · '}
                   {check.of === 0 ? 'no other source to compare' : check.agree > 0 ? `${check.agree} of ${check.of} other ${check.of === 1 ? 'source agrees' : 'sources agree'}` : `the ${check.of === 1 ? 'other source differs' : `${check.of} other sources differ`}: check against the recording`}
+                  {check.tab && <span>{` · ${check.tab.line}`}</span>}
                 </span>
               )}
             </>

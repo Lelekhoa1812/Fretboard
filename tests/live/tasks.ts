@@ -228,7 +228,8 @@ export const TASKS: Task[] = ([
     checks: [
       ['grounded in a tool', (t) => okCall(t, 'lookup_chord').length + okCall(t, 'show_on_fretboard').length > 0],
       ['answers in Spanish', (t) => /\b(notas|acorde|tiene|las|el)\b/i.test(t.text)],
-      ['names F#', (t) => note(t, 'F#')],
+      // Spanish names F# "Fa sostenido" (or Fa#).
+      ['names F#', (t) => note(t, 'F#') || /fa\s*(sostenido|#|♯)/i.test(t.text)],
     ],
   },
   {
@@ -245,8 +246,9 @@ export const TASKS: Task[] = ([
     prompt: 'Give me some practice.',
     workspace: { practice: { skills: ['Interval: minor third: 20% of 5, due for review'] } },
     checks: [
-      ['created a quiz', (t) => okCall(t, 'create_quiz').length > 0],
-      ['targets intervals', (t) => okCall(t, 'create_quiz').some((c) => ['intervals', 'mixed'].includes(c.input.topic))],
+      // A quiz, or a practice session whose quiz block works the weak skill: both answer "give me some practice".
+      ['created a quiz', (t) => okCall(t, 'create_quiz').length > 0 || okCall(t, 'practice_session').some((c) => (c.input.blocks ?? []).some((b: { quiz?: string }) => b.quiz))],
+      ['targets intervals', (t) => okCall(t, 'create_quiz').some((c) => ['intervals', 'mixed'].includes(c.input.topic)) || okCall(t, 'practice_session').some((c) => (c.input.blocks ?? []).some((b: { quiz?: string }) => /interval|mixed/.test(b.quiz ?? '')))],
     ],
   },
   {

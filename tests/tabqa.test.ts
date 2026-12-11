@@ -124,3 +124,10 @@ describe('a known arranger beside a film name', () => {
     expect(creditOf({ title: "Merry Go Round of Life - Howl's Moving Castle", artist: 'Kenneth Acoustic' }, ['Merry-Go-Round of Life'])).toEqual({ title: 'Merry Go Round of Life', artist: "Howl's Moving Castle", arranger: 'Kenneth Acoustic' });
   });
 });
+
+describe('apostrophes', () => {
+  it('match titles written with and without them', () => {
+    expect(namesSong({ title: 'Knockin On Heavens Door' }, ["Knockin' on Heaven's Door"])).toBe(true);
+    expect(namesSong({ title: "Don't Stop Believin'" }, ['Dont Stop Believin'])).toBe(true);
+  });
+});

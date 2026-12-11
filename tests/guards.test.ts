@@ -63,6 +63,10 @@ describe('answer review', () => {
     const note = reviewAnswer({ text: 'For colour try **C7** (x-3-2-0-1-0), with a flat seventh.', called: ['chord_voicings'] }, ws);
     expect(note).toMatch(/is C, not C7/);
   });
+  it('catches a miscounted fret note', () => {
+    expect(reviewAnswer({ text: 'You are likely pressing the 2nd fret on the B string, which is G♯.', called: ['lookup_chord'] }, ws)).toMatch(/is C♯, not G♯/);
+    expect(reviewAnswer({ text: 'The 2nd fret on the B string is G♯, so you hear E major.', called: ['lookup_chord'] }, ws)).toMatch(/fret 2 on the B string is C♯, not G♯/);
+  });
   it('accepts a right shape', () => {
     expect(reviewAnswer({ text: 'Try **C7** (x-3-2-3-1-0).', called: ['chord_voicings'] }, ws)).toBeNull();
   });

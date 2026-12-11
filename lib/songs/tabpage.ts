@@ -1,3 +1,4 @@
+import { memo } from '../net/memo';
 /**
  * Loads a tab from a page the user linked, so the card can play the tab they
  * chose rather than an accompaniment built from chords. Only a link the user
@@ -64,6 +65,12 @@ export function readUltimateGuitar(page: string): { text: string; title?: string
 }
 
 export async function loadTabPage(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean } = {}): Promise<TabPage> {
+  // Cached only for real lookups: a test's stubbed fetch never shares answers with another.
+  if (opts.fetchImpl) return loadTabPageNow(url, opts);
+  return memo(`tab:${url}|${opts.preferAcoustic ? 1 : 0}`, 6 * 3_600_000, () => loadTabPageNow(url, opts), (p) => p.ok);
+}
+
+async function loadTabPageNow(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean } = {}): Promise<TabPage> {
   let u: URL;
   try {
     u = new URL(url);
@@ -216,13 +223,19 @@ const FINGER_WORDS = /finger ?style|fingerpick|classical|chord[- ]?melody|solo g
 const BAND_PART = /\b(bass|drums?|distortion|electric|backing track|vocals?|karaoke|riff)\b/i;
 
 async function ssPattern(q: string, f: typeof fetch, timeoutMs: number, retry = true): Promise<SsSong[]> {
+  // Cached only for real lookups: a test's stubbed fetch never shares answers with another.
+  if (f !== fetch) return ssPatternNow(q, f, timeoutMs, retry);
+  return memo(`ssp:${q}`, 3_600_000, () => ssPatternNow(q, f, timeoutMs, retry));
+}
+
+async function ssPatternNow(q: string, f: typeof fetch, timeoutMs: number, retry = true): Promise<SsSong[]> {
   const t0 = Date.now();
   try {
     const res = await f(`${SS}/songs?pattern=${encodeURIComponent(q.slice(0, 160))}&size=20`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
     // A busy moment (429, 5xx) gets one more try after a short pause, if there is time for it.
     if ((res.status === 429 || res.status >= 500) && retry && timeoutMs - (Date.now() - t0) > 2_000) {
       await new Promise((r) => setTimeout(r, 600));
-      return ssPattern(q, f, timeoutMs - (Date.now() - t0), false);
+      return ssPatternNow(q, f, timeoutMs - (Date.now() - t0), false);
     }
     if (!res.ok) return [];
     const list = (await res.json()) as SsSong[];
@@ -233,6 +246,12 @@ async function ssPattern(q: string, f: typeof fetch, timeoutMs: number, retry = 
 }
 
 async function ssSong(id: number, f: typeof fetch, timeoutMs: number): Promise<SsSong | null> {
+  // Cached only for real lookups: a test's stubbed fetch never shares answers with another.
+  if (f !== fetch) return ssSongNow(id, f, timeoutMs);
+  return memo(`sss:${id}`, 6 * 3_600_000, () => ssSongNow(id, f, timeoutMs));
+}
+
+async function ssSongNow(id: number, f: typeof fetch, timeoutMs: number): Promise<SsSong | null> {
   try {
     const res = await f(`${SS}/song/${id}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;

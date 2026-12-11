@@ -1,3 +1,4 @@
+import { timeoutAsError } from '@/lib/agent/timeout';
 import { createUIMessageStreamResponse, toUIMessageStream, type UIMessage } from 'ai';
 import { looksLikeTab } from '@/lib/music/tab';
 import { ipAddress, metric, waitUntil } from '@vercel/functions';
@@ -183,7 +184,7 @@ export async function POST(req: Request) {
             waitUntil(job);
           }
         : undefined,
-      stream: toUIMessageStream({
+      stream: timeoutAsError(toUIMessageStream({
         stream: result.stream,
         originalMessages: body.messages as UIMessage[],
         sendReasoning: false,
@@ -198,6 +199,9 @@ export async function POST(req: Request) {
           console.error('[coach] stream error', error);
           return 'The coach could not reach a model just now. Your message is kept; try sending it again.';
         },
+      }), () => (streamId ? run.signal : req.signal).aborted, (reason) => {
+        metric('coach.request', 1, { outcome: 'timeout' });
+        console.warn('[coach] timed out', reason);
       }),
     });
   } catch (err) {
@@ -209,3 +213,4 @@ export async function POST(req: Request) {
     return Response.json({ error: 'The coach could not start. Try again.' }, { status: 500 });
   }
 }
+

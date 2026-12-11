@@ -1,3 +1,4 @@
+import { findFretClaims } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { getTuning } from '../theory/instruments';
@@ -101,6 +102,11 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
   if (wrong.length) {
     const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}`).join('; ');
     return `[App check, not from the user] The app's theory engine read the shapes in your answer: ${list}. Get the right shape with chord_voicings, then write one short correction line, starting "Correction:". Do not repeat the rest of your answer.`;
+  }
+  const frets = findFretClaims(text, tuning).filter((f) => f.verdict === 'mismatch');
+  if (frets.length) {
+    const list = frets.map((f) => `fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`).join('; ');
+    return `[App check, not from the user] The app's fretboard engine read the notes in your answer (${ws.tuning} tuning): ${list}. Check with fretboard_notes if you need to, then write one short correction line starting "Correction:" that says which fret and string really give the note, in the user's language. Do not repeat the rest of your answer.`;
   }
   if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
     return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';

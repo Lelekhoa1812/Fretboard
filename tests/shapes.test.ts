@@ -77,3 +77,17 @@ describe('the article "A"', () => {
     expect(one('A chord: x02220').claimed).toBe('A');
   });
 });
+
+describe('tunings and power chords near a shape', () => {
+  const dropD = getTuning('guitar', 'dropD');
+  it('does not read a tuning list as the chord, and reads "the D power chord" as D5', () => {
+    const text = 'In drop D tuning (D A D G B E), the D power chord is:\n\n**x 5 0 2 x x**\n\n- B and high E strings: muted';
+    const f = findShapes(text, dropD);
+    expect(f).toHaveLength(1);
+    expect(f[0].verdict).toBe('ok');
+    expect(f[0].claimed).toBe('D5');
+  });
+  it('still catches a wrong shape named as a chord', () => {
+    expect(findShapes('The D chord: x32010', g)[0].verdict).toBe('mismatch');
+  });
+});

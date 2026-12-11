@@ -68,14 +68,25 @@ function claimedBefore(text: string, at: number): string | undefined {
   const window = text.slice(Math.max(from, at - 160), at);
   let last: string | undefined;
   let lastBold: string | undefined;
+  // A run of four or more lone letters is a list of notes or a tuning ("D A D G B E"), not chords.
+  const runs = [...window.matchAll(/(?<![\w#♯♭])(?:[A-G][#♯♭b]?\s+){3,}[A-G][#♯♭b]?(?![\w#♯♭])/g)].map((r) => [r.index ?? 0, (r.index ?? 0) + r[0].length]);
   for (const m of window.matchAll(CHORD_WORD)) {
     const idx = m.index ?? 0;
     const before = window.slice(Math.max(0, idx - 2), idx);
     if (/[A-Za-z0-9]$/.test(before)) continue; // inside a word
-    const sym = m[3] ? readSymbol(m[2], m[3] === 'minor' ? 'm' : '') : readSymbol(m[2], m[4] ?? '');
+    if (runs.some(([a, b]) => idx >= a && idx < b)) continue;
+    let sym = m[3] ? readSymbol(m[2], m[3] === 'minor' ? 'm' : '') : readSymbol(m[2], m[4] ?? '');
     if (!sym) continue;
     const plain = sym.length <= 2 && !/m/.test(sym.slice(1));
     const after = window.slice(idx + m[0].length);
+    // "the D power chord" names D5; "the D chord" names D.
+    const named = /^\s+(power\s+)?chord\b/i.exec(after);
+    if (named && plain && !m[3] && !m[4]) {
+      if (named[1]) sym = readSymbol(m[2], '5') ?? sym;
+      last = sym;
+      if (m[1]) lastBold = sym;
+      continue;
+    }
     // A lone letter is often a string or note name ("the A string", "A–C–E–G"), not a chord.
     if (plain && !m[3] && (/\b(low|high|open|bottom|top|the)\s+$/i.test(window.slice(0, idx)) || /^\s*-?\s*(string|note|shape|form|\()/i.test(after) || /^\s*[–,/]\s*[A-G]/.test(after) || /[A-G][♯♭#b]?\s*[–,/]\s*$/.test(window.slice(0, idx)))) continue;
     // "A common fingering…": the article opening a sentence, not the chord.

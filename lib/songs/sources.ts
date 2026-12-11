@@ -1,3 +1,5 @@
+import { keyOfChords, sameHarmony } from './harmony';
+
 /**
  * How far to trust a chord or tab page, by the site it comes from. Sites where
  * players rate and correct each other's transcriptions, and licensed sheet
@@ -34,6 +36,7 @@ const norm = (s: string) =>
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
+    .replace(/([a-z])['’`](?=[a-z]|\s|$)/g, '$1')
     .replace(/[^a-z0-9]+/g, ' ')
     .split(' ')
     .filter((w) => w.length > 1 && !['the', 'and', 'of', 'chords', 'tab', 'tabs', 'by', 'for', 'guitar'].includes(w));
@@ -70,14 +73,10 @@ export interface RankedSheet<T> {
  */
 const SIMPLIFIED = /\b(easy|easier|simplified|simple|beginners?|no[- ]capo|no[- ]barre|3[- ]chords?)\b/i;
 
-export function rankSheets<T extends { url: string; title: string; chords: string[]; sections: number }>(items: T[], title: string, artist?: string): RankedSheet<T>[] {
-  const sets = items.map((x) => new Set(x.chords));
-  const agreeing = (i: number) =>
-    sets.filter((s, j) => {
-      if (j === i) return false;
-      const shared = [...s].filter((c) => sets[i].has(c)).length;
-      return shared / Math.max(s.size, sets[i].size, 1) >= 0.6;
-    }).length;
+export function rankSheets<T extends { url: string; title: string; chords: string[]; sections: number; rating?: { stars: number; votes: number } }>(items: T[], title: string, artist?: string): RankedSheet<T>[] {
+  // Agreement allows for a capo or another key (the same shapes moved) and for added sevenths:
+  // "G D Em C" with capo 2 and "A E F#m D" without are one transcription.
+  const agreeing = (i: number) => items.filter((x, j) => j !== i && sameHarmony(items[i].chords, x.chords).agree).length;
   return items
     .map((item, i) => {
       const { trust } = siteTrust(item.url);
@@ -86,7 +85,13 @@ export function rankSheets<T extends { url: string; title: string; chords: strin
       // A simplified sheet ("easy version", "no capo", "beginner") is a step away from the recording,
       // and the app makes its own easier levels, so it ranks below a sheet of the chords as played.
       const simplified = SIMPLIFIED.test(`${item.title} ${item.url}`) ? 3 : 0;
-      const score = trust * 2 + agree * 1.5 + Math.min(item.sections, 8) * 0.25 + (about.song ? 1 : -4) + about.artist * 1.5 - simplified;
+      // Chords that sit in no one key are often a misread page (a chord diagram list, a menu), not the song.
+      const fit = keyOfChords(item.chords)?.fit ?? 1;
+      const misread = item.chords.length >= 4 && fit < 0.5 ? 2 : 0;
+      // Players' ratings: a version many rated highly beats one few rated, or one rated poorly.
+      const r = item.rating;
+      const rated = r && r.votes >= 20 ? (r.stars >= 4.5 ? 1 + Math.min(1.5, Math.log10(r.votes) * 0.4) : r.stars < 3.8 ? -1.5 : 0) : 0;
+      const score = trust * 2 + agree * 1.5 + Math.min(item.sections, 8) * 0.25 + (about.song ? 1 : -4) + about.artist * 1.5 - simplified - misread + rated;
       return { item, score, trust, agree };
     })
     .sort((a, b) => b.score - a.score);
