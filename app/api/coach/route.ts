@@ -12,7 +12,7 @@ import { answeredQuestion } from '@/lib/agent/ask';
 import { dropOldImages, imagesAllowed } from '@/lib/server/image';
 import { workspaceSchema } from '@/lib/agent/context';
 import { coachModelChain, MissingConfigError } from '@/lib/agent/models';
-import { allCooling } from '@/lib/agent/health';
+import { chainDown } from '@/lib/agent/health';
 import { coachGate, GateFullError } from '@/lib/server/gate';
 import { allow } from '@/lib/server/rate-limit';
 
@@ -198,7 +198,7 @@ export async function POST(req: Request) {
         onError: (error) => {
           metric('coach.request', 1, { outcome: 'error' });
           console.error('[coach] stream error', error);
-          return failureMessage(allCooling(coachModelChain()));
+          return failureMessage(chainDown(coachModelChain()));
         },
       }), () => (streamId ? run.signal : req.signal).aborted, (reason) => {
         metric('coach.request', 1, { outcome: 'timeout' });

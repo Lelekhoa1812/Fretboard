@@ -35,13 +35,31 @@ export function orderByHealth(ids: string[], now = Date.now()): string[] {
 }
 
 /**
- * Every model in the chain failed recently and is still cooling down. On a
- * shared gateway that almost always means the service itself is down, not one
- * provider, so a request tries only the model due back soonest (fast) and the
- * user is told the service is down rather than to retry at once.
+ * A whole chain failing in one request (every model, each for an availability
+ * reason) means the shared gateway is down, not one provider. Per-model
+ * cooldowns cannot show that: the first model's 20 s cooldown has expired by
+ * the time a slow third model gives up. So the chain is marked down for a
+ * minute, doubling while it keeps failing (to five), and cleared by any answer.
+ * While it is down a request tries one model, and the chat says the service is
+ * down rather than "try again".
  */
-export function allCooling(ids: string[], now = Date.now()): boolean {
-  return ids.length > 0 && ids.every((id) => get(id).cooldownUntil > now);
+const CHAIN_BASE_MS = 60_000;
+const chains = new Map<string, { failures: number; downUntil: number }>();
+const chainKey = (ids: string[]) => ids.join('|');
+
+export function recordChainFailure(ids: string[], now = Date.now()) {
+  const c = chains.get(chainKey(ids)) ?? { failures: 0, downUntil: 0 };
+  c.failures += 1;
+  c.downUntil = now + Math.min(MAX_COOLDOWN_MS, CHAIN_BASE_MS * 2 ** (c.failures - 1));
+  chains.set(chainKey(ids), c);
+}
+
+export function recordChainSuccess(ids: string[]) {
+  chains.delete(chainKey(ids));
+}
+
+export function chainDown(ids: string[], now = Date.now()): boolean {
+  return (chains.get(chainKey(ids))?.downUntil ?? 0) > now;
 }
 
 export function recordSuccess(id: string, firstContentMs: number) {
@@ -101,4 +119,5 @@ export function healthSnapshot(now = Date.now()) {
 /** Test helper. */
 export function resetHealth() {
   state.clear();
+  chains.clear();
 }

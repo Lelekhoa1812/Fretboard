@@ -3,7 +3,7 @@ import { streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { fallbackModel } from '@/lib/agent/models';
-import { allCooling, orderByHealth, recordFailure, resetHealth } from '@/lib/agent/health';
+import { chainDown, orderByHealth, recordFailure, resetHealth } from '@/lib/agent/health';
 import { buildTools } from '@/lib/agent/tools';
 import { prepareMessages } from '@/lib/agent/coach';
 import { intervalBetween, parseNote } from '@/lib/theory/notes';
@@ -73,26 +73,54 @@ describe('fallback model', () => {
     expect(calls).toBe(2);
   });
 
-  it('tries only the soonest model when every model failed moments ago (gateway down)', async () => {
+  it('marks the chain down when every model fails, then tries one model while it is down (gateway outage)', async () => {
     let calls = 0;
     const down = (id: string) => model(id, async () => {
       calls++;
       throw Object.assign(new Error('No eligible upstream model is currently available'), { statusCode: 503 });
     });
-    recordFailure('a');
-    recordFailure('b');
-    recordFailure('c');
-    expect(allCooling(['a', 'b', 'c'])).toBe(true);
-    await expect(run({ a: down('a'), b: down('b'), c: down('c') }, ['a', 'b', 'c'])).rejects.toThrow();
-    expect(calls).toBe(1);
+    const models = { a: down('a'), b: down('b'), c: down('c') };
+    await expect(run(models, ['a', 'b', 'c'])).rejects.toThrow();
+    expect(calls).toBe(3);
+    expect(chainDown(['a', 'b', 'c'])).toBe(true);
+    await expect(run(models, ['a', 'b', 'c'])).rejects.toThrow();
+    expect(calls).toBe(4);
   });
 
-  it('still answers from the one model tried during an outage once it is back', async () => {
-    recordFailure('a');
-    recordFailure('b');
-    const out = await run({ a: model('a', async () => ({ stream: stream(textParts('back')) })), b: model('b', failing(503)) }, ['a', 'b']);
+  it('probes the first configured model while the chain is down, even if another has cooled off sooner', async () => {
+    const tried: string[] = [];
+    const down = (id: string) => model(id, async () => {
+      tried.push(id);
+      throw Object.assign(new Error('down'), { statusCode: 503 });
+    });
+    const models = { a: down('a'), b: down('b') };
+    recordFailure('a', { retryAfterMs: 300_000 }); // a sits out longest, so health order is b, a
+    expect(orderByHealth(['a', 'b'])).toEqual(['b', 'a']);
+    await expect(run(models, ['a', 'b'])).rejects.toThrow();
+    expect(tried).toEqual(['b', 'a']);
+    tried.length = 0;
+    await expect(run(models, ['a', 'b'])).rejects.toThrow();
+    expect(tried).toEqual(['a']);
+  });
+
+  it('clears the outage as soon as the one model tried answers', async () => {
+    let up = false;
+    const a = model('a', async () => {
+      if (!up) throw Object.assign(new Error('down'), { statusCode: 503 });
+      return { stream: stream(textParts('back')) };
+    });
+    const models = { a, b: model('b', failing(503)) };
+    await expect(run(models, ['a', 'b'])).rejects.toThrow();
+    expect(chainDown(['a', 'b'])).toBe(true);
+    up = true;
+    const out = await run(models, ['a', 'b']);
     expect(out).toMatchObject({ text: 'back', served: ['a'] });
-    expect(allCooling(['a', 'b'])).toBe(false);
+    expect(chainDown(['a', 'b'])).toBe(false);
+  });
+
+  it('does not call it an outage when a model refused this one request (400)', async () => {
+    await expect(run({ a: model('a', failing(503)), b: model('b', failing(400)) }, ['a', 'b'])).rejects.toThrow();
+    expect(chainDown(['a', 'b'])).toBe(false);
   });
 
   it('does not cool a model for a request-specific 400', async () => {

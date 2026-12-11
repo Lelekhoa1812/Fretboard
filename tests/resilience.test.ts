@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { orderByHealth, recordFailure, recordSuccess, resetHealth, retryAfterMs } from '@/lib/agent/health';
+import { chainDown, orderByHealth, recordChainFailure, recordChainSuccess, recordFailure, recordSuccess, resetHealth, retryAfterMs } from '@/lib/agent/health';
 import { Gate, GateFullError } from '@/lib/server/gate';
 
 describe('model circuit breaker', () => {
@@ -44,6 +44,25 @@ describe('model circuit breaker', () => {
     recordFailure('a', { retryAfterMs: 100_000 }, t);
     recordFailure('b', {}, t);
     expect(orderByHealth(['a', 'b'], t + 1)).toEqual(['b', 'a']);
+  });
+});
+
+describe('chain outage window', () => {
+  beforeEach(() => resetHealth());
+
+  it('is down for a minute, doubling while failures repeat, capped at five, and clears on success', () => {
+    const ids = ['a', 'b'];
+    recordChainFailure(ids, 0);
+    expect(chainDown(ids, 59_000)).toBe(true);
+    expect(chainDown(ids, 61_000)).toBe(false);
+    recordChainFailure(ids, 61_000);
+    expect(chainDown(ids, 61_000 + 119_000)).toBe(true);
+    for (let i = 0; i < 6; i++) recordChainFailure(ids, 200_000);
+    expect(chainDown(ids, 200_000 + 299_000)).toBe(true);
+    expect(chainDown(ids, 200_000 + 301_000)).toBe(false);
+    recordChainSuccess(ids);
+    expect(chainDown(ids, 200_000)).toBe(false);
+    expect(chainDown(['a'], 0)).toBe(false);
   });
 });
 
