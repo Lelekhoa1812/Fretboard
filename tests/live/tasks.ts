@@ -419,6 +419,37 @@ export const TASKS: Task[] = ([
     ],
   },
   {
+    id: 'session-beginner',
+    prompt: 'I have 15 minutes, practise with me.',
+    workspace: { practice: { level: 'beginner', changes: ['G–C: best 12, last 11 a minute'], skills: ['Interval: major third: 40% of 5, due for review'] } },
+    checks: [
+      ['runs a session', (t) => okCall(t, 'practice_session').length > 0],
+      ['about 15 min', (t) => { const p = okCall(t, 'practice_session')[0]?.input; return p && p.minutes >= 13 && p.minutes <= 17; }],
+      ['drills the slow G–C change', (t) => { const p = okCall(t, 'practice_session')[0]?.input; return p && p.blocks.some((b: any) => b.kind === 'changes' && b.chords?.join().match(/^(G,C|C,G)$/)); }],
+      ['warm-up first', (t) => { const p = okCall(t, 'practice_session')[0]?.input; return p && ['warmup', 'technique'].includes(p.blocks[0].kind); }],
+      ['short reply', (t) => t.text.length < 500],
+    ],
+  },
+  {
+    id: 'session-advanced',
+    prompt: "Give me a 30-minute practice session for today. I'm working on jazz comping.",
+    workspace: { practice: { level: 'advanced' } },
+    checks: [
+      ['runs a session', (t) => okCall(t, 'practice_session').length > 0],
+      ['30 min', (t) => { const p = okCall(t, 'practice_session')[0]?.input; return p && p.minutes >= 27 && p.minutes <= 33; }],
+      ['has jazz harmony', (t) => { const p = okCall(t, 'practice_session')[0]?.input; return p && JSON.stringify(p.blocks).match(/7|9|13|ii|ii–V|ii-V/); }],
+      ['at least 4 blocks', (t) => (okCall(t, 'practice_session')[0]?.input?.blocks.length ?? 0) >= 4],
+    ],
+  },
+  {
+    id: 'session-vs-plan',
+    prompt: 'Make me a two-week plan to get comfortable with barre chords, 20 minutes a day.',
+    workspace: { practice: { level: 'intermediate' } },
+    checks: [
+      ['plan, not a session', (t) => okCall(t, 'save_practice_plan').length > 0 && called(t, 'practice_session').length === 0],
+    ],
+  },
+  {
     id: 'colour-shapes',
     prompt: 'Give me three richer-sounding alternatives to a plain C chord, with the frets for each.',
     checks: [['gives at least two shapes', (t) => (t.text.match(/[x0-9]{1,2}(?:[- ][x0-9]{1,2}){5}|\b[x0-9]{6}\b/g) ?? []).length >= 2]],

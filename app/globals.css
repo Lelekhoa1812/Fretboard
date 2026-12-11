@@ -3163,3 +3163,145 @@ tspan.acc {
   font-size: 0.875em;
   font-weight: 600;
 }
+
+.session {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s-4);
+  margin-top: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+}
+
+.session__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-3);
+}
+
+.session__kicker {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+
+.session__title {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.session__time {
+  margin: 0;
+  display: grid;
+  justify-items: end;
+}
+
+.session__left {
+  font-family: var(--font-num);
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.session__of {
+  color: var(--ink-2);
+  font-size: 0.75rem;
+}
+
+.session__blocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.session__block {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr auto;
+  gap: var(--s-2);
+  align-items: baseline;
+  padding: 6px var(--s-2);
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+
+.session__block.is-current {
+  background: var(--accent-wash);
+  font-weight: 600;
+}
+
+.session__block.is-past {
+  color: var(--ink-2);
+}
+
+.session__kind {
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.session__mins {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.session__bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--sunk);
+  overflow: hidden;
+}
+
+.session__bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.session__now {
+  display: grid;
+  gap: var(--s-3);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s-3);
+}
+
+.session__instr {
+  margin: 0;
+}
+
+.session__actions,
+.session__done {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.session__done p,
+.session__hint {
+  margin: 0;
+}
+
+.session__hint {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.session__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+@media (max-width: 480px) {
+  .session__block {
+    grid-template-columns: 1fr auto;
+  }
+  .session__kind {
+    grid-column: 1 / -1;
+  }
+}

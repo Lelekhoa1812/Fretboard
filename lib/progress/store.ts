@@ -16,7 +16,8 @@ export type PracticeEvent =
   | { type: 'coach'; chars: number }
   | { type: 'plan_item'; plan: string; item: string; done: boolean }
   | { type: 'lesson'; title: string; level: string; unit?: string }
-  | { type: 'changes'; pair: string; count: number };
+  | { type: 'changes'; pair: string; count: number }
+  | { type: 'session'; title: string; minutes: number; blocks: number; finished: number };
 
 export type LoggedEvent = PracticeEvent & { t: number };
 
@@ -249,7 +250,7 @@ export function coachSummary(p: ProgressData) {
     .reverse()
     .filter((e) => e.type !== 'coach')
     .slice(0, 6)
-    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type === 'lesson' ? `finished lesson ${e.title}` : e.type === 'changes' ? `${e.count} changes a minute, ${e.pair}` : e.type))
+    .map((e) => ('focus' in e ? e.focus : e.type === 'heard' ? `heard ${e.chord}` : e.type === 'plan_item' ? `${e.done ? 'did' : 'undid'} ${e.item}` : e.type === 'lesson' ? `finished lesson ${e.title}` : e.type === 'changes' ? `${e.count} changes a minute, ${e.pair}` : e.type === 'session' ? `practised ${e.minutes} min (${e.title}, ${e.finished}/${e.blocks} blocks)` : e.type))
     .map((s) => s.slice(0, 80));
   return {
     level: p.level ?? undefined,

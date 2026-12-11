@@ -31,6 +31,7 @@ async function trace(messages: UIMessage[], ws: object, models?: string[]): Prom
     models,
     onEvent: (e) => {
       if (e.type === 'model' && !model.split('+').includes(e.detail)) model = model ? `${model}+${e.detail}` : e.detail;
+      if (process.env.EVAL_DEBUG && e.type !== 'model') process.stderr.write(`[${e.type}] ${String(e.detail).slice(0, 300)}\n`);
     },
   });
   const calls: Trace['calls'] = [];
@@ -69,7 +70,7 @@ describe.runIf(LIVE).concurrent('coach live eval', () => {
         // Every task: any chord shape the coach writes must be the chord it names (checked by the engine).
         const wrongShapes = findShapes(tr.text, getTuning(task.workspace?.instrument ?? 'guitar', task.workspace?.tuning ?? 'standard')).filter((f) => f.verdict === 'mismatch');
         if (wrongShapes.length) failed.push(`wrong shape: ${wrongShapes.map((f) => `${f.claimed} as ${f.frets.map((x) => x ?? 'x').join('')} is ${f.actual}`).join('; ')}`);
-        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), text: tr.text.slice(0, 400) });
+        results.push({ chain: chain?.[0] ?? 'default', task: task.id, run, model: tr.model, ms: tr.ms, steps: tr.steps, pass: failed.length === 0, failed, tools: tr.calls.map((c) => c.name + (c.output?.error ? '!' : '')), errors: tr.calls.filter((c) => c.output?.error).map((c) => String(c.output.error).slice(0, 200)), text: failed.length ? tr.text : tr.text.slice(0, 400) });
         save();
         expect(failed, tr.text.slice(0, 300)).toEqual([]);
       }, 180_000);

@@ -239,13 +239,14 @@ export function generateQuiz(opts: QuizOptions): Quiz {
       const low = 48 + Math.floor(rng() * 12);
       const iv = EAR_INTERVALS[semis];
       const how = style === 'up' ? 'going up' : style === 'down' ? 'going down' : 'played together';
+      const an = /^[aeiou]/i.test(iv.name) ? 'an' : 'a';
       return {
         skill: `ear-interval:${iv.short}`,
-        skillLabel: `Hearing a ${iv.name}`,
+        skillLabel: `Hearing ${an} ${iv.name}`,
         prompt: `Listen: which interval is this (${how})?`,
         options: withOptions(rng, iv.name, ear.semis.filter((x) => x !== semis).sort((a, b) => Math.abs(a - semis) - Math.abs(b - semis)).slice(0, 5).map((x) => EAR_INTERVALS[x].name)),
         answer: iv.name,
-        explain: `The notes were ${label(mod12(low))} and ${label(mod12(low + semis))}, ${semis} semitone${semis === 1 ? '' : 's'} apart: a ${iv.name}. Sing the lower note, then slide up to the higher one to feel the distance.`,
+        explain: `The notes were ${label(mod12(low))} and ${label(mod12(low + semis))}, ${semis} semitone${semis === 1 ? '' : 's'} apart: ${an} ${iv.name}. ${style === 'down' ? 'Sing the higher note, then slide down to the lower one' : 'Sing the lower note, then slide up to the higher one'} to feel the distance.`,
         audio: { midis: style === 'down' ? [low + semis, low] : [low, low + semis], style: style === 'together' ? 'together' : 'up' },
       };
     },

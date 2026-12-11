@@ -71,14 +71,18 @@ function noteFailure(modelId: string, err: unknown) {
 
 export function fallbackModel(
   modelIds: string[],
-  opts: { firstContentMs?: number; resolve?: (id: string) => LanguageModelV4 } & FallbackEvents = {},
+  opts: { firstContentMs?: number; contentMs?: number; resolve?: (id: string) => LanguageModelV4 } & FallbackEvents = {},
 ): LanguageModelV4 {
   const resolve = opts.resolve ?? ((p) => (id: string) => p.chatModel(id))(freeRouter());
   const byId = new Map(modelIds.map((id) => [id, resolve(id)]));
   // Recomputed for every call (every agent step), so a model that just failed
   // for another visitor is skipped rather than costing this one a timeout.
   const ordered = () => orderByHealth(modelIds).map((id) => byId.get(id)!);
+  // Two deadlines. The connection must open quickly (a dead upstream fails here, fast).
+  // The first content may take longer: some upstreams send a tool call only once it is
+  // complete, and a practice plan or session is ~1,000 tokens, about 25 s at their speed.
   const firstContentMs = opts.firstContentMs ?? 15_000;
+  const contentMs = opts.contentMs ?? Math.max(firstContentMs, 45_000);
 
   return {
     specificationVersion: 'v4',
@@ -128,7 +132,7 @@ export function fallbackModel(
           const reader = result.stream.getReader();
           const buffered: LanguageModelV4StreamPart[] = [];
           // Read until the model produces real content or fails, within one overall deadline.
-          const deadline = Date.now() + firstContentMs;
+          const deadline = Date.now() + contentMs;
           for (;;) {
             const next = await withTimeout(reader.read(), Math.max(1, deadline - Date.now()), attempt);
             if (next.done) throw new EmptyResponseError();

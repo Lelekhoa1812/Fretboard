@@ -37,7 +37,7 @@ export async function runCoach(opts: CoachRunOptions) {
     maxOutputTokens: 3000,
     temperature: 0.3,
     maxRetries: 0, // the fallback chain handles provider failures
-    timeout: { totalMs: 110_000, stepMs: 60_000, toolMs: 5_000 },
+    timeout: { totalMs: 110_000, stepMs: 80_000, toolMs: 5_000 },
     abortSignal: opts.abortSignal,
     onEnd: ({ totalUsage, steps }) =>
       opts.onEvent?.({

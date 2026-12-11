@@ -29,12 +29,13 @@ const failing = (status: number) => async () => {
   throw Object.assign(new Error(`HTTP ${status}`), { statusCode: status });
 };
 
-async function run(models: Record<string, MockLanguageModelV4>, order: string[]) {
+async function run(models: Record<string, MockLanguageModelV4>, order: string[], contentMs = 1000) {
   const served: string[] = [];
   const failed: string[] = [];
   const m = fallbackModel(order, {
     resolve: (id) => models[id],
     firstContentMs: 500,
+    contentMs,
     onModelSelected: (id) => served.push(id),
     onAttemptFailed: (id) => failed.push(id),
   });
@@ -82,6 +83,30 @@ describe('fallback model', () => {
     const hang = model('a', async () => ({ stream: new ReadableStream<LanguageModelV4StreamPart>({ start: (c) => c.enqueue({ type: 'stream-start', warnings: [] }) }) }));
     const out = await run({ a: hang, b: model('b', async () => ({ stream: stream(textParts('late but fine')) })) }, ['a', 'b']);
     expect(out.text).toBe('late but fine');
+  });
+
+  it('times out a model whose connection never opens, on the short deadline', async () => {
+    const dead = model('a', () => new Promise(() => {}));
+    const t0 = Date.now();
+    const out = await run({ a: dead, b: model('b', async () => ({ stream: stream(textParts('fine')) })) }, ['a', 'b'], 5000);
+    expect(out.text).toBe('fine');
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('waits past the connection deadline for a slow first part, such as a whole tool call sent at once', async () => {
+    const slow = model('a', async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(c) {
+          c.enqueue({ type: 'stream-start', warnings: [] });
+          setTimeout(() => {
+            for (const p of textParts('slow but real').slice(1)) c.enqueue(p);
+            c.close();
+          }, 800);
+        },
+      }),
+    }));
+    const out = await run({ a: slow, b: model('b', async () => ({ stream: stream(textParts('fallback')) })) }, ['a', 'b'], 2000);
+    expect(out).toMatchObject({ text: 'slow but real', served: ['a'] });
   });
 });
 

@@ -461,7 +461,7 @@ export function buildTools(initial: Workspace) {
 
     start_lesson: tool({
       description:
-        'Teach a short interactive lesson as a lesson card the user steps through at their own pace. Each step teaches one idea and can put something on the fretboard, load a groove or chords to play along with, and end with an app-graded check. A step that shows a chord (show.chord) or lists chords also lets the user play them into the microphone and have the app check them, so put the chord to play in the step itself. Use it when the user asks to be taught something, for a lesson, or to be walked through a topic. Three to five steps: explain, show, play, check. The lesson appears as a card right here in the chat, with Back and Next buttons (it is not in the Practice tab). After calling it, write one or two lines introducing the lesson and stop; do not repeat or summarise the steps.',
+        'Teach a short interactive lesson as a lesson card the user steps through at their own pace. Each step teaches one idea and can put something on the fretboard, load a groove or chords to play along with, and end with an app-graded check. A step that shows a chord (show.chord) or lists chords also lets the user play them into the microphone and have the app check them, so put the chord to play in the step itself. Use it when the user asks to be taught something, for a lesson, or to be walked through a topic, including "teach me my first chords": call it directly, without show_on_fretboard or chord lookups first, because the card shows each chord with its exact standard fingering. Three to five steps: explain, show, play, check. The lesson appears as a card right here in the chat, with Back and Next buttons (it is not in the Practice tab). After calling it, write one or two lines introducing the lesson and stop; do not repeat or summarise the steps.',
       inputSchema: z.object({
         title: z.string().max(80),
         level: z.enum(levelIds),
@@ -512,6 +512,62 @@ export function buildTools(initial: Workspace) {
           }),
         );
         return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The card shows these shapes and fingerings (lowest string first; fingers 1 index to 4 little). If you mention a fingering, use these exactly.' };
+      },
+    }),
+
+    practice_session: tool({
+      description:
+        'Run a guided, timed practice session with the user right now, like a teacher sitting beside them: a sequence of timed blocks (warm-up, technique, chords, chord changes, rhythm, scale, ear training, theory) that the card in the chat runs with a countdown, opening the right tool for each block (a groove player, the one-minute changes drill, a scale or chord on the fretboard, an app-graded quiz). Use it when the user wants to practise now ("practise with me", "I have 20 minutes", "give me a routine for today"). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Build it for their level and from the workspace: weak quiz skills, their slowest chord change, the next lesson-path unit. For a plan over several days use save_practice_plan instead. After calling it, write one line and stop.',
+      inputSchema: z.object({
+        title: z.string().max(80),
+        level: z.enum(levelIds),
+        minutes: z.number().int().min(5).max(90).describe('Total length; the blocks must add up to this'),
+        blocks: z
+          .array(
+            z.object({
+              kind: z.enum(['warmup', 'technique', 'chords', 'changes', 'rhythm', 'scale', 'ear', 'theory', 'song']),
+              title: z.string().max(60),
+              minutes: z.number().int().min(1).max(30),
+              instructions: z.string().max(400).describe('What to do in this block, concretely, for the level. Fingerings only as a tool returned them.'),
+              chord: z.string().max(24).optional().describe('A chord to show (chords, warmup, technique)'),
+              chords: z.array(z.string().min(1).max(24)).max(8).optional().describe('changes: exactly two chords; rhythm or song: the chords to play'),
+              root: z.string().max(4).optional(),
+              scale: z.enum(scaleIds).optional().describe('scale: with root'),
+              groove: z.enum(grooveIds).optional().describe('rhythm or song: a groove to play'),
+              bpm: z.number().int().min(40).max(220).optional(),
+              quiz: z.enum(quizTopicIds).optional().describe('ear or theory: an app-graded quiz topic'),
+            }),
+          )
+          .min(2)
+          .max(8),
+      }),
+      execute: async (session) => {
+        const problems: string[] = [];
+        const total = session.blocks.reduce((a, b) => a + b.minutes, 0);
+        if (Math.abs(total - session.minutes) > 2) problems.push(`the blocks add up to ${total} minutes, not ${session.minutes}`);
+        for (const [i, b] of session.blocks.entries()) {
+          const at = `block ${i + 1} (${b.kind})`;
+          if (b.chord && !parseChordSymbol(b.chord)) problems.push(`${at}: chord "${b.chord}" is unreadable`);
+          for (const c of b.chords ?? []) if (!parseChordSymbol(c)) problems.push(`${at}: chord "${c}" is unreadable`);
+          if (b.kind === 'changes' && b.chords?.length !== 2) problems.push(`${at}: give exactly two chords to change between`);
+          if (b.kind === 'scale' && !(b.scale && b.root)) problems.push(`${at}: give a scale and its root`);
+          if (b.root && !parseNote(b.root)) problems.push(`${at}: "${b.root}" is not a note`);
+          if ((b.kind === 'ear' || b.kind === 'theory') && !b.quiz) problems.push(`${at}: give a quiz topic so the app can check it`);
+          if (b.kind === 'ear' && b.quiz && !b.quiz.startsWith('ear_')) problems.push(`${at}: use ear_intervals or ear_chords for ear training`);
+        }
+        if (problems.length) return { error: `Fix and call again: ${problems.join('; ')}. ${chordSymbolDoc}` };
+        // The card needs playable rhythms and engine-graded quizzes; build them here so grading never touches the model.
+        const quizLevel = session.level === 'beginner' ? 'easy' : session.level === 'intermediate' ? 'medium' : 'hard';
+        const extras = session.blocks.map((b) => {
+          const out: { rhythm?: object; quiz?: object } = {};
+          if (b.groove) {
+            const g = GROOVE_BY_ID.get(b.groove)!;
+            out.rhythm = { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: b.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords: (b.chords ?? []).map((c) => parseChordSymbol(c)!.symbol), how: g.how };
+          }
+          if (b.quiz) out.quiz = generateQuiz({ topic: b.quiz as never, count: 5, level: quizLevel, instrument: ws.instrument, tuning: ws.tuning, accidentals: ws.accidentals });
+          return out;
+        });
+        return { applied: true, title: session.title, minutes: total, extras, note: 'The session card is in the chat with a Start button; it runs each block with a countdown and opens its tool. Write one line and stop.' };
       },
     }),
 
@@ -645,7 +701,7 @@ export function buildTools(initial: Workspace) {
 
     save_practice_plan: tool({
       description:
-        "Propose a structured practice plan. It appears as a card with an Add to Practice button; the plan only lands in their Practice tab (checklist, streaks) when they press it, so describe it as proposed, not saved. Cover the whole span the user asked for, one entry per day (a week is five to seven days). Tailor it to their level, goals and recent activity.",
+        "Propose a structured practice plan. It appears as a card with an Add to Practice button; the plan only lands in their Practice tab (checklist, streaks) when they press it, so describe it as proposed, not saved. Cover the whole span the user asked for in one call: one entry per day for a week (five to seven days); for longer spans, one entry per stage (label it \"Days 1–3\", \"Week 2\") so at most seven entries cover it all. Keep each detail short. Tailor it to their level, goals and recent activity.",
       inputSchema: z.object({
         title: z.string().max(80),
         goal: z.string().max(200),
@@ -660,7 +716,7 @@ export function buildTools(initial: Workspace) {
                   z.object({
                     title: z.string().max(80),
                     minutes: z.number().int().min(1).max(120),
-                    detail: z.string().max(160),
+                    detail: z.string().max(160).describe('One short sentence'),
                     show: z
                       .object({ chord: z.string().max(24).optional(), root: z.string().max(4).optional(), scale: z.enum(scaleIds).optional() })
                       .optional()
