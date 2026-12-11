@@ -10,3 +10,4 @@ reports/
 research_notes/
 review/
 tsconfig.tsbuildinfo
+.vitest/
