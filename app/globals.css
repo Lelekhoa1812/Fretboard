@@ -2581,12 +2581,35 @@ tspan.acc {
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  padding: 0 var(--s-3);
-  border-top: 1px solid var(--rule);
+  margin: 2px var(--s-1);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-sm, 6px);
 }
 
 .history__row:first-child {
-  border-top: 0;
+  margin-top: var(--s-1);
+}
+
+.history__row:hover,
+.history__row:focus-within {
+  background: var(--sunk);
+}
+
+.history__row .link {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.history__title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.history__empty {
+  padding: var(--s-3);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  text-align: center;
 }
 
 .history__open {
@@ -2687,9 +2710,15 @@ tspan.acc {
 .history__sync {
   display: flex;
   flex-direction: column;
-  gap: var(--s-1);
-  padding-top: var(--s-2);
+  margin-top: var(--s-1);
+  padding: var(--s-1) var(--s-3) var(--s-2);
   border-top: 1px solid var(--rule);
+}
+
+.history__hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
 }
 
 .history__sync-label {

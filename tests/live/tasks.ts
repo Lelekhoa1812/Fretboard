@@ -496,6 +496,31 @@ export const TASKS: Task[] = ([
     ],
   },
   {
+    id: 'piece-linked',
+    prompt: 'Generate the Endless Love tab for me from this page and teach me to play it: https://tabs.ultimate-guitar.com/tab/lionel-richie/endless-love-tabs-659271',
+    workspace: { practice: { level: 'intermediate' } },
+    checks: [
+      ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && c.output.from?.site && c.output.tab?.bars > 40)],
+      ['in chapters', (t) => okCall(t, 'show_tab').some((c) => c.output.tab?.sections?.length > 1)],
+      ['no chord accompaniment instead', (t) => !okCall(t, 'show_tab').some((c) => c.output.kind === 'fingerstyle')],
+      ['credits the site', (t) => /ultimate[- ]?guitar/i.test(t.text)],
+      ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'piece-linked-songsterr',
+    prompt: 'Sorry, I meant this one. Teach me to play it fingerstyle: https://www.songsterr.com/a/wsa/jackie-chan-kim-hee-sun-endless-love-tab-s439271',
+    workspace: { practice: { level: 'intermediate' } },
+    checks: [
+      ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 40)],
+      ['with its capo and tempo', (t) => okCall(t, 'show_tab').some((c) => c.output.capo === 5 && c.output.bpm === 66)],
+      ['names the right song', (t) => /jackie chan|kim hee/i.test(t.text)],
+      ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
     id: 'piece-pasted',
     prompt: `Can you make this playable and help me practise it?\ne|-------0-------|-------3-------|\nB|-----1---1-----|-----0---0-----|\nG|---0-------0---|---0-------0---|\nD|-2-------------|---------------|\nA|---------------|---------------|\nE|---------------|-3-------------|`,
     workspace: { practice: { level: 'beginner' } },

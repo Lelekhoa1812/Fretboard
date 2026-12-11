@@ -398,7 +398,19 @@ export function lessonFacts(tab: Tab, names: string[]) {
     const fingers = [...new Set(all.filter((n) => n.finger && n.finger !== 'p').map((n) => `${n.finger} ${where(n)}`))];
     const top = evs.map((e) => e.notes.reduce((a, n) => (n.midi > a.midi ? n : a), e.notes[0])).filter(Boolean);
     const fretted = all.filter((n) => n.fret > 0).map((n) => n.fret);
-    const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
+    // A stretch is the spread the hand holds at once: notes played together, or one straight after another.
+    // Across a whole bar the hand may simply move, which is a shift, not a stretch.
+    let span = 0;
+    let lo = 0;
+    let hi = 0;
+    evs.forEach((e, i) => {
+      const f = [...e.notes, ...(evs[i + 1]?.notes ?? [])].filter((n) => n.fret > 0).map((n) => n.fret);
+      if (f.length > 1 && Math.max(...f) - Math.min(...f) > span) {
+        span = Math.max(...f) - Math.min(...f);
+        lo = Math.min(...f);
+        hi = Math.max(...f);
+      }
+    });
     const perBeat = evs.length / Math.max(1, tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0]);
     const high = fretted.length ? Math.max(...fretted) : 0;
     const chord = evs.find((e) => e.chord)?.chord;
@@ -408,7 +420,8 @@ export function lessonFacts(tab: Tab, names: string[]) {
     const score = span * 2 + perBeat * 1.5 + (high > 5 ? 2 : 0) + (inBar > 1 ? 2 : 0) + (changes ? 1 : 0);
     const name = (c?: string) => (c ? parseChordSymbol(c)?.symbol ?? c : '');
     const why =
-      span >= 3 ? `a stretch from fret ${Math.min(...fretted)} to fret ${high}`
+      span >= 3 && span <= 6 ? `a stretch from fret ${lo} to fret ${hi}`
+      : span > 6 ? `a quick shift between fret ${lo} and fret ${hi}`
       : inBar > 1 ? 'two chords inside one bar'
       : perBeat > 2 ? 'the busiest picking'
       : high > 5 ? `the hand moves up to fret ${high}`
@@ -561,26 +574,51 @@ export function tabText(tab: Tab, tuning: Tuning, names: string[]): string {
  */
 export function readAsciiTab(text: string, tuning: Tuning, beatsPerBar = 4): Tab | { error: string } {
   const n = tuning.strings.length;
-  const lines = text.split(/\r?\n/);
-  const isRow = (l: string) => /^\s*[A-Ga-g][#b]?\s*[|:]?\s*[-|0-9xhpbr/\\~.()]{4,}/.test(l) || /^\s*\|?[-0-9xhpbr/\\~|]{6,}\s*$/.test(l);
-  // Collect blocks of n consecutive string rows.
-  const blocks: string[][] = [];
+  // Site markup ([tab], [ch]G[/ch]) is not part of the tab.
+  const lines = text.replace(/\r/g, '').replace(/\[\/?tab\]/g, '').replace(/\[ch\]([^[]*)\[\/ch\]/g, '$1').split('\n');
+  const isRow = (l: string) => /^\s*[A-Ga-g][#b]?\s*[|:]?\s*[-|0-9xhpbr/\\~.()^]{4,}/.test(l) || /^\s*\|?[-0-9xhpbr/\\~|^]{6,}\s*$/.test(l);
+  // A rhythm line above a system: W H Q E S T (whole to thirty-second), a dot for dotted.
+  const isRhythm = (l: string) => /^\s*([WHQESTwhqest]\.?\s+){1,}[WHQESTwhqest]\.?\s*$/.test(l) && (l.match(/[WHQEST]/gi) ?? []).length >= 2;
+  const LABEL = /^\s*[[(]?\s*((?:intro|verse|pre-?chorus|chorus|bridge|outro|solo|interlude|instrumental|coda|ending|theme|part|section|riff)\b[^\])]{0,24})[\])]?\s*:?\s*$/i;
+  // Collect blocks of n consecutive string rows, with the rhythm line and section name above them.
+  const blocks: Array<{ rows: string[]; rhythm?: string; label?: string }> = [];
   for (let i = 0; i + n <= lines.length; ) {
     const run = lines.slice(i, i + n);
     if (run.every(isRow)) {
-      blocks.push(run);
+      let k = i - 1;
+      while (k >= 0 && !lines[k].trim()) k--;
+      const rhythm = k >= 0 && isRhythm(lines[k]) ? lines[k] : undefined;
+      if (rhythm) k--;
+      let label: string | undefined;
+      for (let j = k; j >= 0 && j >= k - 3; j--) {
+        if (isRow(lines[j])) break;
+        const m = LABEL.exec(lines[j]);
+        if (m) {
+          label = m[1].trim().replace(/\s+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+          break;
+        }
+      }
+      blocks.push({ rows: run, rhythm, label });
       i += n;
     } else i++;
   }
   if (!blocks.length) return { error: `No tab found: paste ${n} lines, one per string, high string first (e|--0--3--|).` };
-  const events: TabEvent[] = [];
-  let barIndex = 0;
+  const VALUE: Record<string, number> = { w: 4, h: 2, q: 1, e: 0.5, s: 0.25, t: 0.125 };
+  type Bar = { notes: Array<{ at: number; dur: number; notes: TabNote[] }>; length: number | null; block: number };
+  const bars: Bar[] = [];
   let maxFret = 0;
-  for (const block of blocks) {
+  blocks.forEach((block, bi) => {
     // High string is written first; strip the name and leading bar.
-    const rows = block.map((l) => l.replace(/^\s*[A-Ga-g][#b]?\s*[|:]?/, '').replace(/\s+$/, ''));
+    const prefix = block.rows[0].length - block.rows[0].replace(/^\s*[A-Ga-g][#b]?\s*[|:]?/, '').length;
+    const rows = block.rows.map((l) => l.replace(/^\s*[A-Ga-g][#b]?\s*[|:]?/, '').replace(/\s+$/, ''));
     const width = Math.max(...rows.map((r) => r.length));
     const padded = rows.map((r) => r.padEnd(width, '-'));
+    // Rhythm marks by column, lined up with the rows.
+    const marks = new Map<number, number>();
+    if (block.rhythm) {
+      const r = block.rhythm.slice(prefix);
+      for (const m of r.matchAll(/([WHQEST])(\.?)/gi)) marks.set(m.index!, VALUE[m[1].toLowerCase()] * (m[2] ? 1.5 : 1));
+    }
     // Bars: columns where every row has a bar line.
     const cuts = [-1];
     for (let c = 0; c < width; c++) if (padded.every((r) => r[c] === '|')) cuts.push(c);
@@ -605,26 +643,76 @@ export function readAsciiTab(text: string, tuning: Tuning, beatsPerBar = 4): Tab
       });
       const keys = [...cols.keys()].sort((a, b2) => a - b2);
       if (!keys.length) continue;
+      // With a rhythm line, every note takes the length written above it, and a mark with no note is a rest.
+      const markAt = (c: number) => marks.get(c) ?? marks.get(c + 1) ?? marks.get(c - 1);
+      const inBar = [...marks.keys()].filter((c) => c >= lo - 1 && c <= hi).sort((a, b2) => a - b2);
+      if (inBar.length && keys.every((c) => markAt(c) !== undefined)) {
+        let t = 0;
+        const out: Bar['notes'] = [];
+        for (const c of inBar) {
+          const d = marks.get(c)!;
+          const key = keys.find((k) => Math.abs(k - c) <= 1);
+          if (key !== undefined && !out.some((o) => o.notes === cols.get(key))) out.push({ at: t, dur: d, notes: cols.get(key)!.sort((x, y) => x.string - y.string) });
+          t += d;
+        }
+        bars.push({ notes: out, length: t, block: bi });
+        continue;
+      }
       const span = hi - lo;
       // Snap each column to the nearest eighth of the bar, or sixteenth when the bar is busier than eighths.
       const grid = keys.length > beatsPerBar * 2 ? 4 : 2;
       const snap = (c: number) => Math.round(((c - lo) / span) * beatsPerBar * grid) / grid;
-      keys.forEach((c, k) => {
-        const at = snap(c);
-        const next = k + 1 < keys.length ? snap(keys[k + 1]) : beatsPerBar;
-        const notes = cols.get(c)!.sort((x, y) => x.string - y.string);
-        events.push({ at: barIndex * beatsPerBar + at, dur: Math.max(1 / grid, next - at), notes, bar: barIndex });
+      bars.push({
+        notes: keys.map((c, k) => {
+          const at = snap(c);
+          const next = k + 1 < keys.length ? snap(keys[k + 1]) : beatsPerBar;
+          return { at, dur: Math.max(1 / grid, next - at), notes: cols.get(c)!.sort((x, y) => x.string - y.string) };
+        }),
+        length: null,
+        block: bi,
       });
-      barIndex++;
     }
+  });
+  if (!bars.length) return { error: 'The tab lines have no fret numbers.' };
+  // The time signature the rhythm lines add up to, when most bars agree.
+  const lengths = bars.map((b) => b.length).filter((x): x is number => x !== null).map((x) => Math.round(x * 4) / 4);
+  if (lengths.length >= bars.length / 2) {
+    const count = new Map<number, number>();
+    for (const l of lengths) count.set(l, (count.get(l) ?? 0) + 1);
+    const [top] = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
+    if ([2, 3, 4, 6].includes(top)) beatsPerBar = top;
   }
-  if (!events.length) return { error: 'The tab lines have no fret numbers.' };
-  // Two columns that snapped to one eighth play together.
+  const events: TabEvent[] = [];
+  bars.forEach((b, i) => {
+    // A pickup or an over-full bar keeps its own notes inside the bar.
+    const scale = b.length && b.length > beatsPerBar + 1e-6 ? beatsPerBar / b.length : 1;
+    for (const e of b.notes) events.push({ at: i * beatsPerBar + e.at * scale, dur: e.dur * scale, notes: e.notes, bar: i });
+  });
+  // Two columns that land on one beat position play together.
   const merged: TabEvent[] = [];
   for (const e of events) {
     const last = merged.at(-1);
     if (last && Math.abs(last.at - e.at) < 1e-6) last.notes.push(...e.notes.filter((x) => !last.notes.some((y) => y.string === x.string)));
     else merged.push(e);
   }
-  return { meter: [beatsPerBar, 4], bars: barIndex, events: merged, maxFret };
+  // Chapters: the tab's own section names, or parts of about eight bars that end where a line of tab ends.
+  const sections: TabSection[] = [];
+  const firstBar = (bi: number) => bars.findIndex((b) => b.block === bi);
+  const labelled = blocks.some((b) => b.label);
+  blocks.forEach((blk, bi) => {
+    const from = firstBar(bi);
+    if (from < 0) return;
+    const cur = sections.at(-1);
+    const startNew = labelled ? !!blk.label || !cur : !cur || cur.to - cur.from + 1 >= 8;
+    if (startNew) sections.push({ name: labelled ? blk.label ?? 'Opening' : `Part ${sections.length + 1}`, from, to: from });
+    sections.at(-1)!.to = bars.reduce((m, b, i) => (b.block === bi ? i : m), from);
+  });
+  // Repeated section names get numbers (Verse, Verse 2).
+  const seen = new Map<string, number>();
+  for (const c of sections) {
+    const k = (seen.get(c.name) ?? 0) + 1;
+    seen.set(c.name, k);
+    if (k > 1 && !/\d$/.test(c.name)) c.name = `${c.name} ${k}`;
+  }
+  return { meter: [beatsPerBar, 4], bars: bars.length, events: merged, maxFret, ...(sections.length > 1 ? { sections } : {}) };
 }

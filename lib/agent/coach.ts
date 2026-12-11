@@ -37,7 +37,8 @@ export async function runCoach(opts: CoachRunOptions) {
     maxOutputTokens: 3000,
     temperature: 0.3,
     maxRetries: 0, // the fallback chain handles provider failures
-    timeout: { totalMs: 110_000, stepMs: 80_000, toolMs: 5_000 },
+    // Tools that read the web get their own allowance (each has inner deadlines shorter than this).
+    timeout: { totalMs: 110_000, stepMs: 80_000, toolMs: 5_000, tools: { find_songMs: 40_000, web_lookupMs: 30_000, show_tabMs: 20_000 } },
     abortSignal: opts.abortSignal,
     onEnd: ({ totalUsage, steps }) =>
       opts.onEvent?.({

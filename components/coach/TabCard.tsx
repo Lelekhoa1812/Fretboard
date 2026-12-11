@@ -35,6 +35,10 @@ export interface TabOutput {
   /** What the app actually built, when it differs from what was asked (older cards lack it). */
   kind?: TabInput['kind'];
   source?: string;
+  /** The tempo the card plays at, when the source set it (a linked tab's own tempo). */
+  bpm?: number;
+  /** The page a linked tab was read from. */
+  from?: { site: string; url: string; title?: string; artist?: string };
 }
 
 /** What the hands practise: the whole thing, or one part of it. */
@@ -116,7 +120,7 @@ let stopOther: (() => void) | null = null;
  * step-by-step way to practise it, and playback at any speed with a loop.
  */
 export function TabCard({ input: asked, output, onSend, interactive }: { input: TabInput; output: TabOutput; onSend: (t: string) => void; interactive: boolean }) {
-  const input: TabInput = { ...asked, kind: output.kind ?? asked.kind, source: output.source ?? asked.source };
+  const input: TabInput = { ...asked, kind: output.kind ?? asked.kind, source: output.source ?? asked.source, bpm: output.bpm ?? asked.bpm };
   const { tab, strings } = output;
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
@@ -189,14 +193,16 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   // The left-hand shape for each chord: the engine's voicing when the tab plays exactly it, else the notes the tab plays.
   const shapes = useMemo(() => {
     if (input.kind !== 'fingerstyle' && input.kind !== 'pasted') return [];
+    // Only the shapes of the chapter on screen, so a long piece does not show a wall of diagrams.
+    const inView = tab.events.filter((e) => e.bar >= r0 && e.bar <= r1);
     const order: string[] = [];
-    for (const e of tab.events) if (e.chord && order.at(-1) !== e.chord) order.push(e.chord);
+    for (const e of inView) if (e.chord && order.at(-1) !== e.chord) order.push(e.chord);
     const voicings = chooseShapes(order, getTuning(state.instrument, state.tuning), input.level === 'advanced' || input.level === 'expert' ? 'neck' : 'open');
     const seen = new Map<string, Voicing>();
     order.forEach((sym, i) => {
       if (seen.has(sym)) return;
       const played = new Map<number, TabNote>();
-      for (const e of tab.events) if (e.chord === sym) for (const x of e.notes) if (!played.has(x.string)) played.set(x.string, x);
+      for (const e of inView) if (e.chord === sym) for (const x of e.notes) if (!played.has(x.string)) played.set(x.string, x);
       const v = voicings[i];
       if (v && [...played].every(([s, x]) => v.frets[s] === x.fret)) {
         seen.set(sym, v);
@@ -217,7 +223,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       });
     });
     return [...seen];
-  }, [tab, input.kind, input.level, state.instrument, state.tuning, strings, output.capo]);
+  }, [tab, r0, r1, input.kind, input.level, state.instrument, state.tuning, strings, output.capo]);
 
   const events = useMemo(() => {
     const evs = shape(tab, mode);
@@ -348,8 +354,17 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       <header className="tabc__head">
         <h3 className="tabc__title">{typeset(input.title)}</h3>
         <p className="tabc__meta">
-          {[KIND_LABEL[input.kind], input.section, input.composer, input.key && `key of ${parseChordSymbol(input.key)?.label ?? input.key}`, tab.meter.join('/'), `${input.bpm} bpm`, output.capo ? `capo ${output.capo}` : null].filter(Boolean).join(' · ')}
+          {[output.from ? 'Linked tab' : KIND_LABEL[input.kind], input.section, input.composer, input.key && `key of ${parseChordSymbol(input.key)?.label ?? input.key}`, tab.meter.join('/'), `${input.bpm} bpm`, output.capo ? `capo ${output.capo}` : null].filter(Boolean).join(' · ')}
         </p>
+        {output.from && (
+          <p className="tabc__meta">
+            Tab from{' '}
+            <a href={output.from.url} target="_blank" rel="noopener noreferrer">
+              {output.from.site}
+            </a>
+            {output.from.title ? `: ${output.from.title}${output.from.artist ? ` by ${output.from.artist}` : ''}` : ''}, played as written with its rhythm.
+          </p>
+        )}
         {output.fromMemory && <p className="tabc__unverified">From the coach’s memory, not checked against a source</p>}
         {input.kind === 'fingerstyle' && input.source !== 'user-supplied' && (
           <div className="tabc__honest" role="note">
@@ -544,14 +559,22 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
 
       {interactive && (
         <div className="tabc__actions">
-          {LEVEL_NEXT[input.level] && (
+          {LEVEL_NEXT[input.level] && input.kind !== 'pasted' && (
             <button className="btn btn--secondary btn--sm" onClick={() => onSend(`Give me the ${LEVEL_NEXT[input.level]} version of "${input.title}"${input.section ? ` (${input.section})` : ''}.`)}>
               Make it harder
             </button>
           )}
-          <button className="btn btn--secondary btn--sm" onClick={() => onSend(`Next phrase of "${input.title}", please.`)}>
-            Next phrase
-          </button>
+          {chapters ? (
+            chapter !== null && chapter + 1 < chapters.length && (
+              <button className="btn btn--secondary btn--sm" onClick={() => pickChapter(chapter + 1)}>
+                Next: {chapters[chapter + 1].name}
+              </button>
+            )
+          ) : (
+            <button className="btn btn--secondary btn--sm" onClick={() => onSend(`Next phrase of "${input.title}", please.`)}>
+              Next phrase
+            </button>
+          )}
           <button className="btn btn--secondary btn--sm" onClick={() => onSend(`I'm stuck on ${loop ? `bar${loop[0] === loop[1] ? '' : 's'} ${loop[0] + 1}${loop[0] === loop[1] ? '' : `–${loop[1] + 1}`}` : 'the hardest part'} of "${input.title}" (step: ${cur.label.toLowerCase()}). How should I practise it?`)}>
             Help with {loop ? (loop[0] === loop[1] ? `bar ${loop[0] + 1}` : `bars ${loop[0] + 1}–${loop[1] + 1}`) : 'the hard part'}
           </button>

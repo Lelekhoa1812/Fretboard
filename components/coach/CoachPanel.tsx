@@ -242,6 +242,15 @@ function base(state: WorkbenchState) {
   })();
 }
 
+/** "Today", "Yesterday", or a short date. */
+function whenLabel(t: number): string {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(new Date()) - day(new Date(t))) / 86_400_000);
+  if (diff <= 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+}
+
 export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { text: string; n: number } }) {
   const { state, dispatch } = useWorkbench();
   const stateRef = useRef(state);
@@ -506,7 +515,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
       </div>
       {showHistory && (
         <ul className="history" aria-label="Earlier conversations">
-          {history.length === 0 && <li className="practice__note">No earlier conversations {syncOn ? 'yet' : 'on this device yet'}.</li>}
+          {history.length === 0 && <li className="history__empty">No past conversations yet.</li>}
           {history.map((c) => (
             <li key={c.id} className="history__row">
               <button
@@ -523,8 +532,8 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   setShowHistory(false);
                 }}
               >
-                <span>{c.title}</span>
-                <span className="history__when">{new Date(c.updated).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span>
+                <span className="history__title">{c.title}</span>
+                <span className="history__when">{whenLabel(c.updated)}</span>
               </button>
               <button
                 className="link"
@@ -562,11 +571,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   }
                 }}
               />
-              <span>Keep my history across visits</span>
+              <span>Keep history across visits</span>
             </label>
-            <p className="practice__note">
-              Off by default. When on, your saved conversations (text only, no photos) are stored on our server under a random key kept in this browser, and deleted after 90 days. Turning it off deletes them now. Clearing this browser's data loses the key.
-            </p>
+            <p className="history__hint">Saved for 90 days. Turn off to delete.</p>
             {syncNote && <p className="practice__note" role="status">{syncNote}</p>}
           </li>
         </ul>

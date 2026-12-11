@@ -8,6 +8,7 @@ import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
+import { loadTabPage, tabLinkIn } from '../songs/tabpage';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
 import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
@@ -649,14 +650,14 @@ export function buildTools(initial: Workspace) {
         "Put playable tab in the chat as a tab card: every note on the strings, picking-hand fingers (p i m a), chord names over the bars, playback at any speed with a loop. The app works out every fret; never write tab or frets yourself. Kinds: " +
         "fingerstyle: an accompaniment the app builds from chords and a picking pattern, arranged for the level (beginners get simpler chords and a capo). Works for ANY song or piece, because chords are not protected and the pattern is the app's own. " +
         "melody or chord-melody: notes you give as scientific pitch (C4 is middle C; guitar sounds an octave below written music, so its range is E2 to about E5 and a melody usually sits between E3 and E5), placed on the strings by the app; chord-melody adds each chord's bass under the melody. Only for music in the public domain (Chopin, Bach, Beethoven, Tárrega, traditional and folk tunes), an exercise you compose, or notes the user gave you. Never write the melody of a copyrighted work (modern pop, film and game music, most 20th-century songs and standards): give the fingerstyle accompaniment and say the melody is in the licensed sheet music, or that the user can paste a tab they have. " +
-        "pasted: tab the user pasted into the chat, read as written. " +
+        "pasted: tab the user pasted into the chat, or the tab on a page the user linked (the app loads the link from their message), read as written. " +
         "Teach a long piece in phrases: one card per section of 4 to 8 bars, starting with the part that is most recognisable or easiest.",
       inputSchema: z.object({
         title: z.string().min(1).max(120),
         composer: z.string().max(80).optional(),
         section: z.string().max(40).optional().describe('Which part this card covers, e.g. "Theme, bars 1-8"'),
         kind: z.enum(['fingerstyle', 'melody', 'chord-melody', 'pasted']),
-        source: z.enum(['public-domain', 'traditional', 'composed-exercise', 'user-supplied', 'chords-only']).describe('Where the notes come from: chords-only for fingerstyle'),
+        source: z.enum(['public-domain', 'traditional', 'composed-exercise', 'user-supplied', 'chords-only']).optional().describe('Where the notes come from: chords-only for fingerstyle, user-supplied for pasted or linked tab. Required for melody and chord-melody.'),
         composerDied: z.number().int().min(1000).max(2100).optional().describe('For source public-domain: the year the composer died. Required; works stay protected for 70 years after it.'),
         level: z.enum(levelIds),
         bpm: z.number().int().min(30).max(220),
@@ -669,14 +670,32 @@ export function buildTools(initial: Workspace) {
         notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
         pasted: z.string().max(16000).optional().describe('The tab exactly as the user pasted it. For kind pasted you may leave it out: the app then reads the tab from the user\'s latest message, which is faster for long tabs.'),
         fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
+        url: z.string().max(500).optional().describe('Kind pasted: the tab page the user linked in their message. You may leave it out: the app finds the link in their latest message.'),
       }),
       execute: async (x, opts) => {
         const t = currentTuning();
+        // Missing source: what the kind implies. A melody without one is treated as not free to write.
+        if (!x.source) x = { ...x, source: x.kind === 'pasted' ? 'user-supplied' : 'chords-only' };
         // A long tab is read from the user's own message rather than copied through the model.
         // A tab in the user's latest message is what they want to learn: the card plays it as written,
         // never notes the model made up instead.
         if (x.kind !== 'pasted' && !x.pasted?.trim() && looksLikeTab(lastUserText(opts?.messages))) x = { ...x, kind: 'pasted', source: 'user-supplied', notes: undefined };
-        if (x.kind === 'pasted' && !x.pasted?.trim()) x = { ...x, pasted: lastUserText(opts?.messages) };
+        // A tab page the user linked is read and played as written. Only a link in the user's own message is
+        // loaded, so the model cannot send the server to an address of its choosing.
+        const said = lastUserText(opts?.messages);
+        const link = tabLinkIn(said);
+        let from: { site: string; url: string; title?: string; artist?: string } | null = null;
+        // A page that gives notes already placed (Songsterr) needs no reading of text.
+        let ready: { tab: Tab; capo: number; bpm?: number; tuning?: number[] } | null = null;
+        if (x.url && !said.includes(x.url)) return { error: 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
+        if (link && !x.pasted?.trim() && !looksLikeTab(said)) {
+          const page = await loadTabPage(link, { timeoutMs: 12_000 });
+          if (!page.ok) return { error: `Could not read the tab at ${siteOf(link)}: ${page.reason} Tell the user plainly; offer to read a tab they paste, or to build an accompaniment from the chords.` };
+          from = { site: page.site, url: page.url, title: page.title, artist: page.artist };
+          if (page.tab) ready = { tab: page.tab, capo: page.capo ?? 0, bpm: page.bpm, tuning: page.tuning };
+          x = { ...x, kind: 'pasted', source: 'user-supplied', notes: undefined, pasted: page.text ?? '(notes from the page)', ...(page.bpm ? { bpm: Math.max(30, Math.min(220, page.bpm)) } : {}) };
+        }
+        if (x.kind === 'pasted' && !x.pasted?.trim()) x = { ...x, pasted: said };
         const meter = (x.meter ?? '4/4').split('/').map(Number) as [number, number];
         const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
         // Tab convention: the top string is lower case when it shares the low string's name (E ... e).
@@ -687,6 +706,8 @@ export function buildTools(initial: Workspace) {
         const notes: string[] = [];
         let shapes: Array<{ chord: string; frets: string; position: string }> = [];
         let spelled: string[] = [];
+        // A whole song (or a long pasted piece) may carry more notes than one short phrase.
+        let long = false;
         // A melody is written only for music the user may have: public domain, traditional, an exercise, or their own.
         // Otherwise, given chords, the card becomes an accompaniment rather than a dead end.
         // The source has to be believable: an exercise or a traditional tune has no named composer, and
@@ -703,7 +724,12 @@ export function buildTools(initial: Workspace) {
         // Tab the user pasted is read as written, whatever kind was asked for.
         if (x.kind === 'pasted' || (x.pasted && !x.notes?.trim())) {
           if (!x.pasted) return { error: 'Put the tab the user pasted in pasted.' };
-          tab = readAsciiTab(x.pasted, t, beatsPerBar);
+          tab = ready ? ready.tab : readAsciiTab(x.pasted.slice(0, 60_000), t, beatsPerBar);
+          if (ready?.capo) {
+            capo = ready.capo;
+            notes.push(`Capo on fret ${capo}, as the tab is written: the frets are counted from the capo.`);
+          }
+          if (ready?.tuning && ready.tuning.slice().reverse().some((m, i) => m !== t.strings[i])) notes.push('This tab is written for a different tuning from the one selected here, so some notes may sound different: check the tuning on the page.');
           if (!('error' in tab)) {
             spelled = barChords(tab);
             tab = teachable(tab, t.strings.length);
@@ -712,7 +738,8 @@ export function buildTools(initial: Workspace) {
           // The song's parts: the sections find_song read, the sections given, or one phrase of chords.
           const parts: Array<{ name: string; chords: Array<{ chord: string; beats?: number }>; repeats?: number }> =
             x.sections?.length ? x.sections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
-            : x.wholeSong && foundSections?.length ? foundSections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
+            // The whole song is the default once find_song has read its sections: never one short phrase of it.
+            : (x.wholeSong || (foundSections?.length ?? 0) > 1) && foundSections?.length ? foundSections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
             : x.chords?.length ? [{ name: x.section ?? 'Phrase', chords: x.chords }]
             : [];
           if (!parts.length) return { error: x.wholeSong ? 'No sections to arrange: call find_song first, or give sections (name and chords, one per bar).' : 'Fingerstyle needs chords (one per bar unless beats says otherwise), or wholeSong after find_song.' };
@@ -738,7 +765,13 @@ export function buildTools(initial: Workspace) {
           let k = 0;
           const arranged = parts.map((p) => ({ ...p, chords: p.chords.map((c) => ({ chord: symbols[k++], beats: c.beats })) }));
           let fs = fingerstyleSong(arranged, pattern, t, meter, lv === 'advanced' || lv === 'expert' ? 'neck' : 'open', { simplify: lv === 'beginner' });
-          // A very long song at a busy pattern would overflow one card: keep whole chapters from the start.
+          long = parts.length > 1 || !!x.wholeSong || !!x.sections?.length;
+          // A very long song at a busy pattern would overflow one card: keep whole chapters (or whole bars) from the start.
+          if (!fs.sections && fs.events.length > MAX_SONG_EVENTS) {
+            const lastBar = fs.events[MAX_SONG_EVENTS].bar - 1;
+            notes.push(`This card holds the first ${lastBar + 1} of ${fs.bars} bars; ask for the rest when these feel easy.`);
+            fs = { ...fs, events: fs.events.filter((e) => e.bar <= lastBar), bars: lastBar + 1 };
+          }
           if (fs.sections && fs.events.length > MAX_SONG_EVENTS) {
             const secs = fs.sections;
             let keep = secs.length;
@@ -772,7 +805,7 @@ export function buildTools(initial: Workspace) {
         }
         if ('error' in tab) return { error: tab.error };
         if (tab.moved) notes.push(tab.moved);
-        if (tab.events.length > (x.kind === 'pasted' || tab.sections ? MAX_SONG_EVENTS : 400)) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
+        if (tab.events.length > (x.kind === 'pasted' || long || tab.sections ? MAX_SONG_EVENTS : 400)) return { error: 'Too long for one card: split the piece into phrases of 4 to 8 bars.' };
         // Played pitches include the capo; frets on the card stay relative to it.
         if (capo) for (const e of tab.events) for (const nn of e.notes) nn.midi += capo;
         const pattern = (tab as Tab & { pattern?: string }).pattern;
@@ -781,6 +814,7 @@ export function buildTools(initial: Workspace) {
         return {
           applied: true,
           kind: x.kind,
+          bpm: x.bpm,
           source: x.source,
           tab,
           capo,
@@ -791,9 +825,10 @@ export function buildTools(initial: Workspace) {
           notes,
           fromMemory,
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
-          ...(spelled.some(Boolean) ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
+          ...(from ? { from } : {}),
+          ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names),
-          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first), using only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for what the thumb and fingers play`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, the page the user linked, played as written with its own rhythm: say where it came from. If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.
