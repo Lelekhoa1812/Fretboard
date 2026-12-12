@@ -3,6 +3,7 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/theory/notes';
+import { useWorkbench } from '../state';
 
 interface Props {
   instrument: string;
@@ -67,9 +68,11 @@ export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, lab
   });
 
   const fretless = inst?.family === 'bowed';
+  // A left-handed player's neck runs the other way, as on the fretboard: nut on the right.
+  const lefty = useWorkbench().state.leftHanded;
   return (
     <div className="keys-wrap">
-      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="playneck" role="group" aria-label={`${inst?.name ?? 'Instrument'} neck to play: press a string at a fret.`}>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className={lefty ? 'playneck playneck--lefty' : 'playneck'} role="group" aria-label={`${inst?.name ?? 'Instrument'} neck to play: press a string at a fret.`}>
         {t.strings.map((open, s) => (
           <g key={s}>
             <text x={4} y={rowOf(s) * rowH + rowH / 2 + 4} className="playneck__name" aria-hidden>

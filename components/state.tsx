@@ -55,7 +55,7 @@ export const initialState: WorkbenchState = {
   view: 'chords',
   labels: 'notes',
   rootPc: 0,
-  chordQuality: 'maj7',
+  chordQuality: 'maj',
   scaleType: 'major',
   keyScale: 'major',
   keySevenths: false,
@@ -71,6 +71,20 @@ export const initialState: WorkbenchState = {
   leftHanded: false,
   sound: 'auto',
 };
+
+/**
+ * Switching instrument, wherever it is done (the top bar, the Playground's row, a piece that
+ * needs another instrument): its first tuning, a fret count it has, and nothing left selected
+ * from the old neck. There is one instrument in the app, so every view agrees on it.
+ */
+export function instrumentPatch(state: WorkbenchState, id: Instrument['id']): Partial<WorkbenchState> {
+  const next = INSTRUMENT_BY_ID.get(id);
+  if (!next) return {};
+  if (id === state.instrument) return {};
+  // The piano has no frets: the neck keeps its own setting for when the player comes back to it.
+  const frets = next.maxFrets ? Math.min(state.frets || next.defaultFrets, next.maxFrets) : state.frets;
+  return { instrument: next.id, tuning: next.tunings[0].id, frets, voicingId: null, range: null, tapped: [] };
+}
 
 export type Action =
   | { type: 'set'; patch: Partial<WorkbenchState> }

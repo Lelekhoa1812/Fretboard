@@ -3,12 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { OPEN_EVENT, clearIncoming, readIncoming, takeIncoming, type Incoming, type Score } from '@/lib/playground/score';
-import { useWorkbench } from '../state';
+import { instrumentPatch, useWorkbench } from '../state';
 import { LearnMode, type Open } from './LearnMode';
 import { PlayMode } from './PlayMode';
 import { Studio } from './Studio';
 
-type PgTab = 'play' | 'learn' | 'studio';
+export type PgTab = 'play' | 'learn' | 'studio';
+/** Opens the Playground on one of its tabs, from elsewhere in the app (the welcome's doors). */
+export const PG_TAB_EVENT = 'fretboard:playground-tab';
+export function openPlaygroundTab(t: PgTab) {
+  try {
+    localStorage.setItem('fretboard.playground.tab', t);
+  } catch {
+    /* not kept */
+  }
+  window.dispatchEvent(new CustomEvent(PG_TAB_EVENT, { detail: t }));
+}
 const TAB_KEY = 'fretboard.playground.tab';
 const INST_KEY = 'fretboard.playground.instrument';
 const TABS: [PgTab, string, string][] = [
@@ -19,12 +29,15 @@ const TABS: [PgTab, string, string][] = [
 
 /**
  * The Playground, in three jobs: Play an instrument now, Learn a piece, or Write and record.
- * Play and Learn share one instrument, picked once (it starts as the app's instrument).
+ * Its row of instruments sets the app's one instrument, the same one the top bar, the fretboard
+ * and the coach use: choosing it here or there is the same choice.
  */
 export function Playground() {
-  const { state } = useWorkbench();
+  const { state, dispatch } = useWorkbench();
   const [tab, setTabState] = useState<PgTab>('play');
-  const [instrument, setInstrumentState] = useState<string>(state.instrument);
+  const instrument: string = state.instrument;
+  const current = useRef(state);
+  current.current = state;
   const [learnOpen, setLearnOpen] = useState<Open | null>(null);
   const [studioIn, setStudioIn] = useState<{ score: Score; n: number } | null>(null);
 
@@ -36,21 +49,20 @@ export function Playground() {
       /* not kept */
     }
   }, []);
-  const setInstrument = useCallback((id: string) => {
-    setInstrumentState(id);
-    try {
-      localStorage.setItem(INST_KEY, id);
-    } catch {
-      /* not kept */
-    }
-  }, []);
+  const setInstrument = useCallback(
+    (id: string) => {
+      if (INSTRUMENT_BY_ID.has(id as never)) dispatch({ type: 'set', patch: instrumentPatch(current.current, id as never) });
+    },
+    [dispatch],
+  );
 
   // A piece sent from a coach card or a piece button opens in Learn, on its instrument.
   const receive = useCallback(
     ({ score: s, instrument: wanted, movements }: Incoming) => {
       const own = s.tracks.map((t) => t.instrument).filter((id) => INSTRUMENT_BY_ID.has(id as never));
+      const cur = current.current.instrument;
       if (wanted && INSTRUMENT_BY_ID.has(wanted as never)) setInstrument(wanted);
-      else setInstrumentState((cur) => (own.includes(cur) || !own.length ? cur : own[0]));
+      else if (own.length && !own.includes(cur)) setInstrument(own[0]);
       setLearnOpen({ original: s, movements });
       setTab('learn');
     },
@@ -60,8 +72,8 @@ export function Playground() {
     try {
       const t = localStorage.getItem(TAB_KEY) as PgTab | null;
       if (t && TABS.some(([id]) => id === t)) setTabState(t);
-      const i = localStorage.getItem(INST_KEY);
-      if (i && INSTRUMENT_BY_ID.has(i as never)) setInstrumentState(i);
+      // The Playground once kept an instrument of its own; there is only the app's now.
+      localStorage.removeItem(INST_KEY);
     } catch {
       /* nothing kept */
     }
@@ -73,7 +85,15 @@ export function Playground() {
       if (got) receive(got);
     };
     window.addEventListener(OPEN_EVENT, on);
-    return () => window.removeEventListener(OPEN_EVENT, on);
+    const onTab = (e: Event) => {
+      const t = (e as CustomEvent).detail as PgTab;
+      if (TABS.some(([id]) => id === t)) setTabState(t);
+    };
+    window.addEventListener(PG_TAB_EVENT, onTab);
+    return () => {
+      window.removeEventListener(OPEN_EVENT, on);
+      window.removeEventListener(PG_TAB_EVENT, onTab);
+    };
   }, [receive]);
 
   // The chosen instrument stays in sight in the row of instruments (it scrolls on a phone).
@@ -85,7 +105,7 @@ export function Playground() {
   }, [instrument, tab]);
 
   const inst = INSTRUMENT_BY_ID.get(instrument as never) ?? INSTRUMENTS[0];
-  const tuning = instrument === state.instrument ? state.tuning : inst.tunings[0].id;
+  const tuning = inst.tunings.some((t) => t.id === state.tuning) ? state.tuning : inst.tunings[0].id;
 
   return (
     <section id="playground" className="pg" aria-label="Playground">

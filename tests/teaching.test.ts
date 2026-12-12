@@ -96,7 +96,12 @@ describe('style library', () => {
 
 describe('curriculum', () => {
   it('has units at every level for every instrument family, with valid references', () => {
-    for (const inst of ['guitar', 'bass4', 'ukulele']) for (const l of LEVELS) expect(unitsFor(l, inst).length, `${inst} ${l}`).toBeGreaterThanOrEqual(4);
+    for (const inst of ['guitar', 'bass4', 'ukulele', 'violin', 'cello', 'piano']) for (const l of LEVELS) expect(unitsFor(l, inst).length, `${inst} ${l}`).toBeGreaterThanOrEqual(4);
+    // A violinist or pianist is not taught to strum, barre or bend.
+    for (const inst of ['violin', 'piano'])
+      for (const l of LEVELS) expect(unitsFor(l, inst).map((u) => u.title).join(' '), `${inst} ${l}`).not.toMatch(/strum|barre|pentatonic box|drop-2|fret 5|palm mut|bends/i);
+    expect(unitsFor('beginner', 'violin')[0].id).toBe('b1-bow');
+    expect(unitsFor('beginner', 'piano')[0].id).toBe('b1-keys');
     for (const u of UNITS) {
       if (u.groove) expect(GROOVE_BY_ID.has(u.groove), u.id).toBe(true);
       if (u.quiz) expect(QUIZ_TOPICS).toContain(u.quiz);

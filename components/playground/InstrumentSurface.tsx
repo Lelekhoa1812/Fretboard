@@ -9,6 +9,7 @@ import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/t
 import { keyCap } from '@/lib/playground/typing';
 import { Keyboard } from '../Keyboard';
 import { useShell } from '../shell';
+import { useWorkbench } from '../state';
 import { PlayNeck } from './PlayNeck';
 import type { InstrumentInput, Surface } from './useInstrumentInput';
 
@@ -102,6 +103,8 @@ interface Props {
  */
 export function InstrumentSurface({ input, instrument, tuning, surface, onSurface, voice, onVoice, accidentals, lit, neckLit, neckLabels, keyRange, keyWidth, frets, stage, compact }: Props) {
   const { toast } = useShell();
+  // Chord numerals (I, IV, V) on the pads only for a player who asked for degrees on the neck.
+  const degrees = useWorkbench().state.labels === 'intervals';
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   const fine = useFinePointer();
   const wrap = useRef<HTMLDivElement>(null);
@@ -194,13 +197,14 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
         )}
         {surface === 'notes' && !input.keys && input.stringCount > 4 && fine && (
           <span className="inst__ctl">
-            Keys play
-            <button className="icon-btn icon-btn--sm" aria-label="Lower strings" onClick={() => input.setTopString((t) => Math.max(3, t - 1))}>
-              ↓
-            </button>
+            Your keyboard plays the
             <span className="inst__val">{topNames.join(' ')}</span>
-            <button className="icon-btn icon-btn--sm" aria-label="Higher strings" onClick={() => input.setTopString((t) => Math.min(input.stringCount - 1, t + 1))}>
-              ↑
+            strings
+            <button className="btn btn--ghost btn--sm" onClick={() => input.setTopString((t) => Math.max(3, t - 1))}>
+              Lower
+            </button>
+            <button className="btn btn--ghost btn--sm" onClick={() => input.setTopString((t) => Math.min(input.stringCount - 1, t + 1))}>
+              Higher
             </button>
           </span>
         )}
@@ -237,6 +241,7 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
             <button
               key={p.code}
               className="pg__pad"
+              aria-label={degrees ? `${p.symbol}, chord ${p.numeral}` : p.symbol}
               onPointerDown={(e) => {
                 e.preventDefault();
                 input.playPad(p.code, e.shiftKey);
@@ -252,7 +257,7 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
               onKeyUp={(e) => (e.key === 'Enter' || e.key === ' ') && input.stopPad(p.code)}
             >
               <span className="pg__padname">{p.symbol}</span>
-              <span className="pg__padnum">{p.numeral}</span>
+              {degrees && <span className="pg__padnum">{p.numeral}</span>}
               {fine && <kbd>{keyCap(p.code)}</kbd>}
             </button>
           ))}

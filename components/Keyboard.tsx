@@ -173,7 +173,7 @@ export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidental
             const m = markBy.get(k.midi);
             return (
               <g key={k.midi}>
-                <rect x={x + 0.5} y={0.5} width={w - 1} height={height} rx={3} className={`key key--white${litClass(k.midi)}`} style={litStyle(k.midi)} {...keyProps(k.midi)} />
+                <rect x={x + 0.5} y={0.5} width={Math.max(0, w - 1)} height={height} rx={3} className={`key key--white${litClass(k.midi)}`} style={litStyle(k.midi)} {...keyProps(k.midi)} />
                 {octaveNames && mod12(k.midi) === 0 && (
                   <text x={x + w / 2} y={height - 7} textAnchor="middle" className={k.midi === 60 ? 'key__c key__c--middle' : 'key__c'} aria-hidden>
                     C{Math.floor(k.midi / 12) - 1}

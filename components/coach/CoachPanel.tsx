@@ -28,6 +28,7 @@ import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { PartCard, type PartCardProps } from './PartCard';
 import { LibraryCard, type LibraryHit } from './LibraryCard';
 import { FIX_MESSAGE, REASON_LABEL, REASONS, type Reason } from '@/lib/coach/feedback';
+import { CUT_NOTE } from '@/lib/agent/guards';
 import { SongCard, type SongInput, type SourceCheck } from './SongCard';
 import { LevelPicker } from './LevelPicker';
 import { AskCard, askLead, askQuestions, type AskOutput } from './AskCard';
@@ -274,7 +275,7 @@ function base(state: WorkbenchState) {
     // "C major (Ionian)" reads awkwardly in a question; keep the plain key name.
     const key = d.title.replace(/\s*\(.*\)$/, '');
     if (state.view === 'chords')
-      return [`Where does ${name} usually show up in songs?`, `Give me three colourful substitutes for ${name}`, `Write a ii–V–I that ends on ${name}`, 'Make me a 20-minute practice plan for this week'];
+      return [`How do I play ${name} cleanly?`, `Which songs use ${name}?`, `Give me an easy progression with ${name}`, 'Make me a 20-minute practice plan for this week'];
     if (state.view === 'scales' || state.view === 'keys')
       return [`Which chords sound best under ${key}?`, `Show me ${key} in one hand position`, `Write a progression in ${key} I can solo over`, 'Make me a 20-minute practice plan for this week'];
     return ['What chord am I holding?', 'Show me every C on the neck', 'Teach me the notes on the low E string', 'Make me a 20-minute practice plan for this week'];
@@ -621,9 +622,9 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                   }
                 }}
               />
-              <span>Keep history across visits</span>
+              <span>Keep a copy of my chats online</span>
             </label>
-            <p className="history__hint">Saved for 90 days. Turn off to delete.</p>
+            <p className="history__hint">Kept on the server for 90 days, so they are here when you come back. Turning this off deletes the online copy.</p>
             {syncNote && <p className="practice__note" role="status">{syncNote}</p>}
           </li>
         </ul>
@@ -633,7 +634,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, name a chord from frets you type, or look at a photo (labels and tab numbers read well; dots in small chord diagrams often do not, so it will ask you to check). It teaches theory for guitar, bass, ukulele, violin, viola, cello and piano; it can be wrong, so check anything important against the neck.
+              Ask anything about your instrument. The coach sees what you have open, shows chords and scales on the neck, teaches a song or a piece, quizzes you and plans your practice. It can be wrong, so check anything important against the neck.
             </p>
             <ul className="starters">
               {starters.map((s) => (
@@ -769,6 +770,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             } else setPhotoNote('That file could not be used as a photo. Try a JPEG or PNG.');
           }}
         />
+        <div className="composer__tools">
         <LevelPicker />
         <button type="button" className="icon-btn" aria-label="Attach a photo of a chord chart or tab (labels read best)" onClick={() => fileRef.current?.click()}>
           <IconImage />
@@ -799,14 +801,15 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
           </button>
         )}
         {busy ? (
-          <button type="button" className="icon-btn icon-btn--primary" aria-label="Stop the answer" onClick={() => stop()}>
+          <button type="button" className="icon-btn icon-btn--primary composer__send" aria-label="Stop the answer" onClick={() => stop()}>
             <IconStop />
           </button>
         ) : (
-          <button type="submit" className="icon-btn icon-btn--primary" aria-label="Send" disabled={!input.trim() && !photo}>
+          <button type="submit" className="icon-btn icon-btn--primary composer__send" aria-label="Send" disabled={!input.trim() && !photo}>
             <IconSend />
           </button>
         )}
+        </div>
       </form>
       )}
       {photoNote && <p className="composer__note" role="status">{photoNote}</p>}
@@ -944,6 +947,9 @@ function Message({
     );
   }
   const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+  // An answer the connection cut short says so as an error, with a way to carry on, not as prose.
+  const cut = text.includes(CUT_NOTE);
+  const uncut = (t: string) => (cut ? t.replace(`_${CUT_NOTE}_`, '').trimEnd() : t);
   const followups = last && !busy ? followupsOf(message) : [];
   // Chips a model wrote as JSON text instead of calling offer_followups.
   if (last && !busy && !followups.length) followups.push(...writtenChips(text).chips);
@@ -956,7 +962,7 @@ function Message({
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ShapeProse text={askQs.length ? askLead(writtenChips(withoutToolMarkup(p.text)).text, askQs) : writtenChips(withoutToolMarkup(p.text)).text} onSend={onSend} interactive={last && !busy} />
+              <ShapeProse text={uncut(askQs.length ? askLead(writtenChips(withoutToolMarkup(p.text)).text, askQs) : writtenChips(withoutToolMarkup(p.text)).text)} onSend={onSend} interactive={last && !busy} />
             </div>
           ) : null;
         }
@@ -974,7 +980,17 @@ function Message({
           ))}
         </ul>
       )}
-      {text && !(last && busy) && <MessageActions id={message.id} text={text} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} />}
+      {cut && (
+        <div className="msg__cut" role="alert">
+          <span>The connection dropped before this answer finished.</span>
+          {last && !busy && (
+            <button className="btn btn--secondary btn--sm" onClick={() => onSend('Carry on from where you stopped.')}>
+              Carry on
+            </button>
+          )}
+        </div>
+      )}
+      {text && !(last && busy) && <MessageActions id={message.id} text={uncut(text)} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} cut={cut} />}
     </div>
   );
 }
@@ -1004,7 +1020,7 @@ function logFeedback(id: string, value: 'up' | 'down', reason?: Reason) {
   void fetch('/api/feedback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id.slice(0, 80), value, reason }), keepalive: true }).catch(() => {});
 }
 
-function MessageActions({ id, text, canRegenerate, onRegenerate, onSend }: { id: string; text: string; canRegenerate: boolean; onRegenerate: () => void; onSend?: (t: string) => void }) {
+function MessageActions({ id, text, canRegenerate, onRegenerate, onSend, cut }: { id: string; text: string; canRegenerate: boolean; onRegenerate: () => void; onSend?: (t: string) => void; cut?: boolean }) {
   const { toast } = useShell();
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [reason, setReason] = useState<Reason | null>(null);
@@ -1026,6 +1042,8 @@ function MessageActions({ id, text, canRegenerate, onRegenerate, onSend }: { id:
           Try again
         </button>
       )}
+      {!cut && (
+      <>
       <button
         className="link"
         aria-pressed={vote === 'up'}
@@ -1047,6 +1065,8 @@ function MessageActions({ id, text, canRegenerate, onRegenerate, onSend }: { id:
       >
         {vote === 'down' ? 'Not right ✓' : 'Not right'}
       </button>
+      </>
+      )}
       {vote === 'down' && (
         <div className="msg__why" role="group" aria-label="What was wrong?">
           {reason === null ? (

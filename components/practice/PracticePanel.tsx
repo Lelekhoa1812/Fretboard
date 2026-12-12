@@ -43,6 +43,20 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
         <h2 className="panel-title">Practice</h2>
       </div>
 
+      <section className="level" aria-labelledby="level-h">
+        <h3 id="level-h" className="section-h">Your level</h3>
+        <p className="practice__note">The coach pitches explanations to this. Leave it unset and it judges from how you write.</p>
+        <div className="seg" role="radiogroup" aria-label="Your level">
+          {LEVELS.map((l) => (
+            <button key={l.id} role="radio" aria-checked={p.level === l.id} className="seg__item" onClick={() => setLevel(p.level === l.id ? null : l.id)}>
+              {l.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <LearningPath p={p} onAsk={onAsk} />
+
       <dl className="stats">
         <div className="stat">
           <dt>Today</dt>
@@ -91,20 +105,6 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
           ))}
         </ul>
       </section>
-
-      <section className="level" aria-labelledby="level-h">
-        <h3 id="level-h" className="section-h">Your level</h3>
-        <p className="practice__note">The coach pitches explanations to this. Leave it unset and it judges from how you write.</p>
-        <div className="seg" role="radiogroup" aria-label="Your level">
-          {LEVELS.map((l) => (
-            <button key={l.id} role="radio" aria-checked={p.level === l.id} className="seg__item" onClick={() => setLevel(p.level === l.id ? null : l.id)}>
-              {l.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <LearningPath p={p} onAsk={onAsk} />
 
       <ResetProgress />
     </section>

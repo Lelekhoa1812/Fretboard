@@ -18,10 +18,11 @@ import { Explorer } from './explore/Explorer';
 import { ListenPanel } from './listen/ListenPanel';
 import { PracticePanel } from './practice/PracticePanel';
 import { IconCalendar, IconClose, IconCoach, IconKeys, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
-import { Playground } from './playground/Playground';
+import { Playground, openPlaygroundTab } from './playground/Playground';
+import { Welcome, type Door } from './Welcome';
 import { OPEN_EVENT } from '@/lib/playground/score';
 import { ShellProvider } from './shell';
-import { WorkbenchProvider, useWorkbench } from './state';
+import { WorkbenchProvider, instrumentPatch, useWorkbench } from './state';
 
 type Tab = 'explore' | 'playground' | 'coach' | 'listen' | 'practice';
 type Side = 'coach' | 'listen' | 'practice';
@@ -38,6 +39,8 @@ export function Workbench() {
     </WorkbenchProvider>
   );
 }
+
+const WELCOME_KEY = 'fretboard.welcomed';
 
 function useWide() {
   const [wide, setWide] = useState(true);
@@ -119,12 +122,68 @@ function Shell() {
     [openPanel],
   );
 
-  // Anything that changes the neck from a side panel must bring the neck into view on phones.
+  // Anything that changes the neck from a side panel must bring the neck into view on phones,
+  // with a way straight back to the panel that sent it (its text is out of sight there).
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const [cameFrom, setCameFrom] = useState<Side | null>(null);
   const showNeck = useCallback(() => {
-    if (!window.matchMedia('(min-width: 1024px)').matches) setTab('explore');
-    else setMainView('explore');
+    if (!window.matchMedia('(min-width: 1024px)').matches) {
+      const t = tabRef.current;
+      if (t === 'coach' || t === 'listen' || t === 'practice') setCameFrom(t);
+      setTab('explore');
+    } else setMainView('explore');
+  }, []);
+  // Going to another section is answer enough to the welcome: it does not come back.
+  const leftWelcome = useRef(false);
+  const navTo = useCallback((t: Tab) => {
+    setCameFrom(null);
+    setTab(t);
+    if (t !== 'explore') leftWelcome.current = true;
   }, []);
   const onHeard = useCallback((h: string | undefined) => setHeard(h), []);
+
+  // A first visit opens on the welcome: which instrument, then where to start.
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => {
+    try {
+      setWelcome(!localStorage.getItem(WELCOME_KEY));
+    } catch {
+      /* storage off: no welcome rather than one on every visit */
+    }
+  }, []);
+  useEffect(() => {
+    if (welcome && (leftWelcome.current || (wide && mainView !== 'explore'))) {
+      setWelcome(false);
+      try {
+        localStorage.setItem(WELCOME_KEY, '1');
+      } catch {
+        /* not kept */
+      }
+    }
+  }, [welcome, tab, mainView, wide]);
+  const closeWelcome = useCallback(() => {
+    setWelcome(false);
+    try {
+      localStorage.setItem(WELCOME_KEY, '1');
+    } catch {
+      /* not kept */
+    }
+  }, []);
+  const door = useCallback(
+    (d: Door) => {
+      closeWelcome();
+      if (d === 'basics') {
+        openPanel('practice');
+        return;
+      }
+      openPlaygroundTab(d);
+      setSeenPlayground(true);
+      if (window.matchMedia('(min-width: 1024px)').matches) setMainView('playground');
+      else setTab('playground');
+    },
+    [closeWelcome, openPanel],
+  );
 
   return (
     <ShellProvider showNeck={showNeck}>
@@ -133,6 +192,7 @@ function Shell() {
       <Header onSettings={() => setSettingsOpen(true)} />
       <div className="app__body">
         <main id="main" className="app__main" hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
+          {welcome && main === 'explore' && <Welcome onDoor={door} onClose={closeWelcome} />}
           {wide && (
             <div className="maintabs seg" role="tablist" aria-label="Main area">
               {(
@@ -141,18 +201,18 @@ function Shell() {
                   ['playground', 'Playground'],
                 ] as const
               ).map(([id, label]) => (
-                <button key={id} role="tab" aria-selected={mainView === id} className="seg__item" onClick={() => setMainView(id)}>
+                <button key={id} role="tab" id={`main-tab-${id}`} aria-controls={`main-${id}`} aria-selected={mainView === id} className="seg__item" onClick={() => setMainView(id)}>
                   {label}
                 </button>
               ))}
             </div>
           )}
-          <div hidden={main !== 'explore'}>
+          <div id="main-explore" role={wide ? 'tabpanel' : undefined} aria-labelledby={wide ? 'main-tab-explore' : undefined} hidden={main !== 'explore'}>
             <Explorer />
           </div>
           {/* Mounted on first visit, then kept so a score and its playback survive switching away. */}
           {(main === 'playground' || seenPlayground) && (
-            <div hidden={main !== 'playground'}>
+            <div id="main-playground" role={wide ? 'tabpanel' : undefined} aria-labelledby={wide ? 'main-tab-playground' : undefined} hidden={main !== 'playground'}>
               <Playground />
             </div>
           )}
@@ -176,7 +236,14 @@ function Shell() {
           ))}
         </aside>
       </div>
-      {!wide && <BottomNav tab={tab} setTab={setTab} />}
+      {!wide && cameFrom && tab === 'explore' && (
+        <div className="backbar">
+          <button className="btn btn--secondary btn--sm" onClick={() => navTo(cameFrom)}>
+            Back to {cameFrom === 'coach' ? 'the coach' : SIDE_TABS.find((x) => x.id === cameFrom)?.label}
+          </button>
+        </div>
+      )}
+      {!wide && <BottomNav tab={tab} setTab={navTo} />}
       {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
     </div>
     </ShellProvider>
@@ -184,7 +251,7 @@ function Shell() {
 }
 
 function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
-  const items: { id: Tab; label: string; Icon: typeof IconCoach }[] = [{ id: 'explore', label: 'Fretboard', Icon: IconNeck }, { id: 'playground', label: 'Play', Icon: IconKeys }, ...SIDE_TABS];
+  const items: { id: Tab; label: string; Icon: typeof IconCoach }[] = [{ id: 'explore', label: 'Fretboard', Icon: IconNeck }, { id: 'playground', label: 'Playground', Icon: IconKeys }, ...SIDE_TABS];
   return (
     <nav className="bottomnav" aria-label="Sections">
       {items.map(({ id, label, Icon }) => (
@@ -251,12 +318,7 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
         <select
           className="select"
           value={state.instrument}
-          onChange={(e) => {
-            const next = INSTRUMENT_BY_ID.get(e.target.value as typeof state.instrument)!;
-            // The piano has no frets: the neck keeps its own setting for when the player comes back to it.
-            const frets = next.maxFrets ? Math.min(state.frets || next.defaultFrets, next.maxFrets) : state.frets;
-            dispatch({ type: 'set', patch: { instrument: next.id, tuning: next.tunings[0].id, frets, voicingId: null, range: null, tapped: [] } });
-          }}
+          onChange={(e) => dispatch({ type: 'set', patch: instrumentPatch(state, e.target.value as typeof state.instrument) })}
         >
           {INSTRUMENTS.map((i) => (
             <option key={i.id} value={i.id}>

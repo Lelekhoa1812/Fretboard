@@ -11,6 +11,8 @@
   --ink-3: #6a6f7b;
   --rule: #d9d9d0;
   --rule-strong: #b9b9ae;
+  /* The edge of a control (a field, a pad, a secondary button): at least 3:1 on the page. */
+  --edge: #8e8e84;
   --fret: #8f8f85;
   --accent: #22408c;
   --accent-ink: #ffffff;
@@ -63,6 +65,7 @@
   --ink-3: #8b8c88;
   --rule: #2a2e35;
   --rule-strong: #3d424b;
+  --edge: #626873;
   --fret: #5b616b;
   --accent: #9db3f0;
   --accent-ink: #0d1530;
@@ -84,6 +87,7 @@
     --ink-3: #8b8c88;
     --rule: #2a2e35;
     --rule-strong: #3d424b;
+  --edge: #626873;
     --fret: #5b616b;
     --accent: #9db3f0;
     --accent-ink: #0d1530;
@@ -357,6 +361,19 @@ button:disabled {
   background: var(--ink);
 }
 
+/* Phones: back to the panel that just put something on the neck. */
+.backbar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s-2));
+  z-index: 21;
+  transform: translateX(-50%);
+}
+
+.backbar .btn {
+  box-shadow: var(--shadow);
+}
+
 .bottomnav {
   position: fixed;
   left: 0;
@@ -435,7 +452,7 @@ button:disabled {
 
 .btn--secondary {
   background: var(--raised);
-  border-color: var(--rule-strong);
+  border-color: var(--edge);
 }
 
 .btn--secondary:hover {
@@ -560,7 +577,7 @@ button:disabled {
   min-height: 40px;
   padding: 0 var(--s-3);
   border-radius: var(--r-sm);
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--edge);
   background-color: var(--raised);
   font-size: var(--text-sm);
   max-width: 100%;
@@ -638,7 +655,11 @@ button:disabled {
 .seg__item[aria-checked='true'] {
   background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(21, 23, 28, 0.12);
+  font-weight: 700;
+  /* The chosen option shows by its edge as well as its fill, which alone was 1.2:1. */
+  box-shadow:
+    inset 0 0 0 1px var(--ink-3),
+    0 1px 2px rgba(21, 23, 28, 0.12);
 }
 
 .seg--quiet .seg__item {
@@ -682,9 +703,26 @@ button:disabled {
   display: inline-grid;
 }
 
+/* On a phone the top bar keeps the instrument (the one choice every screen follows); the tuning is in Settings. */
 @media (max-width: 719px) {
-  .instfields--compact {
+  .instfields--compact .field:nth-child(2) {
     display: none;
+  }
+  .instfields--compact .select {
+    max-width: 150px;
+  }
+}
+
+/* A phone's top bar has room for the mark, the instrument and two buttons, not the name as well. */
+@media (max-width: 479px) {
+  .brand__name {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .instfields--compact .select {
+    max-width: 130px;
   }
 }
 
@@ -898,7 +936,9 @@ button:disabled {
   mask-image: none;
 }
 
-.neck--vertical {
+/* .neck.neck--vertical: the plain .neck rule below must not undo the centring, or the string
+   names (centred) and the neck (left) part company. */
+.neck.neck--vertical {
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -1642,8 +1682,9 @@ button:disabled {
 .composer {
   flex-shrink: 0;
   display: flex;
-  align-items: flex-end;
-  gap: var(--s-1);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   margin: 0 var(--s-3) var(--s-3);
   padding: var(--s-1);
   border: 1px solid var(--rule-strong);
@@ -1653,13 +1694,23 @@ button:disabled {
 }
 
 .composer:focus-within {
-  border-color: var(--ink-3);
+  border-color: var(--ink-2);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.composer__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.composer__send {
+  margin-left: auto;
 }
 
 .composer__input {
-  flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   max-height: 160px;
   resize: none;
   border: 0;
@@ -2020,8 +2071,8 @@ button:disabled {
 }
 
 .day__dow {
-  font-size: 10px;
-  color: var(--ink-3);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   font-weight: 600;
 }
 
@@ -2321,6 +2372,10 @@ tspan.acc {
 
 @media (pointer: coarse) {
   .seg__item,
+  .seg--quiet .seg__item,
+  .field--check,
+  .tabc__check,
+  .tabc__text summary,
   .root,
   .btn,
   .btn--sm,
@@ -2332,6 +2387,13 @@ tspan.acc {
   .icon-btn {
     width: 44px;
     height: 44px;
+  }
+  .field--check,
+  .tabc__check {
+    align-items: center;
+  }
+  .field--check input {
+    margin-top: 0;
   }
   .link {
     min-height: 44px;
@@ -2426,6 +2488,19 @@ tspan.acc {
 
 /* Small text actions still get a comfortable target: 32px high on a pointer, 44px on touch. */
 .msg__actions .link,
+.msg__cut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--signal);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
 .msg__edit {
   min-height: 32px;
   min-width: 32px;
@@ -2565,7 +2640,7 @@ tspan.acc {
   display: block;
   margin: var(--s-1) 0 0 auto;
   font-size: var(--text-xs);
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .history {
@@ -3634,6 +3709,7 @@ tspan.acc {
   padding: var(--s-4);
   margin-top: var(--s-3);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-3);
   min-width: 0;
 }
@@ -4236,6 +4312,14 @@ tspan.acc {
 }
 
 /* Left-handed neck: the picture is mirrored, and each label is flipped back in place so it still reads. */
+.playneck--lefty {
+  transform: scaleX(-1);
+}
+.playneck--lefty text {
+  transform: scaleX(-1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .neck--lefty .neck__svg {
   transform: scaleX(-1);
 }
@@ -4484,10 +4568,12 @@ tspan.acc {
   width: min(420px, 100%);
 }
 
-.pg__titleinput:hover,
-.pg__titleinput:focus {
-  border-color: var(--rule-strong);
-  outline: none;
+.pg__titleinput:hover {
+  border-color: var(--edge);
+}
+
+.pg__titleinput:focus-visible {
+  border-color: var(--edge);
 }
 
 .pg__files,
@@ -4514,7 +4600,7 @@ tspan.acc {
 
 .btn--rec {
   background: var(--signal);
-  color: #fff;
+  color: var(--paper);
   border-color: var(--signal);
 }
 
@@ -4767,7 +4853,7 @@ tspan.acc {
 
 .playneck__pad {
   fill: var(--raised);
-  stroke: var(--rule-strong);
+  stroke: var(--edge);
   cursor: pointer;
 }
 
@@ -4976,6 +5062,65 @@ tspan.acc {
   border-color: var(--ink-3);
 }
 
+/* ---- Welcome: the first visit's front door ---- */
+.welcome {
+  max-width: 1180px;
+  margin: 0 auto var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.welcome__h {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+
+.welcome__lead {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--ink-2);
+}
+
+.welcome__doors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.welcome__door {
+  min-height: 64px;
+  background: var(--paper);
+}
+
+.welcome__door:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.welcome__skip {
+  align-self: flex-start;
+  min-height: 44px;
+}
+
+@media (max-width: 560px) {
+  .welcome__doors {
+    grid-template-columns: 1fr;
+  }
+  .welcome .pg__tabsub {
+    display: block;
+  }
+  .welcome .pg__tab {
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
 /* ---- Playground: three jobs, one instrument ---- */
 .pg__tabs {
   display: grid;
@@ -5024,7 +5169,7 @@ tspan.acc {
 
 .pg__inst {
   flex: none;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 var(--s-3);
   border: 1px solid var(--rule);
   border-radius: 999px;

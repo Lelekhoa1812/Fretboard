@@ -22,7 +22,9 @@ one by one; the screen had no first step.
 The order of that table is the order of the screen. Each job gets its own tab, named in plain
 words, and each tab has one main surface:
 
-1. **Play**, open by default: a row of instruments, the chosen one large underneath. Notes or
+1. **Play**, open by default: a row of instruments, the chosen one large underneath. The row
+   sets the app's one instrument, the same one the top bar, the fretboard, the lessons and the
+   coach follow, so the two pickers can never disagree. Notes or
    chords, as GarageBand's guitar and strings offer. A short line says how to play it, and the
    letters of the computer keys are printed on the keys. Record catches what you play so you can
    hear it back or keep it.
@@ -123,3 +125,26 @@ All three tabs are built (`components/playground/`: `Playground`, `PlayMode`, `L
 learned, the typing octave, or the strings under the rows of keys, move to where the piece is
 played (`bestOctave`, `bestTop`). The coach sends a piece with the instrument to learn it on;
 if the Playground has not been opened yet, the piece waits in session storage until it mounts.
+
+## The first visit and the second critique
+
+A design review (December 2026) walked the app as a first-time learner on a phone and a desktop,
+in two separate passes: design judgement, then measured checks. What it changed:
+
+- **A front door.** A first visit opens on "What do you play?": the instruments, then three doors
+  (Play it now, Learn a piece, Learn the basics) and a way to just explore the fretboard. Choosing
+  any other section retires it. The fretboard now starts on a plain C major chord, not Cmaj7.
+- **One instrument.** The Playground used to keep its own instrument, so the top bar could say
+  Violin while the Playground played a guitar, and the top-bar tuning did not reach it.
+- **Lessons per instrument.** The learning path treated every instrument but bass and ukulele as a
+  guitar, so violinists were offered strumming and drop-2 voicings. Bowed strings and piano have
+  their own units now, and the path sits at the top of Practice with the level.
+- **Phones.** The coach's message box was 46 px wide at 320 px beside its tool buttons; the text
+  now has its own row. The instrument stays in the top bar. "Show on the neck" leaves a "Back to
+  the coach" button. The left-handed neck's string names sat 63 px from their strings.
+- **Feedback while learning.** A wrong note in Wait for me says what it was and which way to go;
+  a coach answer cut off by the connection shows as an error with Carry on, not as prose with a
+  Helpful button.
+- **Measured fixes.** A 3:1 edge for fields and pads (`--edge`), the chosen segment shown by its
+  edge and weight as well as its fill, 44 px touch targets that the quiet segmented control had
+  been overriding, focus that shows on the coach box, and dark text on the red record button.

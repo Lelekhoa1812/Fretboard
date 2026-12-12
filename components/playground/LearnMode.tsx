@@ -65,6 +65,13 @@ export interface Open {
  * Learn a piece: pick one (starter pieces, the public-domain library, your own MIDI files, or what
  * the coach sent), then practise it: watch it, play along in time, or have it wait for each note.
  */
+/** What a wrong note in Wait for me was, and which way the wanted note lies. */
+function missHint(heard: number, want: number[], name: (m: number) => string): string {
+  const near = want.reduce((a, b) => (Math.abs(b - heard) < Math.abs(a - heard) ? b : a));
+  if ((heard - near) % 12 === 0) return `That was ${name(heard)}: the right note, in another octave.`;
+  return `That was ${name(heard)}, ${heard > near ? 'too high' : 'too low'}.`;
+}
+
 export function LearnMode({ instrument, open, setOpen }: { instrument: string; open: Open | null; setOpen: (o: Open | null) => void }) {
   const { toast } = useShell();
   const [mine, setMine] = useState<Mine[]>([]);
@@ -249,7 +256,7 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
                     </span>
                     <span className="learn__licence">{p.licence}</span>
                   </div>
-                  <button className="btn btn--ghost btn--sm" disabled={busy !== null} onClick={() => void load(p)}>
+                  <button className="btn btn--secondary btn--sm" disabled={busy !== null} onClick={() => void load(p)} aria-label={`Learn ${p.title}`}>
                     {busy === `p${p.id}` ? 'Loading…' : 'Learn it'}
                   </button>
                 </li>
@@ -304,6 +311,8 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([start, midis]) => ({ start, midis }));
   }, [score.notes, practise]);
   const wait = useRef({ idx: 0, got: new Set<number>() });
+  // The last wrong note in Wait for me, so the learner hears what they played and which way to go.
+  const [heard, setHeard] = useState<number | null>(null);
   const hits = useRef(new Set<PNote>());
   const waitingRef = useRef<number[] | null>(null);
   waitingRef.current = waiting;
@@ -336,6 +345,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       // A note may come a little early, as long as it is one of those wanted next.
       if (g && g.midis.has(e.midi) && b >= g.start - 0.75) {
         w.got.add(e.midi);
+        setHeard(null);
         setTally((t) => (t ? { ...t, hit: t.hit + 1 } : t));
         if ([...g.midis].every((x) => w.got.has(x))) {
           w.idx++;
@@ -343,7 +353,10 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           setWaiting(null);
           if (!p.playing()) p.play(g.start);
         }
-      } else setTally((t) => (t ? { ...t, miss: t.miss + 1 } : t));
+      } else {
+        if (g && b >= g.start - 0.75) setHeard(e.midi);
+        setTally((t) => (t ? { ...t, miss: t.miss + 1 } : t));
+      }
     } else if (m === 'along' && pl) {
       // Within a sixth of a second of a note owed counts as a hit.
       const tol = (0.17 * s.bpm * sp) / 60;
@@ -544,7 +557,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           <div className="seg seg--quiet" role="radiogroup" aria-label="Your part">
             {parts.map((id) => (
               <button key={id} role="radio" aria-checked={practise.size === 1 && practise.has(id)} className="seg__item" onClick={() => setPractise(new Set([id]))}>
-                {score.tracks[id].name}
+                {score.tracks.find((t) => t.id === id)?.name ?? `Part ${id + 1}`}
               </button>
             ))}
             {keys && (
@@ -575,7 +588,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       </div>
       <p className="study__status" aria-live="polite">
         {waiting
-          ? `Play ${waiting.map(name).join(' and ')} to go on.`
+          ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.`
           : tally
             ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.`
             : mode === 'watch'

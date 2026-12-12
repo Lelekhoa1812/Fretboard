@@ -152,7 +152,8 @@ function computeNeck(s: WorkbenchState): Display {
       const d = byPc.get(p.pc)!;
       return { string: p.string, fret: p.fret, role: d.interval === '1' ? 'root' : 'scale', label: d.label, interval: d.interval };
     });
-    const title = s.view === 'keys' ? `${noteLabel(scale.root)} ${type.id === 'major' ? 'major' : type.name}` : scale.label;
+    // The mode's other name, "(Ionian)", stays in the scale menu; the heading is the plain name.
+    const title = s.view === 'keys' ? `${noteLabel(scale.root)} ${type.id === 'major' ? 'major' : type.name}` : scale.label.replace(/\s*\([^)]*\)$/, '');
     return {
       title,
       subtitle: s.caption ?? (s.view === 'keys' ? 'Key and its diatonic chords' : `${type.formula.length}-note scale`),
@@ -238,7 +239,7 @@ function notesDisplay(s: WorkbenchState, strings: number[], frets: number): Disp
   const labels = sorted.map((p) => noteLabel(noteFromPc(p, s.accidentals)));
   return {
     title: labels.length ? labels.join(' · ') : 'Notes',
-    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add another note to name a chord' : hasStrings(s.instrument) ? 'Tap frets on the neck or note names below' : 'Press keys or pick note names below',
+    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add another note to name a chord' : hasStrings(s.instrument) ? (INSTRUMENT_BY_ID.get(s.instrument)?.family === 'bowed' ? 'Tap a string on the neck, or a note name below' : 'Tap frets on the neck or note names below') : 'Press keys or pick note names below',
     legend: labels.map((l) => ({ label: l, role: 'note' })),
     marks: clip(marks, s.range),
     muted: [],
