@@ -73,3 +73,57 @@ export function findFretClaims(text: string, tuning: Tuning): FretClaim[] {
   }
   return out.sort((a, b) => a.start - b.start);
 }
+
+/** A sentence that calls a string open and also frets it, as if one shape did both. */
+export interface OpenClash {
+  start: number;
+  string: string;
+  fret: number;
+  sentence: string;
+}
+
+const WORD_ORD: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12 };
+const ONE = String.raw`(?:(?:low|high)\s+)?[A-G][#♯b♭]?`;
+const FRET_ORD = String.raw`(\d{1,2})(?:st|nd|rd|th)|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)`;
+const FRETTED = [
+  // the second fret of the D string / 2nd fret on the high E string
+  new RegExp(String.raw`(?:${FRET_ORD})\s+fret\s+(?:of|on)\s+the\s+(${ONE})\s+string`, 'gi'),
+  // fret 2 on the D string
+  new RegExp(String.raw`fret\s+(\d{1,2})()\s+(?:of|on)\s+the\s+(${ONE})\s+string`, 'gi'),
+];
+// leave the D and E strings open / the G, B and E strings ring open / the D string open
+const OPENED = new RegExp(String.raw`\bthe\s+(${ONE}(?:\s*,\s*${ONE})*(?:\s*,?\s*and\s+${ONE})?)\s+strings?\s+(?:ring(?:ing)?\s+|played\s+|stay(?:ing)?\s+)?open\b`, 'gi');
+// A sentence that compares shapes may open a string in one and fret it in another.
+const COMPARES = /\b(but|instead|whereas|while|switch|change|changing|move|moving|then|next|other|another|versus|vs)\b/i;
+
+export function findOpenClashes(text: string, tuning: Tuning): OpenClash[] {
+  const out: OpenClash[] = [];
+  const re = /[^.!?\n;]+[.!?;]?/g;
+  for (const m of text.matchAll(re)) {
+    const sentence = m[0];
+    if (COMPARES.test(sentence)) continue;
+    const fretted: Array<{ idx: number[]; fret: number; name: string }> = [];
+    for (const [k, f] of FRETTED.entries()) {
+      for (const x of sentence.matchAll(f)) {
+        const fret = k === 0 ? (x[1] ? Number(x[1]) : WORD_ORD[x[2].toLowerCase()]) : Number(x[1]);
+        const name = x[3];
+        const [, side, letter] = /^(?:(low|high)\s+)?(.+)$/i.exec(name.trim()) ?? [];
+        const idx = stringsFor(tuning, side, letter, undefined);
+        if (idx.length && fret >= 1) fretted.push({ idx, fret, name });
+      }
+    }
+    if (!fretted.length) continue;
+    for (const o of sentence.matchAll(OPENED)) {
+      for (const name of o[1].split(/\s*,\s*and\s+|\s*,\s*|\s+and\s+/)) {
+        const [, side, letter] = /^(?:(low|high)\s+)?(.+)$/i.exec(name.trim()) ?? [];
+        const idx = stringsFor(tuning, side, letter, undefined);
+        // Only a clash when every string the open claim could mean is fretted in the same sentence.
+        const hit = idx.length ? fretted.find((f) => idx.every((i) => f.idx.length === 1 && f.idx[0] === i) || (idx.length === f.idx.length && idx.every((i) => f.idx.includes(i)))) : undefined;
+        if (hit && !out.some((c) => c.start === (m.index ?? 0) && c.string === hit.name)) {
+          out.push({ start: m.index ?? 0, string: hit.name, fret: hit.fret, sentence: sentence.trim() });
+        }
+      }
+    }
+  }
+  return out;
+}

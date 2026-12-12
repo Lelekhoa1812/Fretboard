@@ -37,3 +37,8 @@ Depends on: none
 Status: built
 Verify: on ukulele with Baritone (D G B E) tuning, ask "How do I play G, C and D7, with fingers?": the cards show G 0003, C 2010 and D7 0212 at the nut, the coach names the same fingers, and no dot falls outside a chord diagram (tests/instrument-songs.test.ts).
 Depends on: none
+
+## Story S-coach-12: The coach is caught calling a fretted string open
+Status: built
+Verify: an answer sentence such as "leave the D and E strings open, and place your middle finger on the second fret of the D string" (baritone ukulele) makes the app ask the coach for a one-line "Correction:"; a sentence that names a different E string, or compares two shapes, does not (tests/guards.test.ts).
+Depends on: none

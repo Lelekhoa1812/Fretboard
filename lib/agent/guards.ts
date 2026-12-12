@@ -1,4 +1,4 @@
-import { findFretClaims } from '../coach/fretclaims';
+import { findFretClaims, findOpenClashes } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { getTuning } from '../theory/instruments';
@@ -107,6 +107,11 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
   if (frets.length) {
     const list = frets.map((f) => `fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`).join('; ');
     return `[App check, not from the user] The app's fretboard engine read the notes in your answer (${ws.tuning} tuning): ${list}. Check with fretboard_notes if you need to, then write one short correction line starting "Correction:" that says which fret and string really give the note, in the user's language. Do not repeat the rest of your answer.`;
+  }
+  const clashes = findOpenClashes(text, tuning);
+  if (clashes.length) {
+    const list = clashes.map((c) => `"${c.sentence}" calls the ${c.string} string open and also frets it at fret ${c.fret}`).join('; ');
+    return `[App check, not from the user] The app read your answer: ${list}. One shape cannot do both. Check the shape with chord_voicings (its byString lists every string), then write one short correction line starting "Correction:" that says which strings are open, in the user's language. Do not repeat the rest of your answer.`;
   }
   if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
     return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';

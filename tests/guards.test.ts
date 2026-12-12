@@ -67,6 +67,22 @@ describe('answer review', () => {
     expect(reviewAnswer({ text: 'You are likely pressing the 2nd fret on the B string, which is G♯.', called: ['lookup_chord'] }, ws)).toMatch(/is C♯, not G♯/);
     expect(reviewAnswer({ text: 'The 2nd fret on the B string is G♯, so you hear E major.', called: ['lookup_chord'] }, ws)).toMatch(/fret 2 on the B string is C♯, not G♯/);
   });
+  it('catches a string called open and fretted in one shape', async () => {
+    const { findOpenClashes } = await import('@/lib/coach/fretclaims');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const bari = getTuning('ukulele', 'baritone');
+    const bad = 'For C major, place your index finger on the first fret of the B string, leave the D and E strings open, and place your middle finger on the second fret of the D string.';
+    expect(findOpenClashes(bad, bari)).toMatchObject([{ string: 'D', fret: 2 }]);
+    const good = 'For C major, place your index finger on the first fret of the B string, leave the G and E strings open, and place your middle finger on the second fret of the D string.';
+    expect(findOpenClashes(good, bari)).toEqual([]);
+    // On guitar an unqualified E could be the other E string, so it is not a clash.
+    const g = getTuning('guitar', 'standard');
+    expect(findOpenClashes('Leave the B and E strings open and put your ring finger on the 3rd fret of the high E string.', g)).toEqual([]);
+    expect(findOpenClashes('Leave the high E string open and put your ring finger on the 3rd fret of the high E string.', g)).toHaveLength(1);
+    // Two shapes compared in one sentence are not one shape.
+    expect(findOpenClashes('For G leave the D string open, but for C put your middle finger on the second fret of the D string.', bari)).toEqual([]);
+    expect(reviewAnswer({ text: bad, called: ['chord_voicings'] }, { ...ws, instrument: 'ukulele', tuning: 'baritone' })).toMatch(/calls the D string open and also frets it at fret 2/);
+  });
   it('accepts a right shape', () => {
     expect(reviewAnswer({ text: 'Try **C7** (x-3-2-3-1-0).', called: ['chord_voicings'] }, ws)).toBeNull();
   });

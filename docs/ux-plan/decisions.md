@@ -30,3 +30,4 @@
 - 2026-12-12: a baritone ukulele's standard shapes are the top four strings of the guitar's standard shapes, with the same fingers; a chord diagram grows taller when an open-string shape reaches past the fourth fret.
 - 2026-12-12: a piano part reports its right-hand chords in order with keys, inversion over the left-hand root and the usual fingers (1 3 5 for root position and second inversion, 1 2 5 for first inversion); the coach names chord shapes only from that.
 - 2026-12-12: create_quiz takes an optional focus (intervals or chord qualities) for ear training; a focus on two sounds makes a two-way choice, and an unfocused ear-interval question always offers the nearest sizes as its wrong choices.
+- 2026-12-12: the answer review flags a sentence that calls a string open and frets the same string in one shape, and asks the coach for a one-line correction; sentences that compare shapes, or an E that could be the other E string, are left alone.
