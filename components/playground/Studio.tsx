@@ -130,6 +130,7 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
     return () => clearTimeout(id);
   }, [score, ready]);
 
+  const playheadRef = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   if (!player.current && typeof window !== 'undefined') player.current = createPlayer(score, { onEnd: () => setPlaying(false) });
   useEffect(() => () => player.current?.dispose(), []);
@@ -213,6 +214,11 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
     await loadVoices(score);
     rec.current = { open: new Map(), notes: [], track: track.id };
     setRecording(true);
+    // On a phone the instrument is far below the transport: bring it up to play on.
+    if (!window.matchMedia('(min-width: 1024px)').matches) {
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      requestAnimationFrame(() => playheadRef.current?.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }));
+    }
     const from = Math.max(0, Math.min(p.beat(), end));
     // A bar of count-in: the clock starts a bar early and records from the beat it started at.
     p.setOpenEnded(true);
@@ -544,9 +550,17 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
         {view === 'write' && <WriteView key={`${track.id}-${score.title}`} score={score} track={track} onApply={(notes) => setScore((s) => ({ ...s, notes: [...s.notes.filter((n) => n.track !== track.id), ...notes] }))} />}
       </div>
 
-      <h3 className="section-h">
-        {track.name.toLowerCase() === trackInst?.name.toLowerCase() ? `Play the ${track.name.toLowerCase()}` : `Play ${track.name} on the ${trackInst?.name.toLowerCase() ?? 'piano'}`}
-      </h3>
+      {/* While recording on a phone the page brings this heading into view, so Stop is here beside the instrument too. */}
+      <div className="pg__playhead" ref={playheadRef}>
+        <h3 className="section-h">
+          {track.name.toLowerCase() === trackInst?.name.toLowerCase() ? `Play the ${track.name.toLowerCase()}` : `Play ${track.name} on the ${trackInst?.name.toLowerCase() ?? 'piano'}`}
+        </h3>
+        {recording && (
+          <button className="btn btn--rec btn--sm" onClick={record}>
+            Stop recording
+          </button>
+        )}
+      </div>
       <InstrumentSurface
         input={input}
         instrument={track.instrument}

@@ -222,3 +222,5 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
   "Bass (5-string)" in full on a 320px phone. Practice starts with the level straight under its
   title and says the beginner path is shown until a level is picked, once. The coach's hands-free
   button reads "Talk" beside the dictation microphone, and on piano the coach says "keys", not "neck".
+- **Recording where the instrument is.** On a phone, Record brings the instrument into view, with a
+  Stop recording button beside its heading, so a learner plays and stops in one place.

@@ -4803,6 +4803,23 @@ tspan.acc {
   height: 32px;
 }
 
+.pg__playhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-2));
+}
+
+.pg__playhead {
+  margin-bottom: var(--s-3);
+}
+
+.pg__playhead .section-h {
+  margin: 0;
+}
+
 .pg__start {
   margin: 0;
   padding: var(--s-3) var(--s-4);
