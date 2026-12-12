@@ -257,3 +257,32 @@ export function isScore(v: unknown): v is Score {
     s.notes.every((n) => Number.isFinite(n.midi) && Number.isFinite(n.start) && Number.isFinite(n.dur) && n.dur > 0 && Number.isInteger(n.track))
   );
 }
+
+/** Where the Playground keeps the score on screen between visits. */
+export const CURRENT_KEY = 'fretboard.playground.current';
+/** Fired to show a score in the Playground from anywhere in the app (a coach card, a piece button). */
+export const OPEN_EVENT = 'fretboard:playground-open';
+
+/** Put a score in the Playground and switch to it. */
+export function openInPlayground(score: Score) {
+  try {
+    localStorage.setItem(CURRENT_KEY, JSON.stringify(score));
+  } catch {
+    /* storage full: the event still carries it */
+  }
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: score }));
+}
+
+/** The keys a score needs, padded to whole octaves, never fewer than three. */
+export function rangeFor(notes: PNote[]): [number, number] {
+  if (!notes.length) return [48, 84];
+  let lo = Math.min(...notes.map((n) => n.midi));
+  let hi = Math.max(...notes.map((n) => n.midi));
+  lo = Math.max(21, lo - (lo % 12));
+  hi = Math.min(108, hi + (12 - (hi % 12)));
+  while (hi - lo < 36) {
+    if (lo > 36) lo -= 12;
+    else hi += 12;
+  }
+  return [lo, Math.min(108, hi)];
+}

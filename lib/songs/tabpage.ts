@@ -64,13 +64,13 @@ export function readUltimateGuitar(page: string): { text: string; title?: string
   }
 }
 
-export async function loadTabPage(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean } = {}): Promise<TabPage> {
+export async function loadTabPage(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean; strings?: number } = {}): Promise<TabPage> {
   // Cached only for real lookups: a test's stubbed fetch never shares answers with another.
   if (opts.fetchImpl) return loadTabPageNow(url, opts);
-  return memo(`tab:${url}|${opts.preferAcoustic ? 1 : 0}`, 6 * 3_600_000, () => loadTabPageNow(url, opts), (p) => p.ok);
+  return memo(`tab:${url}|${opts.preferAcoustic ? 1 : 0}|${opts.strings ?? 6}`, 6 * 3_600_000, () => loadTabPageNow(url, opts), (p) => p.ok);
 }
 
-async function loadTabPageNow(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean } = {}): Promise<TabPage> {
+async function loadTabPageNow(url: string, opts: { timeoutMs?: number; fetchImpl?: typeof fetch; preferAcoustic?: boolean; strings?: number } = {}): Promise<TabPage> {
   let u: URL;
   try {
     u = new URL(url);
@@ -80,7 +80,14 @@ async function loadTabPageNow(url: string, opts: { timeoutMs?: number; fetchImpl
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return { ok: false, reason: 'Only web pages can be read.' };
   const site = siteOf(u.toString());
   const timeoutMs = opts.timeoutMs ?? 10_000;
-  if (SONGSTERR.test(u.hostname)) return loadSongsterr(u, site, timeoutMs, opts.fetchImpl ?? fetch, 6, opts.preferAcoustic);
+  if (SONGSTERR.test(u.hostname)) {
+    // A bass player gets the song's bass track; with none, the guitar part (the coach places its low notes on the bass).
+    if (opts.strings === 4 || opts.strings === 5) {
+      const bass = await loadSongsterr(new URL(u), site, timeoutMs, opts.fetchImpl ?? fetch, opts.strings, false);
+      if (bass.ok) return bass;
+    }
+    return loadSongsterr(u, site, timeoutMs, opts.fetchImpl ?? fetch, 6, opts.preferAcoustic);
+  }
   if (DIRECT.test(u.hostname)) {
     try {
       u.protocol = 'https:';

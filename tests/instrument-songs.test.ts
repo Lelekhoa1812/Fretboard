@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { buildTools } from '@/lib/agent/tools';
+import { mod12 } from '@/lib/theory/notes';
+
+const wsFor = (instrument: string, tuning = 'standard') => ({ instrument: instrument as never, tuning, accidentals: 'flats' as const, view: 'chords' as const, practice: { level: 'beginner' as const } });
+const exec = (t: any, input: any) => t.execute(input, { toolCallId: 't', messages: [] });
+const SONG = { title: 'Test Song', artist: 'Band', capo: 0, sections: [{ name: 'Verse', chords: ['Bb', 'Eb', 'Gm', 'F'] }, { name: 'Chorus', chords: ['Eb', 'Bb', 'F', 'Gm'] }] };
+
+describe('songs and pieces follow the instrument', () => {
+  it('guitar keeps capo arrangements and no part', async () => {
+    const r = await exec(buildTools(wsFor('guitar')).show_song, SONG);
+    expect(r.parts).toBeUndefined();
+    expect(r.arrangements[0].capo).toBeGreaterThan(0);
+  });
+
+  it('ukulele gets ukulele-open shapes and never a guitar capo reasoning', async () => {
+    const r = await exec(buildTools(wsFor('ukulele')).show_song, SONG);
+    expect(r.parts).toBeUndefined();
+    // Every beginner chord has an open ukulele shape after any capo.
+    expect(r.arrangements[0].open).toBe(r.arrangements[0].chords.length);
+  });
+
+  for (const id of ['piano', 'bass4', 'violin', 'viola', 'cello']) {
+    it(`${id}: a part for every level, no capo, chord tones only`, async () => {
+      const r = await exec(buildTools(wsFor(id)).show_song, SONG);
+      expect(r.parts, id).toBeDefined();
+      expect(r.arrangements.every((a: { capo: number }) => a.capo === 0)).toBe(true);
+      expect(r.note).not.toMatch(/capo on fret|strumming feel|tap a chord/i);
+      expect(r.note).toMatch(/never give guitar chord shapes or a capo/);
+      const pcs = [[10, 2, 5], [3, 7, 10], [7, 10, 2], [5, 9, 0], [3, 7, 10], [10, 2, 5], [5, 9, 0], [7, 10, 2]];
+      for (const lv of ['beginner', 'intermediate', 'advanced', 'expert']) {
+        const s = r.parts[lv];
+        expect(s.notes.length).toBeGreaterThan(0);
+        // Beginner chords are triads, so every part-track note is in its bar's chord.
+        if (lv === 'beginner') for (const n of s.notes.filter((n: { track: number }) => n.track === 0)) expect(pcs[Math.floor(n.start / 4)]).toContain(mod12(n.midi));
+      }
+      expect(r.facts.beginner.tracks.length).toBeGreaterThan(0);
+    });
+  }
+
+  it('show_tab on piano turns a public-domain melody into two hands', async () => {
+    const r = await exec(buildTools(wsFor('piano')).show_tab, {
+      title: 'Ode to Joy', composer: 'Beethoven', kind: 'chord-melody', source: 'public-domain', composerDied: 1827, level: 'beginner', bpm: 96,
+      notes: 'E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:0.5 D4:2', chords: [{ chord: 'C' }, { chord: 'G' }, { chord: 'C' }, { chord: 'G' }],
+    });
+    expect(r.error).toBeUndefined();
+    expect(r.parts.beginner.tracks.map((t: { name: string }) => t.name)).toEqual(['Right hand', 'Left hand']);
+    const rh = r.parts.beginner.notes.filter((n: { track: number }) => n.track === 0).map((n: { midi: number }) => n.midi);
+    expect(rh.slice(0, 4)).toEqual([64, 64, 65, 67]);
+    expect(r.note).toMatch(/falling notes/);
+  });
+
+  it('show_tab on violin gives the melody with strings and fingers, and the piano plays the chords', async () => {
+    const r = await exec(buildTools(wsFor('violin')).show_tab, {
+      title: 'Twinkle', kind: 'chord-melody', source: 'traditional', level: 'beginner', bpm: 90,
+      notes: 'C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2', chords: [{ chord: 'C' }, { chord: 'C' }, { chord: 'F' }, { chord: 'C' }],
+    });
+    expect(r.error).toBeUndefined();
+    const line = r.parts.beginner.notes.filter((n: { track: number }) => n.track === 0);
+    expect(line.every((n: { string?: number; fret?: number }) => n.string !== undefined && n.fret! <= 7)).toBe(true);
+    expect(r.parts.beginner.tracks[1].name).toMatch(/Piano/);
+    expect(r.facts.fingers).toMatch(/fingers used/);
+  });
+
+  it('show_tab fingerstyle on bass becomes a bass line, on guitar stays tab', async () => {
+    const chords = [{ chord: 'Am' }, { chord: 'F' }, { chord: 'C' }, { chord: 'G' }];
+    const b = await exec(buildTools(wsFor('bass4')).show_tab, { title: 'Song', kind: 'fingerstyle', source: 'chords-only', level: 'intermediate', bpm: 100, chords });
+    expect(b.parts.intermediate.tracks[0].name).toBe('Bass');
+    expect(b.tab).toBeUndefined();
+    const g = await exec(buildTools(wsFor('guitar')).show_tab, { title: 'Song', kind: 'fingerstyle', source: 'chords-only', level: 'intermediate', bpm: 100, chords });
+    expect(g.tab).toBeDefined();
+    expect(g.parts).toBeUndefined();
+  });
+
+  it('a ukulele melody fits the ukulele (C4 to A5), not a guitar range', async () => {
+    const r = await exec(buildTools(wsFor('ukulele')).show_tab, { title: 'Twinkle', kind: 'melody', source: 'traditional', level: 'beginner', bpm: 90, notes: 'C4 C4 G4 G4 A4 A4 G4:2' });
+    expect(r.error).toBeUndefined();
+    expect(r.tab.events.length).toBe(7);
+  });
+});

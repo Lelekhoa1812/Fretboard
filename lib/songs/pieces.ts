@@ -79,7 +79,10 @@ export const PIECES: Piece[] = [
 ];
 
 /** The message a piece's button sends: the request, then the tab for the learner's level. */
-export function pieceMessage(p: Piece, level: Level | null | undefined): string {
+export function pieceMessage(p: Piece, level: Level | null | undefined, instrument = 'guitar', instrumentName = 'guitar'): string {
+  // The pinned tabs are guitar arrangements: other instruments ask for the piece on their own instrument,
+  // and the coach arranges it for them (a ukulele fingerstyle, a bass line, a bowed part, piano hands).
+  if (instrument !== 'guitar') return `Teach me ${p.title} (${p.by}) on ${instrumentName.toLowerCase()} at my level`;
   const easy = p.easyTab && (level === 'beginner' || level === 'intermediate' || !level);
   return `${p.ask}, from this tab: ${easy ? p.easyTab : p.tab}`;
 }

@@ -15,8 +15,10 @@ import { keyOfChords, keyOfNotes, keysMatch, sameHarmony, soundingKey } from '..
 import { ugSearch, ugSheet, type UgSheet, type UgStrum } from '../songs/ultimate';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
-import { arrange, bestCapo, shapeUnderCapo, simplifyChord } from '../songs/arrange';
-import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type Tab } from '../music/tab';
+import { arrange, bestCapo, shapeUnderCapo, simplifyChord, usesCapo } from '../songs/arrange';
+import { chordPart, melodyPart, needsPart, partFacts, PART_LEVELS, type PartLevel } from '../music/parts';
+import type { Score } from '../playground/score';
+import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type MelodyNote, type Tab } from '../music/tab';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
@@ -283,6 +285,29 @@ export function buildTools(initial: Workspace) {
   // calls in the same answer use the new instrument.
   const ws = { ...initial };
   const currentTuning = () => getTuning(ws.instrument, ws.tuning);
+  const instName = () => INSTRUMENTS.find((i) => i.id === ws.instrument)?.name ?? 'Guitar';
+  /** How to teach a part on this instrument, for the card's note to the coach. */
+  const partTeaching = () => {
+    const id = ws.instrument;
+    if (id === 'piano')
+      return 'Teach it as a piano teacher: what the right hand plays (which chords or melody, which inversion, where the thumb sits) and what the left hand plays (roots, root and fifth, broken octaves), hands separately first, then together slowly; name keys with octaves (C4 is middle C) and fingers by number (1 thumb, 2 index, 3 middle, 4 ring, 5 little). There is no strumming, groove, picking or capo on piano: never mention them. The card shows falling notes onto a keyboard, plays at any speed, and opens in the Playground, where "Wait for me" stops at each note until they play it.';
+    if (id === 'bass4' || id === 'bass5')
+      return 'Teach it as a bass teacher: the root of each chord on the downbeat, locking in with the drums, where the fifth and octave sit under the hand, and the approach notes that lead into the next chord at the higher levels; name strings and frets from the card, and fingers 1 to 4 for the fretting hand, alternating i and m to pluck. Never talk about strumming, a capo or chord shapes.';
+    return `Teach it as a ${instName().toLowerCase()} teacher: which string and finger each note uses (finger 1 to 4, 0 for an open string; from the card's facts), long full bows with a down-bow on the downbeat, keeping the bow straight and the sound even, and for double stops two neighbouring strings at the same pressure. The app plays the chords on piano so they hear the harmony. Never talk about strumming, picking patterns, frets or a capo.`;
+  };
+  /** Every level's part of a run of chords, simplified the way each level plays it. */
+  const partsFromChords = (chords: Array<{ chord: string; beats?: number }>, title: string, bpm: number, meter: [number, number]) =>
+    Object.fromEntries(
+      PART_LEVELS.map((lv) => [
+        lv,
+        chordPart(
+          chords.map((c) => { const p = parseChordSymbol(c.chord); return { chord: p ? (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(p, lv) : p.symbol) : c.chord, beats: c.beats }; }),
+          ws.instrument,
+          lv,
+          { title, bpm, meter, tuning: ws.tuning },
+        ),
+      ]),
+    ) as Record<PartLevel, Score>;
   // Whether this answer found the song online; show_song marks memory charts from it, not from the model.
   let songSource: string | null = null;
   // How far the last lookup's chords can be trusted, shown on the song card.
@@ -1003,7 +1028,7 @@ const guitarTabs = tabs.length
 
     show_song: tool({
       description:
-        "For a specific song to strum or sing along with (not show_progression; for an instrumental piece such as a piano, classical, film or game theme, or when the user wants to fingerpick it or play its notes, use show_tab instead): put it in the chat as a song card: its sections and chords, arranged by the app for each level (Beginner: open triads with a capo that makes them easy; Intermediate: sevenths; Advanced and Expert: as written), with playable chord chips, a strumming groove to play along, and a link to drill the hardest change. Use the chords from find_song exactly. If you had no source, set fromMemory true. After calling it, teach: say which level's version suits the user, the one or two hard spots (call chord_changes for the hardest change), and the strumming feel; never write lyrics.",
+        "For a specific song to strum or sing along with (not show_progression; for an instrumental piece such as a piano, classical, film or game theme, or when the user wants to fingerpick it or play its notes, use show_tab instead): put it in the chat as a song card: its sections and chords, arranged by the app for each level (Beginner: open triads with a capo that makes them easy; Intermediate: sevenths; Advanced and Expert: as written), with playable chord chips, a strumming groove to play along, and a link to drill the hardest change. Use the chords from find_song exactly. If you had no source, set fromMemory true. After calling it, teach: say which level's version suits the user, the one or two hard spots (call chord_changes for the hardest change), and the strumming feel; never write lyrics. On piano, bass, violin, viola or cello the card instead writes out that instrument's part for each level (piano hands, a bass line, a bowed line or double stops with string and finger), with no capo or strumming: teach that part from the facts it returns.",
       inputSchema: z.object({
         title: z.string().min(1).max(120),
         artist: z.string().max(80).optional(),
@@ -1019,7 +1044,9 @@ const guitarTabs = tabs.length
       execute: async (song) => {
         const bad = [...new Set(song.sections.flatMap((x) => x.chords))].filter((c) => !parseChordSymbol(c));
         if (bad.length) return { error: `Unreadable chords: ${bad.join(', ')}. ${chordSymbolDoc}` };
-        const arrangements = LEVELS.map((lv) => arrange(song.sections, lv as never, song.capo ?? 0));
+        const arrangements = LEVELS.map((lv) => arrange(song.sections, lv as never, song.capo ?? 0, ws.instrument));
+        // Piano, bass and the bowed strings get their own part for each level instead of strummed shapes.
+        const asPart = needsPart(ws.instrument);
         const fromMemory = !songSource || song.fromMemory === true;
         const lv = (ws.practice?.level ?? 'beginner') as (typeof LEVELS)[number];
         const g = song.groove ? GROOVE_BY_ID.get(song.groove) : undefined;
@@ -1037,6 +1064,24 @@ const guitarTabs = tabs.length
               how: `As the sheet's transcriber wrote it down: D is a down strum, U an up strum, - the hand keeps moving without hitting the strings.`,
             }
           : null;
+        if (asPart) {
+          const meterS = (g?.meter ?? '4/4').split('/').map(Number) as [number, number];
+          // The chords as they sound (no capo), one bar each, the whole song in playing order (up to 96 bars).
+          const played = arrangements[LEVELS.indexOf('expert')].sections.flatMap((x) => x.chords).slice(0, 96).map((chord) => ({ chord }));
+          const parts = partsFromChords(played, song.title, song.bpm ?? 90, meterS);
+          return {
+            applied: true,
+            arrangements,
+            groove: null,
+            parts,
+            instrument: ws.instrument,
+            facts: Object.fromEntries(PART_LEVELS.map((lv) => [lv, partFacts(parts[lv], ws.instrument)])),
+            fromMemory,
+            check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
+            yourLevel: lv,
+            note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
+          };
+        }
         return {
           applied: true,
           arrangements,
@@ -1048,6 +1093,14 @@ const guitarTabs = tabs.length
           note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
         };
       },
+      // The card needs every level's notes; the model needs only the facts.
+      toModelOutput: ({ output }) => {
+        if (output && typeof output === 'object' && 'parts' in output) {
+          const { parts: _p, arrangements: _a, ...facts } = output as Record<string, unknown>;
+          return { type: 'json', value: facts as never };
+        }
+        return { type: 'json', value: output as never };
+      },
     }),
 
     show_tab: tool({
@@ -1056,7 +1109,8 @@ const guitarTabs = tabs.length
         "fingerstyle: an accompaniment the app builds from chords and a picking pattern, arranged for the level (beginners get simpler chords and a capo). Works for ANY song or piece, because chords are not protected and the pattern is the app's own. " +
         "melody or chord-melody: notes you give as scientific pitch (C4 is middle C; guitar sounds an octave below written music, so its range is E2 to about E5 and a melody usually sits between E3 and E5), placed on the strings by the app; chord-melody adds each chord's bass under the melody. Only for music in the public domain (Chopin, Bach, Beethoven, Tárrega, traditional and folk tunes), an exercise you compose, or notes the user gave you. Never write the melody of a copyrighted work (modern pop, film and game music, most 20th-century songs and standards): give the fingerstyle accompaniment and say the melody is in the licensed sheet music, or that the user can paste a tab they have. " +
         "pasted: tab the user pasted into the chat, or the tab on a page the user linked (the app loads the link from their message), read as written. " +
-        "Teach a long piece in phrases: one card per section of 4 to 8 bars, starting with the part that is most recognisable or easiest.",
+        "Teach a long piece in phrases: one card per section of 4 to 8 bars, starting with the part that is most recognisable or easiest. " +
+        "On piano, violin, viola or cello every kind becomes that instrument's part (two hands with falling notes on piano; the line with string and finger on bowed strings, with the app playing the chords on piano), and on bass a fingerstyle request becomes a bass line: write melodies at concert pitch (C4 is middle C) and the app moves them into the instrument's range.",
       inputSchema: z.object({
         title: z.string().min(1).max(120),
         composer: z.string().max(80).optional(),
@@ -1078,7 +1132,10 @@ const guitarTabs = tabs.length
         url: z.string().max(500).optional().describe('Kind pasted: the tab page the user linked in their message. You may leave it out: the app finds the link in their latest message.'),
       }),
       execute: async (x, opts) => {
-        const t = currentTuning();
+        // Piano and the bowed strings get their own part at the end; tab is read and arranged on guitar first.
+        const asPart = needsPart(ws.instrument);
+        const nativeTab = hasStrings(ws.instrument) && (!asPart || ws.instrument === 'bass4' || ws.instrument === 'bass5');
+        let t = nativeTab ? currentTuning() : getTuning('guitar', 'standard');
         // Missing source: what the kind implies. A melody without one is treated as not free to write.
         if (!x.source) x = { ...x, source: x.kind === 'pasted' ? 'user-supplied' : 'chords-only' };
         // A long tab is read from the user's own message rather than copied through the model.
@@ -1100,7 +1157,7 @@ const guitarTabs = tabs.length
           return { error: foundTabs.length ? `That link is not one find_song returned. Use a guitarTabs url exactly as given: ${foundTabs.map((t) => t.url).join(', ')}.` : 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
         if (link && !x.pasted?.trim() && !looksLikeTab(said)) {
           const fingerAsk = FINGERPICK.test(userSaid(lastUserTurn(opts?.messages)));
-          const page = (offered && checkedPages.get(offered)) || (await loadTabPage(link, { timeoutMs: 12_000, preferAcoustic: fingerAsk || x.kind !== 'pasted' }));
+          const page = (offered && checkedPages.get(offered)) || (await loadTabPage(link, { timeoutMs: 12_000, preferAcoustic: fingerAsk || x.kind !== 'pasted', ...(ws.instrument === 'bass4' || ws.instrument === 'bass5' ? { strings: currentTuning().strings.length } : {}) }));
           if (!page.ok) return { error: `Could not read the tab at ${siteOf(link)}: ${page.reason} Tell the user plainly; offer to read a tab they paste, or to build an accompaniment from the chords.` };
           const known = [x.title, ...soughtTitles];
           // A tab the search found must be the song asked for; a link the user gave is theirs to choose.
@@ -1150,6 +1207,38 @@ const guitarTabs = tabs.length
         if (x.kind === 'pasted' || (x.pasted && !x.notes?.trim())) {
           if (!x.pasted) return { error: 'Put the tab the user pasted in pasted.' };
           tab = ready ? ready.tab : readAsciiTab(x.pasted.slice(0, 60_000), t, beatsPerBar);
+          // A guitar tab pasted on another instrument: read it as guitar, then arrange it for theirs.
+          if ('error' in tab && !ready && hasStrings(ws.instrument) && t.strings.length !== 6) {
+            const g6 = readAsciiTab(x.pasted.slice(0, 60_000), getTuning('guitar', 'standard'), beatsPerBar);
+            if (!('error' in g6)) {
+              tab = g6;
+              t = getTuning('guitar', 'standard');
+            }
+          }
+          // A guitar tab for someone on ukulele or bass: the melody (ukulele) or the bass notes (bass), placed on
+          // their own strings, so the card never shows six guitar strings to a four-string player.
+          const fromGuitar = nativeTab && !('error' in tab) && (t.strings.length !== currentTuning().strings.length || (!!ready?.tuning && ready.tuning.length !== currentTuning().strings.length));
+          if (fromGuitar && !('error' in tab)) {
+            const own = currentTuning();
+            const low = ws.instrument === 'bass4' || ws.instrument === 'bass5';
+            const lift = ready?.capo ?? 0;
+            const line: MelodyNote[] = [];
+            let at = 0;
+            for (const e of [...tab.events].sort((a, b) => a.at - b.at)) {
+              if (e.at < at - 1e-6 || !e.notes.length) continue;
+              if (e.at > at + 1e-6) line.push({ pitch: 'rest', beats: e.at - at });
+              const m = (low ? Math.min(...e.notes.map((n) => n.midi)) : Math.max(...e.notes.map((n) => n.midi))) + lift;
+              line.push({ pitch: `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][mod12(m)]}${Math.floor(m / 12) - 1}`, beats: e.dur });
+              at = e.at + e.dur;
+            }
+            const placed = melodyTab(line, own, { meter, maxFret: 12 });
+            if (!('error' in placed)) {
+              tab = placed;
+              t = own;
+              ready = ready ? { ...ready, capo: 0, tuning: undefined } : null;
+              notes.push(low ? 'The bass notes of a guitar tab, placed on the bass.' : `The melody (top line) of a guitar tab, placed on the ${INSTRUMENTS.find((i) => i.id === ws.instrument)?.name.toLowerCase() ?? 'instrument'}.`);
+            }
+          }
           if (ready?.capo) {
             capo = ready.capo;
             notes.push(`Capo on fret ${capo}, as the tab is written: the frets are counted from the capo.`);
@@ -1174,8 +1263,8 @@ const guitarTabs = tabs.length
           const lv = x.level as 'beginner' | 'intermediate' | 'advanced' | 'expert';
           let symbols = x.chords!.map((c) => (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(parseChordSymbol(c.chord)!, lv) : parseChordSymbol(c.chord)!.symbol));
           if (symbols.some((s, i) => s !== parseChordSymbol(x.chords![i].chord)!.symbol)) notes.push('Some chords are simplified for this level; they still fit.');
-          if (lv === 'beginner' || lv === 'intermediate') {
-            const best = bestCapo([...new Set(symbols)], lv === 'beginner' ? 7 : 5);
+          if ((lv === 'beginner' || lv === 'intermediate') && usesCapo(nativeTab ? ws.instrument : 'none')) {
+            const best = bestCapo([...new Set(symbols)], lv === 'beginner' ? 7 : 5, ws.instrument);
             if (best.capo > 0) {
               capo = best.capo;
               const sounding = symbols;
@@ -1236,6 +1325,61 @@ const guitarTabs = tabs.length
         const pattern = (tab as Tab & { pattern?: string }).pattern;
         const pat = pattern ? FINGER_PATTERNS[pattern] : undefined;
         const fromMemory = x.kind !== 'pasted' && (x.fromMemory === true || (x.kind === 'fingerstyle' && !songSource));
+        // Piano and bowed strings (and a bass line from chords) get the part for their instrument, not guitar tab.
+        // Bass players keep tab for melodies and pasted bass tab, which is how bass is written.
+        if (asPart && (!nativeTab || x.kind === 'fingerstyle')) {
+          const bpm = x.bpm;
+          let parts: Record<PartLevel, Score>;
+          if (x.kind === 'fingerstyle') parts = partsFromChords(x.chords ?? [], x.title, bpm, meter);
+          else {
+            // The line to play: every note for piano (split into hands at middle C), the top line for strings.
+            const events = [...tab.events].sort((a, b) => a.at - b.at);
+            if (ws.instrument === 'piano' && x.kind === 'pasted') {
+              const score: Score = {
+                title: x.title,
+                bpm,
+                meter,
+                tracks: [
+                  { id: 0, name: 'Right hand', voice: 'piano', instrument: 'piano', tuning: 'standard' },
+                  { id: 1, name: 'Left hand', voice: 'piano', instrument: 'piano', tuning: 'standard' },
+                ],
+                notes: events.flatMap((e) => e.notes.map((n) => ({ midi: n.midi + 12, start: e.at, dur: e.dur, track: n.midi + 12 >= 60 ? 0 : 1 }))),
+              };
+              parts = Object.fromEntries(PART_LEVELS.map((lv) => [lv, score])) as Record<PartLevel, Score>;
+              notes.push('Read from a guitar tab and moved up an octave to where it sounds on piano; notes from middle C up are the right hand, below it the left.');
+            } else {
+              const line: Array<{ midi: number | null; beats: number }> = [];
+              let at = 0;
+              for (const e of events) {
+                if (e.at < at - 1e-6) continue;
+                if (e.at > at + 1e-6) line.push({ midi: null, beats: e.at - at });
+                line.push({ midi: Math.max(...e.notes.map((n) => n.midi)), beats: e.dur });
+                at = e.at + e.dur;
+              }
+              const made = PART_LEVELS.map((lv) => [lv, melodyPart(line, x.kind === 'chord-melody' || x.kind === 'melody' ? x.chords : undefined, ws.instrument, lv, { title: x.title, bpm, meter, tuning: ws.tuning })] as const);
+              const bad = made.find(([, p]) => 'error' in p);
+              if (bad) return { error: (bad[1] as { error: string }).error };
+              parts = Object.fromEntries(made) as Record<PartLevel, Score>;
+              if (x.kind === 'pasted') notes.push(`The top line of the tab (the melody), moved by octaves into the ${instName().toLowerCase()}'s range.`);
+            }
+          }
+          const lvl = x.level as PartLevel;
+          return {
+            applied: true,
+            kind: x.kind,
+            bpm,
+            source: x.source,
+            parts,
+            instrument: ws.instrument,
+            level: lvl,
+            chords: chordsShown,
+            notes: notes.filter((n) => !/capo|thumb|p i m a|picking/i.test(n)),
+            facts: partFacts(parts[lvl], ws.instrument),
+            fromMemory,
+            ...(from ? { from } : {}),
+            note: `The card shows this as a ${instName().toLowerCase()} part (worked out by the app; every level is on the card), with ${ws.instrument === 'piano' ? 'falling notes onto a keyboard' : 'each note\'s string and finger on the fingerboard'}, playback at any speed, and a button to open it in the Playground. Your first sentence names the piece and its composer or artist in plain words. Use only the facts given for what each hand or string plays. ${partTeaching()} Do NOT write tab, fret numbers or note lists in your answer: the card shows every note.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This part is built from the chords: say the melody itself is in the licensed sheet music.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` It was arranged from the tab on ${from.site}.` : ''}`,
+          };
+        }
         return {
           applied: true,
           kind: x.kind,
@@ -1261,6 +1405,10 @@ const guitarTabs = tabs.length
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.
       toModelOutput: ({ output }) => {
+        if (output && typeof output === 'object' && 'parts' in output) {
+          const { parts: _p, ...facts } = output as Record<string, unknown>;
+          return { type: 'json', value: facts as never };
+        }
         if (!output || typeof output !== 'object' || !('tab' in output)) return { type: 'json', value: output as never };
         const { tab: _t, text: _x, ...facts } = output as Record<string, unknown>;
         return { type: 'json', value: facts as never };

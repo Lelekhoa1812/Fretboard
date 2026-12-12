@@ -19,6 +19,7 @@ import { ListenPanel } from './listen/ListenPanel';
 import { PracticePanel } from './practice/PracticePanel';
 import { IconCalendar, IconClose, IconCoach, IconKeys, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
 import { Playground } from './playground/Playground';
+import { OPEN_EVENT } from '@/lib/playground/score';
 import { ShellProvider } from './shell';
 import { WorkbenchProvider, useWorkbench } from './state';
 
@@ -84,6 +85,16 @@ function Shell() {
   }, [voice]);
 
   const [seenPlayground, setSeenPlayground] = useState(false);
+  // Opening a score from a card switches to the Playground (it reads the score when it mounts).
+  useEffect(() => {
+    const on = () => {
+      if (window.matchMedia('(min-width: 1024px)').matches) setMainView('playground');
+      else setTab('playground');
+      setSeenPlayground(true);
+    };
+    window.addEventListener(OPEN_EVENT, on);
+    return () => window.removeEventListener(OPEN_EVENT, on);
+  }, []);
   useEffect(() => {
     if (tab === 'playground' || mainView === 'playground') setSeenPlayground(true);
   }, [tab, mainView]);

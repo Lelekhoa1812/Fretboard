@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { INSTRUMENTS, INSTRUMENT_BY_ID, PIANO_RANGE, getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
 import { VOICES, VOICE_BY_ID, type VoiceFamily } from '@/lib/audio/voices';
 import { holdNote, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { createPlayer, type Player } from '@/lib/playground/player';
@@ -14,7 +14,10 @@ import {
   noteText,
   quantise,
   readNoteText,
+  rangeFor,
   readTabText,
+  CURRENT_KEY,
+  OPEN_EVENT,
   saveScores,
   scoreEnd,
   tabOf,
@@ -23,7 +26,11 @@ import {
   type Score,
   type Track,
 } from '@/lib/playground/score';
-import { whiteCount } from '@/lib/theory/piano';
+import { pianoChord, whiteCount } from '@/lib/theory/piano';
+import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
+import { parseChordSymbol } from '@/lib/theory/chords';
+import { findVoicings } from '@/lib/theory/voicings';
+import { CHORD_KEYS, KEYS_LAYOUT, STRING_ROWS, defaultMode, defaultTop, keyCap, keysNote, padChord, stringsPlace, type TypingMode } from '@/lib/playground/typing';
 import { Keyboard } from '../Keyboard';
 import { useWorkbench } from '../state';
 import { useShell } from '../shell';
@@ -34,7 +41,6 @@ import { PlayNeck } from './PlayNeck';
 type View = 'stage' | 'grid' | 'write';
 type Mode = 'listen' | 'along' | 'wait';
 
-const CURRENT_KEY = 'fretboard.playground.current';
 const FAMILIES: [VoiceFamily, string][] = [
   ['plucked', 'Plucked strings'],
   ['keys', 'Keyboards'],
@@ -43,7 +49,6 @@ const FAMILIES: [VoiceFamily, string][] = [
   ['percussion', 'Tuned percussion'],
 ];
 // Computer keys as a piano: the home row is white keys from C, the row above the black keys.
-const KEYMAP = ['a', 'w', 's', 'e', 'd', 'f', 't', 'g', 'y', 'h', 'u', 'j', 'k', 'o', 'l', 'p', ';', "'"];
 const METERS: [number, number][] = [
   [4, 4],
   [3, 4],
@@ -58,20 +63,6 @@ const LENGTHS: [number, string][] = [
   [2, '1/2'],
   [4, 'Whole'],
 ];
-
-/** The keys a score needs, padded to whole octaves, never fewer than three. */
-function rangeFor(notes: PNote[]): [number, number] {
-  if (!notes.length) return [48, 84];
-  let lo = Math.min(...notes.map((n) => n.midi));
-  let hi = Math.max(...notes.map((n) => n.midi));
-  lo = Math.max(PIANO_RANGE[0], lo - (lo % 12) - (lo % 12 > 7 ? 0 : 0));
-  hi = Math.min(PIANO_RANGE[1], hi + (12 - (hi % 12)));
-  while (hi - lo < 36) {
-    if (lo > 36) lo -= 12;
-    else hi += 12;
-  }
-  return [lo, Math.min(PIANO_RANGE[1], hi)];
-}
 
 function initialScore(): Score {
   try {
@@ -143,7 +134,9 @@ export function Playground() {
   const setScore = useCallback((f: (s: Score) => Score) => setScoreState((s) => f(s)), []);
   const track = score.tracks.find((t) => t.id === trackId) ?? score.tracks[0];
   const trackInst = INSTRUMENT_BY_ID.get(track.instrument as never);
-  const range = useMemo(() => rangeFor(score.notes), [score.notes]);
+  const [noteNames, setNoteNames] = useState(false);
+  const [fullKeys, setFullKeys] = useState(false);
+  const range = useMemo<[number, number]>(() => (fullKeys ? [21, 108] : rangeFor(score.notes)), [score.notes, fullKeys]);
   const end = scoreEnd(score);
   const bar = barBeats(score.meter);
 
@@ -255,10 +248,28 @@ export function Playground() {
 
   // ---- Playing the virtual instrument (pointer, computer keys or a MIDI keyboard). ----
   const holds = useRef(new Map<number, { stop: () => void }>());
+  const sustained = useRef(new Set<number>());
+  const [velocity, setVelocity] = useState(0.8);
+  const velocityRef = useRef(velocity);
+  velocityRef.current = velocity;
+  const [sustain, setSustain] = useState(false);
+  const sustainRef = useRef(false);
+  const pedal = useCallback((on: boolean) => {
+    sustainRef.current = on;
+    setSustain(on);
+    if (!on) {
+      for (const m of sustained.current) {
+        holds.current.get(m)?.stop();
+        holds.current.delete(m);
+      }
+      sustained.current.clear();
+    }
+  }, []);
   const press = useCallback(
     (midi: number, pos?: { string: number; fret: number }) => {
       holds.current.get(midi)?.stop();
-      holds.current.set(midi, holdNote(midi, { voice: track.voice }));
+      sustained.current.delete(midi);
+      holds.current.set(midi, holdNote(midi, { voice: track.voice, gain: velocityRef.current }));
       const colour = trackColour(score.tracks.findIndex((t) => t.id === track.id));
       setHeld((h) => new Map(h).set(midi, colour));
       if (pos) setNeckLit((l) => new Map(l).set(`${pos.string}:${pos.fret}`, colour));
@@ -291,8 +302,12 @@ export function Playground() {
   );
   const release = useCallback(
     (midi: number, pos?: { string: number; fret: number }) => {
-      holds.current.get(midi)?.stop();
-      holds.current.delete(midi);
+      // With the sustain pedal down (Space) the note rings on until the pedal comes up.
+      if (sustainRef.current) sustained.current.add(midi);
+      else {
+        holds.current.get(midi)?.stop();
+        holds.current.delete(midi);
+      }
       setHeld((h) => {
         const n = new Map(h);
         n.delete(midi);
@@ -315,37 +330,148 @@ export function Playground() {
     [track],
   );
 
+  // ---- The computer keyboard as an instrument: musical typing, strings by rows, or chord pads. ----
+  const tuningNow = getTuning(track.instrument, track.tuning);
+  const stringCount = tuningNow.strings.length;
+  const [typeMode, setTypeMode] = useState<TypingMode>('keys');
+  const [topString, setTopString] = useState(3);
+  const [padKey, setPadKey] = useState(0);
+  // A new instrument on the track picks the mode its players would expect.
   useEffect(() => {
-    const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-    const down = new Set<string>();
+    setTypeMode(defaultMode(trackInst?.family, track.instrument));
+    setTopString(defaultTop(getTuning(track.instrument, track.tuning).strings.length));
+  }, [track.instrument, track.tuning, trackInst?.family]);
+  const padNotes = useCallback(
+    (code: string, seventh: boolean): number[] => {
+      const pad = padChord(code, padKey, seventh);
+      if (!pad) return [];
+      const symbol = pad.symbol.replace('♭', 'b').replace('♯', '#');
+      const chord = parseChordSymbol(symbol);
+      // Fretted instruments strum a real shape; everything else plays the chord around middle C.
+      if (chord && stringCount && (track.instrument === 'guitar' || track.instrument === 'ukulele')) {
+        const v = findVoicings(chord, tuningNow, { limit: 1, maxFret: 5 })[0];
+        if (v) return v.frets.map((f, i) => (f === null ? null : tuningNow.strings[i] + f)).filter((m): m is number => m !== null);
+      }
+      const base = trackInst?.family === 'bowed' || track.instrument.startsWith('bass') ? -12 : 0;
+      return pianoChord(pad.tones.map((t) => (pad.root + t) % 12), pad.root, 0).map((m) => m + base);
+    },
+    [padKey, stringCount, track.instrument, trackInst?.family, tuningNow],
+  );
+  const padDown = useRef(new Map<string, number[]>());
+  const playPad = useCallback(
+    (code: string, seventh: boolean) => {
+      const midis = padNotes(code, seventh);
+      padDown.current.set(code, midis);
+      // A quick strum, low string to high, like a pick across the strings.
+      midis.forEach((m, i) => (i ? setTimeout(() => padDown.current.get(code)?.includes(m) && press(m), i * 18) : press(m)));
+    },
+    [padNotes, press],
+  );
+  const stopPad = useCallback(
+    (code: string) => {
+      const midis = padDown.current.get(code) ?? [];
+      padDown.current.delete(code);
+      for (const m of midis) release(m);
+    },
+    [release],
+  );
+
+  useEffect(() => {
+    const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable);
+    const onScreen = () => {
+      const root = document.getElementById('playground');
+      return !!root && !root.closest('[hidden]');
+    };
+    const down = new Map<string, { midi?: number; pos?: { string: number; fret: number }; pad?: boolean }>();
     const onDown = (e: KeyboardEvent) => {
-      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-      const k = e.key.toLowerCase();
-      if (k === 'z') return setOctave((o) => Math.max(1, o - 1));
-      if (k === 'x') return setOctave((o) => Math.min(7, o + 1));
-      const i = KEYMAP.indexOf(k);
-      if (i < 0) return;
-      e.preventDefault();
-      down.add(k);
-      press((octave + 1) * 12 + i);
+      if (!onScreen() || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (e.repeat) {
+        if (down.has(e.code) || e.code === 'Space') e.preventDefault();
+        return;
+      }
+      const code = e.code;
+      if (typeMode === 'keys') {
+        if (code === 'KeyZ') return setOctave((o) => Math.max(1, o - 1));
+        if (code === 'KeyX') return setOctave((o) => Math.min(7, o + 1));
+        if (code === 'KeyC') return setVelocity((v) => Math.max(0.2, Math.round((v - 0.2) * 10) / 10));
+        if (code === 'KeyV') return setVelocity((v) => Math.min(1, Math.round((v + 0.2) * 10) / 10));
+        if (code === 'Space') {
+          e.preventDefault();
+          return pedal(true);
+        }
+        const midi = keysNote(code, octave);
+        if (midi === null) return;
+        e.preventDefault();
+        down.set(code, { midi });
+        press(midi);
+      } else if (typeMode === 'strings') {
+        if (code === 'ArrowUp' || code === 'ArrowDown') {
+          e.preventDefault();
+          return setTopString((t) => Math.max(Math.min(3, stringCount - 1), Math.min(stringCount - 1, t + (code === 'ArrowUp' ? 1 : -1))));
+        }
+        const pos = stringsPlace(code, stringCount, topString);
+        if (!pos) return;
+        e.preventDefault();
+        const midi = tuningNow.strings[pos.string] + pos.fret;
+        // One note per string, as on a real instrument: a new fret replaces the last one on that string.
+        for (const [c, d] of down) if (d.pos?.string === pos.string) {
+          release(d.midi!, d.pos);
+          down.delete(c);
+        }
+        down.set(code, { midi, pos });
+        press(midi, pos);
+      } else {
+        if (!CHORD_KEYS.includes(code)) return;
+        e.preventDefault();
+        down.set(code, { pad: true });
+        playPad(code, e.shiftKey);
+      }
     };
     const onUp = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      const i = KEYMAP.indexOf(k);
-      if (i < 0 || !down.has(k)) return;
-      down.delete(k);
-      release((octave + 1) * 12 + i);
+      if (e.code === 'Space' && sustainRef.current) return pedal(false);
+      const d = down.get(e.code);
+      if (!d) return;
+      down.delete(e.code);
+      if (d.pad) stopPad(e.code);
+      else if (d.midi !== undefined) release(d.midi, d.pos);
     };
-    // Only while the Playground is on screen.
-    const root = document.getElementById('playground');
-    if (!root || root.closest('[hidden]')) return;
+    // Letting go of everything when the window loses focus, so no note hangs.
+    const onBlur = () => {
+      for (const [c, d] of down) {
+        if (d.pad) stopPad(c);
+        else if (d.midi !== undefined) release(d.midi, d.pos);
+      }
+      down.clear();
+      pedal(false);
+    };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+      onBlur();
     };
-  }, [press, release, octave]);
+  }, [press, release, octave, typeMode, topString, stringCount, tuningNow, playPad, stopPad, pedal]);
+
+  // What the screen prints on keys and pads for the current mode.
+  const keyCaps = useMemo(() => {
+    if (typeMode !== 'keys') return undefined;
+    const m = new Map<number, string>();
+    for (const code of Object.keys(KEYS_LAYOUT)) m.set(keysNote(code, octave)!, keyCap(code));
+    return m;
+  }, [typeMode, octave]);
+  const neckCaps = useMemo(() => {
+    if (typeMode !== 'strings') return undefined;
+    const m = new Map<string, string>();
+    STRING_ROWS.forEach((row, r) => row.forEach((code, f) => {
+      const sIdx = topString - r;
+      if (sIdx >= 0 && sIdx < stringCount) m.set(`${sIdx}:${f}`, keyCap(code));
+    }));
+    return m;
+  }, [typeMode, topString, stringCount]);
+  const pads = useMemo(() => CHORD_KEYS.map((code) => ({ code, ...padChord(code, padKey)! })), [padKey]);
 
   const [midiOn, setMidiOn] = useState(false);
   const connectMidi = async () => {
@@ -403,6 +529,17 @@ export function Playground() {
     player.current?.pause();
     void loadVoices(copy);
   };
+  // A coach card or a piece button can hand the Playground a score to open.
+  const openRef = useRef(openScore);
+  openRef.current = openScore;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const s = (e as CustomEvent).detail;
+      if (isScore(s)) openRef.current(s);
+    };
+    window.addEventListener(OPEN_EVENT, on);
+    return () => window.removeEventListener(OPEN_EVENT, on);
+  }, []);
   const save = () => {
     const list = [score, ...saved.filter((x) => x.title !== score.title)];
     setSaved(list);
@@ -630,8 +767,16 @@ export function Playground() {
         {view === 'stage' && (
           <div className="pg__stage">
             <div className="pg__stagescroll">
-              <FallingNotes score={stageScore} beat={beat} lo={range[0]} hi={range[1]} keyWidth={keyW} height={300} dim={practising ? practise : undefined} held={() => held.keys()} />
-              <Keyboard lo={range[0]} hi={range[1]} keyWidth={keyW} height={120} lit={lit} accidentals={state.accidentals} label="Keyboard to play" onPress={(m) => press(m)} onRelease={(m) => release(m)} />
+              <FallingNotes score={stageScore} beat={beat} lo={range[0]} hi={range[1]} keyWidth={keyW} height={300} dim={practising ? practise : undefined} held={() => held.keys()} names={noteNames ? (m) => noteLabel(noteFromPc(mod12(m), state.accidentals)) : undefined} />
+              <Keyboard lo={range[0]} hi={range[1]} keyWidth={keyW} height={120} lit={lit} accidentals={state.accidentals} label="Keyboard to play" keyCaps={isKeys ? keyCaps : undefined} onPress={(m) => press(m)} onRelease={(m) => release(m)} />
+            </div>
+            <div className="pg__stagebar">
+              <label className="field--check pg__check pg__check--dark">
+                <input type="checkbox" checked={noteNames} onChange={(e) => setNoteNames(e.target.checked)} /> Note names
+              </label>
+              <label className="field--check pg__check pg__check--dark">
+                <input type="checkbox" checked={fullKeys} onChange={(e) => setFullKeys(e.target.checked)} /> All 88 keys
+              </label>
             </div>
             {score.notes.length === 0 && <p className="pg__empty">Nothing written yet. Press Record and play the keys, or write notes in the other views.</p>}
           </div>
@@ -666,10 +811,10 @@ export function Playground() {
       {(view !== 'stage' || !isKeys) && (
         <div className="pg__instrument">
           <h2 className="section-h">
-            Play {track.name} on the {trackInst?.name.toLowerCase() ?? 'keys'}
+            {track.name.toLowerCase() === trackInst?.name.toLowerCase() ? `Play the ${track.name.toLowerCase()}` : `Play ${track.name} on the ${trackInst?.name.toLowerCase() ?? 'keys'}`}
           </h2>
           {isKeys ? (
-            <Keyboard lo={range[0]} hi={range[1]} lit={lit} accidentals={state.accidentals} height={130} label="Keyboard to play" onPress={(m) => press(m)} onRelease={(m) => release(m)} />
+            <Keyboard lo={range[0]} hi={range[1]} lit={lit} accidentals={state.accidentals} height={130} label="Keyboard to play" keyCaps={keyCaps} onPress={(m) => press(m)} onRelease={(m) => release(m)} />
           ) : (
             <PlayNeck
               instrument={track.instrument}
@@ -677,6 +822,7 @@ export function Playground() {
               frets={trackInst?.family === 'bowed' ? 9 : 12}
               accidentals={state.accidentals}
               lit={neckLit}
+              labels={neckCaps}
               onPress={(m, s, f) => press(m, { string: s, fret: f })}
               onRelease={(m, s, f) => release(m, { string: s, fret: f })}
             />
@@ -744,15 +890,139 @@ export function Playground() {
         </button>
       </div>
 
-      <p className="pg__hint">
-        Computer keys play too: A to ; are the white keys from C{octave}, W E T Y U O P the black keys; Z and X change octave.{' '}
-        <label className="field--check pg__check">
-          <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap recordings to sixteenths
-        </label>{' '}
-        <button className="link" onClick={connectMidi}>
-          {midiOn ? 'MIDI keyboard connected' : 'Use a MIDI keyboard'}
-        </button>
-      </p>
+      <section className="pg__keys" aria-labelledby="pg-keys-h">
+        <div className="pg__keyshead">
+          <h2 id="pg-keys-h" className="section-h">
+            Play from your keyboard
+          </h2>
+          <div className="seg seg--quiet" role="radiogroup" aria-label="Keyboard play mode">
+            {(
+              [
+                ['keys', 'Piano keys'],
+                ...(stringCount ? ([['strings', 'Strings by rows']] as const) : []),
+                ['chords', 'Chord pads'],
+              ] as const
+            ).map(([m, l]) => (
+              <button key={m} role="radio" aria-checked={typeMode === m} className="seg__item" onClick={() => setTypeMode(m)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <label className="field field--inline">
+            <span className="field__label">Sound</span>
+            <select
+              className="select select--sm"
+              value={track.voice}
+              onChange={(e) => {
+                updateTrack(track.id, { voice: e.target.value });
+                void loadVoice(e.target.value);
+              }}
+            >
+              {FAMILIES.map(([fam, label]) => (
+                <optgroup key={fam} label={label}>
+                  {VOICES.filter((v) => v.family === fam).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        </div>
+        {typeMode === 'keys' && (
+          <div className="pg__keysrow">
+            <p className="pg__how">
+              <kbd>A</kbd> to <kbd>&apos;</kbd> are the white keys from C{octave}, <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> <kbd>O</kbd> <kbd>P</kbd> the black keys. Hold <kbd>Space</kbd> to sustain.
+            </p>
+            <span className="pg__ctl">
+              Octave
+              <button className="icon-btn icon-btn--sm" aria-label="Octave down (Z)" onClick={() => setOctave((o) => Math.max(1, o - 1))}>
+                −
+              </button>
+              <span className="pg__val">C{octave}</span>
+              <button className="icon-btn icon-btn--sm" aria-label="Octave up (X)" onClick={() => setOctave((o) => Math.min(7, o + 1))}>
+                +
+              </button>
+              <kbd>Z</kbd>
+              <kbd>X</kbd>
+            </span>
+            <label className="pg__ctl">
+              Velocity
+              <input type="range" min={0.2} max={1} step={0.1} value={velocity} onChange={(e) => setVelocity(Number(e.target.value))} aria-valuetext={`${Math.round(velocity * 100)}%`} />
+              <kbd>C</kbd>
+              <kbd>V</kbd>
+            </label>
+            <span className={sustain ? 'pg__pedal pg__pedal--on' : 'pg__pedal'} aria-live="polite">
+              {sustain ? 'Sustain on' : 'Sustain off'}
+            </span>
+          </div>
+        )}
+        {typeMode === 'strings' && (
+          <div className="pg__keysrow">
+            <p className="pg__how">
+              Each row of keys is a string, the number row the highest: keys along a row are {trackInst?.family === 'bowed' ? 'semitones above the open string' : 'frets'} 0, 1, 2 … From the number row down:{' '}
+              {Array.from({ length: Math.min(4, topString + 1) }, (_, r) => noteLabel(noteFromPc(mod12(tuningNow.strings[topString - r]), state.accidentals))).join(', ')} strings.
+              {stringCount > 4 && ' Arrow up and down move to other strings.'}
+            </p>
+            {stringCount > 4 && (
+              <span className="pg__ctl">
+                <button className="icon-btn icon-btn--sm" aria-label="Higher strings (arrow up)" onClick={() => setTopString((t) => Math.min(stringCount - 1, t + 1))}>
+                  ↑
+                </button>
+                <button className="icon-btn icon-btn--sm" aria-label="Lower strings (arrow down)" onClick={() => setTopString((t) => Math.max(3, t - 1))}>
+                  ↓
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+        {typeMode === 'chords' && (
+          <div className="pg__keysrow">
+            <label className="field field--inline">
+              <span className="field__label">Key</span>
+              <select className="select select--sm" value={padKey} onChange={(e) => setPadKey(Number(e.target.value))}>
+                {[0, 7, 2, 9, 4, 5, 10, 3].map((k) => (
+                  <option key={k} value={k}>
+                    {['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][k]} major
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="pg__pads" role="group" aria-label="Chord pads">
+              {pads.map((p) => (
+                <button
+                  key={p.code}
+                  className="pg__pad"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    playPad(p.code, e.shiftKey);
+                  }}
+                  onPointerUp={() => stopPad(p.code)}
+                  onPointerLeave={() => padDown.current.has(p.code) && stopPad(p.code)}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) playPad(p.code, e.shiftKey);
+                  }}
+                  onKeyUp={(e) => (e.key === 'Enter' || e.key === ' ') && stopPad(p.code)}
+                >
+                  <span className="pg__padname">{p.symbol}</span>
+                  <span className="pg__padnum">{p.numeral}</span>
+                  <kbd>{keyCap(p.code)}</kbd>
+                </button>
+              ))}
+            </div>
+            <p className="pg__how">Number keys 1 to 7 play the chords of the key; hold Shift for the seventh chord.</p>
+          </div>
+        )}
+        <p className="pg__hint">
+          <label className="field--check pg__check">
+            <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap recordings to sixteenths
+          </label>{' '}
+          <button className="link" onClick={connectMidi}>
+            {midiOn ? 'MIDI keyboard connected' : 'Use a MIDI keyboard'}
+          </button>
+        </p>
+      </section>
     </section>
   );
 }

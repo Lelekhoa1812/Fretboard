@@ -717,4 +717,53 @@ export const TASKS: Task[] = ([
       ['answers', (t) => t.text.length > 0],
     ],
   },
+  // Songs and pieces on instruments other than guitar: the coach builds that instrument's part
+  // (piano hands, a bass line, a bowed line), never guitar shapes, strumming or a capo.
+  {
+    id: 'piano-song',
+    prompt: 'Teach me Let It Be by the Beatles on piano.',
+    workspace: { instrument: 'piano', tuning: 'standard' },
+    checks: [
+      ['built a piano part', (t) => [...okCall(t, 'show_song'), ...okCall(t, 'show_tab')].some((c) => c.output.parts && c.output.instrument === 'piano')],
+      ['no capo or strumming', (t) => !/\bcapo\b|strum/i.test(t.text)],
+      ['talks about hands', (t) => /left hand|right hand/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'violin-song',
+    prompt: 'How do I play Perfect by Ed Sheeran on my violin?',
+    workspace: { instrument: 'violin', tuning: 'standard' },
+    checks: [
+      ['built a violin part', (t) => [...okCall(t, 'show_song'), ...okCall(t, 'show_tab')].some((c) => c.output.parts && c.output.instrument === 'violin')],
+      ['no capo, strumming or guitar shapes', (t) => !/\bcapo\b|strum|barre|p-i-m-a/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'bass-song',
+    prompt: 'Give me a bass line for Wonderwall by Oasis.',
+    workspace: { instrument: 'bass4', tuning: 'standard' },
+    checks: [
+      ['built a bass part', (t) => [...okCall(t, 'show_song'), ...okCall(t, 'show_tab')].some((c) => c.output.parts && c.output.instrument === 'bass4')],
+      ['no strumming', (t) => !/strum/i.test(t.text)],
+      ['mentions roots', (t) => /root/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'cello-melody',
+    prompt: 'Teach me the melody of Ode to Joy on cello.',
+    workspace: { instrument: 'cello', tuning: 'standard' },
+    checks: [
+      ['built a cello part', (t) => okCall(t, 'show_tab').some((c) => c.output.parts && c.output.instrument === 'cello')],
+      ['gives strings or fingers', (t) => /string|finger/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'ukulele-melody',
+    prompt: 'Teach me the melody of Twinkle Twinkle Little Star on ukulele.',
+    workspace: { instrument: 'ukulele', tuning: 'standard' },
+    checks: [
+      ['ukulele tab', (t) => okCall(t, 'show_tab').some((c) => c.output.tab && !c.output.parts)],
+      ['no tab errors left', (t) => !called(t, 'show_tab').length || okCall(t, 'show_tab').length > 0],
+    ],
+  },
 ] as Task[]).map((task) => ({ ...task, checks: [...task.checks, ...COMMON] }));

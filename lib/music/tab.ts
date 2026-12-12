@@ -504,6 +504,8 @@ export function barChords(tab: Tab): string[] {
  * A melody as tab; with chords, a chord-melody arrangement: the bass of each
  * chord on its first beat, the melody on the strings above it.
  */
+const pitchName = (m: number) => `${['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'][((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+
 export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: [number, number]; chords?: Array<{ chord: string; beats?: number }>; maxFret?: number } = {}): Tab | { error: string } {
   const meter = opts.meter ?? [4, 4];
   const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
@@ -511,8 +513,9 @@ export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: 
   const bad = notes.filter((n) => n.midi === null && !/^rest$/i.test(n.pitch)).map((n) => n.pitch);
   if (bad.length) return { error: `Unreadable pitches: ${[...new Set(bad)].join(', ')}. Write scientific pitch like E4, F#3, Bb5 (C4 is middle C; guitar sounds an octave below written music, so the low E string is E2).` };
   // A melody sits best between the third string and the top of the neck; leave room below it for the bass.
-  const lowest = tuning.strings[0] + (opts.chords?.length ? 7 : 0);
-  const highest = tuning.strings[tuning.strings.length - 1] + (opts.maxFret ?? 15);
+  // Re-entrant tunings (ukulele GCEA) have their lowest note on an inner string.
+  const lowest = Math.min(...tuning.strings) + (opts.chords?.length ? 7 : 0);
+  const highest = Math.max(...tuning.strings) + (opts.maxFret ?? 15);
   const sounding0 = notes.filter((n) => n.midi !== null).map((n) => n.midi!);
   // Written music is an octave above how guitar sounds, and models often mix octaves: move the whole line
   // by octaves to fit most notes, then fold any stragglers in by an octave.
@@ -534,7 +537,7 @@ export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: 
     if (m !== n.midi + shift) folded++;
     n.midi = m;
   }
-  if (sounding0.length && folded > sounding0.length / 3) return { error: 'Too many notes are out of the guitar\'s range in different octaves. Write the melody in one octave, between E3 and E5.' };
+  if (sounding0.length && folded > sounding0.length / 3) return { error: `Too many notes are out of this instrument's range in different octaves. Write the melody in one octave, between ${pitchName(lowest)} and ${pitchName(highest)}.` };
 
   // Bass notes from the chords, placed on the low strings.
   const bassAt: Array<{ at: number; end: number; note: TabNote; chord: string }> = [];

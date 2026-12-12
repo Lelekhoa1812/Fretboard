@@ -4806,3 +4806,258 @@ tspan.acc {
   color: var(--ink-2);
   max-width: 62ch;
 }
+
+/* ---------- part card (piano, bass and bowed parts in the coach) ---------- */
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.part__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.part__title {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 650;
+  margin: 0;
+}
+
+.part__by {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.part__stage {
+  min-width: 0;
+}
+
+.part__piano {
+  border-radius: var(--r-md);
+  background: #05060a;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.part__piano .keys-wrap {
+  overflow: visible;
+}
+
+.part__piano .keys {
+  margin: 0;
+}
+
+.part__now {
+  min-height: 1.4em;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.part__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.part__tracks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.part__open {
+  margin-left: auto;
+}
+
+.part__notes {
+  margin: 0;
+  padding-left: 1.1em;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.playneck__label {
+  fill: var(--ink-2);
+  font-family: var(--font-num);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.playneck__label--lit {
+  fill: #111;
+}
+
+.key__cap {
+  fill: #5a5f6e;
+  font-family: var(--font-num);
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.key__cap--black {
+  fill: #c9ccd6;
+}
+
+/* Stage toggles sit on the dark stage, top right. */
+.pg__stagebar {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: flex;
+  gap: var(--s-3);
+  z-index: 1;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(5, 6, 10, 0.78);
+}
+
+.pg__check--dark {
+  color: #c9cbd3;
+  font-size: var(--text-xs);
+}
+
+/* Play from the computer keyboard. */
+.pg__keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.pg__keyshead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+
+.pg__keyshead .section-h {
+  margin: 0;
+  margin-inline-end: auto;
+}
+
+.pg__keysrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+}
+
+.pg__how {
+  flex: 1 1 280px;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.7;
+}
+
+.pg__keys kbd,
+.pg__pad kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.35em;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-family: var(--font-num);
+  font-size: 0.85em;
+  text-align: center;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.pg__ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.pg__ctl input[type='range'] {
+  width: 90px;
+}
+
+.pg__val {
+  min-width: 2.2em;
+  text-align: center;
+  font-family: var(--font-num);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pg__pedal {
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--ink-3);
+}
+
+.pg__pedal--on {
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.pg__pads {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(64px, 1fr));
+  gap: var(--s-2);
+  width: 100%;
+}
+
+.pg__pad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s-2) 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.pg__pad:active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.pg__padname {
+  font-weight: 700;
+  font-size: var(--text-md, 1rem);
+}
+
+.pg__padnum {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+@media (max-width: 560px) {
+  .pg__pads {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.pieces--now .piece {
+  border-color: var(--ink-3);
+}

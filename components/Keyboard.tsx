@@ -23,6 +23,8 @@ interface Props {
   label?: string;
   /** Name every C (C3, C4…) on the keys, so the player can find middle C. */
   octaveNames?: boolean;
+  /** Computer keys that play each note, printed on the keys (musical typing). */
+  keyCaps?: Map<number, string>;
 }
 
 const MIN_KEY = 22;
@@ -32,7 +34,7 @@ const MIN_KEY = 22;
  * the keys as note-heads, and keys being played light up. Press with mouse, touch (slide across
  * for a glissando) or the arrow keys and Enter.
  */
-export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidentals, onPress, onRelease, keyWidth, height = 150, label = 'Piano keyboard', octaveNames = true }: Props) {
+export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidentals, onPress, onRelease, keyWidth, height = 150, label = 'Piano keyboard', octaveNames = true, keyCaps }: Props) {
   const keys = useMemo(() => keyboardLayout(lo, hi), [lo, hi]);
   const whites = keys.filter((k) => !k.black).length;
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -178,6 +180,11 @@ export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidental
                   </text>
                 )}
                 {m && head(m, x + w / 2, height - (octaveNames ? 30 : 20), false)}
+                {keyCaps?.has(k.midi) && (
+                  <text x={x + w / 2} y={height - (octaveNames && mod12(k.midi) === 0 ? 22 : 9)} textAnchor="middle" className="key__cap" aria-hidden>
+                    {keyCaps.get(k.midi)}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -190,6 +197,11 @@ export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidental
               <g key={k.midi}>
                 <rect x={x} y={0.5} width={bw} height={bh} rx={2.5} className={`key key--black${litClass(k.midi)}`} style={litStyle(k.midi)} {...keyProps(k.midi)} />
                 {m && head(m, x + bw / 2, bh - 16, true)}
+                {keyCaps?.has(k.midi) && (
+                  <text x={x + bw / 2} y={bh - 7} textAnchor="middle" className="key__cap key__cap--black" aria-hidden>
+                    {keyCaps.get(k.midi)}
+                  </text>
+                )}
               </g>
             );
           })}

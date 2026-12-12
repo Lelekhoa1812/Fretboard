@@ -1,6 +1,7 @@
 import { chordOnPc, parseChordSymbol, QUALITY_BY_ID, type Chord } from '../theory/chords';
 import { mod12, noteId, pc, type AccidentalPreference } from '../theory/notes';
-import { hasOpenShape } from '../theory/voicings';
+import { findVoicings, hasOpenShape } from '../theory/voicings';
+import { getTuning } from '../theory/instruments';
 
 /**
  * One song, four arrangements: what a teacher would hand a beginner, an
@@ -57,34 +58,47 @@ export function shapeUnderCapo(symbol: string, capo: number, pref: AccidentalPre
 }
 
 /** The capo (0–7) that turns the most chords into open shapes; the lowest wins a tie. */
-export function bestCapo(symbols: string[], maxCapo = 7): { capo: number; open: number } {
+/**
+ * Whether a chord has an easy open-position shape on the instrument: the method-book shapes on
+ * guitar; on ukulele any shape within the first three frets that uses an open string.
+ */
+export function isOpenOn(symbol: string, instrument = 'guitar'): boolean {
+  const c = parseChordSymbol(symbol);
+  if (!c) return false;
+  if (instrument === 'guitar') return hasOpenShape(pc(c.root), c.quality.id);
+  if (instrument !== 'ukulele') return false;
+  return findVoicings(c, getTuning('ukulele', 'standard'), { maxFret: 3, limit: 6 }).some((v) => v.frets.every((f) => f === null || f <= 3) && v.frets.some((f) => f === 0));
+}
+
+/** A capo only helps fretted strummed instruments: guitar and ukulele. */
+export const usesCapo = (instrument: string) => instrument === 'guitar' || instrument === 'ukulele';
+
+export function bestCapo(symbols: string[], maxCapo = 7, instrument = 'guitar'): { capo: number; open: number } {
   let best = { capo: 0, open: -1 };
-  for (let capo = 0; capo <= maxCapo; capo++) {
-    const open = symbols.filter((s) => {
-      const c = parseChordSymbol(shapeUnderCapo(s, capo, 'sharps'));
-      return c && hasOpenShape(pc(c.root), c.quality.id);
-    }).length;
+  for (let capo = 0; capo <= (usesCapo(instrument) ? maxCapo : 0); capo++) {
+    const open = symbols.filter((s) => isOpenOn(shapeUnderCapo(s, capo, 'sharps'), instrument)).length;
     if (open > best.open) best = { capo, open };
   }
   return best;
 }
 
-export function arrange(sections: Array<{ name: string; chords: string[] }>, level: Level, originalCapo = 0): Arrangement {
+export function arrange(sections: Array<{ name: string; chords: string[] }>, level: Level, originalCapo = 0, instrument = 'guitar'): Arrangement {
   const notes: string[] = [];
   const simplified = sections.map((s) => ({ name: s.name, chords: s.chords.map((x) => { const c = parseChordSymbol(x); return c ? simplifyChord(c, level) : x; }) }));
   // Sounding chords: what the record plays. A sheet written for capo n lists shapes; move them up.
   const sounding = simplified.map((s) => ({ name: s.name, chords: s.chords.map((x) => (originalCapo ? shapeUnderCapo(x, -originalCapo) : x)) }));
   const distinct = [...new Set(sounding.flatMap((s) => s.chords))];
   let capo = 0;
-  if (level === 'beginner' || level === 'intermediate') {
-    const b = bestCapo(distinct, level === 'beginner' ? 7 : 5);
-    const none = bestCapo(distinct, 0).open;
+  if (!usesCapo(instrument)) capo = 0;
+  else if (level === 'beginner' || level === 'intermediate') {
+    const b = bestCapo(distinct, level === 'beginner' ? 7 : 5, instrument);
+    const none = bestCapo(distinct, 0, instrument).open;
     // Only use a capo when it really helps: more open shapes than without one.
     if (b.open > none) capo = b.capo;
   } else capo = originalCapo;
   const played = sounding.map((s) => ({ name: s.name, chords: s.chords.map((x) => shapeUnderCapo(x, capo)) }));
   const chords = [...new Set(played.flatMap((s) => s.chords))];
-  const open = chords.filter((x) => { const c = parseChordSymbol(x); return c && hasOpenShape(pc(c.root), c.quality.id); }).length;
+  const open = chords.filter((x) => isOpenOn(x, instrument)).length;
   if (capo) notes.push(`Capo on fret ${capo}; play the shapes shown and it sounds in the original key.`);
   const changed = sections.some((s, i) => s.chords.some((x, j) => parseChordSymbol(x)?.symbol !== parseChordSymbol(simplified[i].chords[j])?.symbol));
   if (changed) notes.push(level === 'beginner' ? 'Some chords are simplified to the basic major or minor chord; it still fits the song.' : 'Extended chords are played as the seventh chords they extend.');

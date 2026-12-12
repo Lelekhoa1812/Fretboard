@@ -25,6 +25,7 @@ import { ShapeProse } from './ShapeProse';
 import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
 import { TabCard, type TabInput, type TabOutput } from './TabCard';
+import { PartCard, type PartCardProps } from './PartCard';
 import { FIX_MESSAGE, REASON_LABEL, REASONS, type Reason } from '@/lib/coach/feedback';
 import { SongCard, type SongInput, type SourceCheck } from './SongCard';
 import { LevelPicker } from './LevelPicker';
@@ -33,6 +34,9 @@ import { answeredQuestion } from '@/lib/agent/ask';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
+import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { PIECES as PG_PIECES, pieceFor } from '@/lib/playground/pieces';
+import { openInPlayground } from '@/lib/playground/score';
 import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
@@ -635,14 +639,28 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
                 </li>
               ))}
             </ul>
-            <h3 className="pieces__title" id="pieces-title">Learn a piece</h3>
+            <h3 className="pieces__title" id="play-now-title">
+              {state.instrument === 'piano' ? 'Play now with falling notes' : `Play now on ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'}`}
+            </h3>
+            <ul className="pieces pieces--now" aria-labelledby="play-now-title">
+              {PG_PIECES.map((p) => (
+                <li key={p.id}>
+                  <button className="piece" onClick={() => openInPlayground(pieceFor(p.score, state.instrument))}>
+                    <span className="piece__name">{p.title}</span>
+                    <span className="piece__by">{p.by}</span>
+                    <span className="piece__style">{p.level} · opens in the Playground</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <h3 className="pieces__title" id="pieces-title">Learn a piece with the coach</h3>
             <ul className="pieces" aria-labelledby="pieces-title">
               {PIECES.map((p) => (
                 <li key={p.title}>
-                  <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level))}>
+                  <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level, state.instrument, INSTRUMENT_BY_ID.get(state.instrument)?.name))}>
                     <span className="piece__name">{p.title}</span>
                     <span className="piece__by">{p.by}</span>
-                    <span className="piece__style">{p.style}</span>
+                    <span className="piece__style">{state.instrument === 'guitar' ? p.style : `Arranged for ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'} by the coach`}</span>
                   </button>
                 </li>
               ))}
@@ -1082,6 +1100,12 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
         {typeof part.input?.tip === 'string' && <p className="changes__tip">{typeset(part.input.tip as string)}</p>}
       </>
     );
+  }
+  // Piano, bass and bowed strings: the song or piece written out as that instrument's part.
+  if ((name === 'show_song' || name === 'show_tab') && done && part.output?.applied && part.input && part.output.parts) {
+    const inp = part.input as { title: string; artist?: string; composer?: string };
+    const out = part.output as { parts: PartCardProps['parts']; instrument: string; level?: PartCardProps['level']; yourLevel?: PartCardProps['level']; notes?: string[]; fromMemory?: boolean; from?: { site: string; url: string } };
+    return <PartCard title={inp.title} by={inp.artist ?? inp.composer} instrument={out.instrument} parts={out.parts} level={out.level ?? out.yourLevel} notes={out.notes} fromMemory={out.fromMemory} source={out.from ?? null} interactive={last} />;
   }
   if (name === 'show_song' && done && part.output?.applied && part.input) {
     return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} check={(part.output.check ?? null) as SourceCheck | null} onSend={onSend} interactive={last} />;
