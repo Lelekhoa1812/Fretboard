@@ -35,7 +35,7 @@ import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
-import { PIECES as PG_PIECES, pieceFor } from '@/lib/playground/pieces';
+import { PIECES as PG_PIECES } from '@/lib/playground/pieces';
 import { openInPlayground } from '@/lib/playground/score';
 import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
@@ -645,7 +645,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <ul className="pieces pieces--now" aria-labelledby="play-now-title">
               {PG_PIECES.map((p) => (
                 <li key={p.id}>
-                  <button className="piece" onClick={() => openInPlayground(pieceFor(p.score, state.instrument))}>
+                  <button className="piece" onClick={() => openInPlayground(p.score, state.instrument)}>
                     <span className="piece__name">{p.title}</span>
                     <span className="piece__by">{p.by}</span>
                     <span className="piece__style">{p.level} · opens in the Playground</span>

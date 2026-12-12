@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultMode, keysNote, padChord, stringsPlace } from '@/lib/playground/typing';
+import { bestOctave, bestTop, defaultMode, keysNote, padChord, stringsPlace } from '@/lib/playground/typing';
 
 describe('computer keyboard play', () => {
   it('musical typing: A is C of the octave, W is C#, K is the next C', () => {
@@ -58,4 +58,24 @@ describe('starter pieces on every instrument', () => {
       expect(s.tracks[1].instrument).toBe('piano');
     });
   }
+});
+
+describe('typing reaches the piece', () => {
+  it('picks the octave whose keys cover the most notes', () => {
+    // Für Elise, right hand: E5 D#5 E5 D#5 E5 B4 D5 C5 A4 — all reach from octave 4 (C4..F5).
+    expect(bestOctave([76, 75, 76, 75, 76, 71, 74, 72, 69])).toBe(4);
+    // A bass line from C2: the keys start at C2 (octave 2 reaches C2..F3).
+    expect(bestOctave([36, 38, 40, 43, 41])).toBe(2);
+    // Nothing to fit: the middle.
+    expect(bestOctave([])).toBe(4);
+  });
+
+  it('picks the four strings that carry the most notes', () => {
+    // Guitar notes on the three lowest strings: the rows must reach down to string 0.
+    expect(bestTop([{ string: 0, fret: 3 }, { string: 1, fret: 2 }, { string: 2, fret: 0 }], 6)).toBe(3);
+    // Notes on the top strings keep the default.
+    expect(bestTop([{ string: 5, fret: 0 }, { string: 4, fret: 1 }], 6)).toBe(5);
+    // A four-string instrument has one choice.
+    expect(bestTop([{ string: 0, fret: 0 }], 4)).toBe(3);
+  });
 });

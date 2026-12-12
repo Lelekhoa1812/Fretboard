@@ -15,6 +15,8 @@ interface Props {
   labels?: Map<string, string>;
   /** Width of one pad; smaller on a card. */
   cellWidth?: number;
+  /** Height of one string's row; taller to play by touch. */
+  rowHeight?: number;
   onPress: (midi: number, string: number, fret: number) => void;
   onRelease: (midi: number, string: number, fret: number) => void;
 }
@@ -23,12 +25,12 @@ interface Props {
  * A neck to play on: every string and fret is a pad. Press to sound the note, slide along a
  * string to change it, let go to stop it. High string on top, as in tab.
  */
-export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, labels, cellWidth = 44, onPress, onRelease }: Props) {
+export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, labels, cellWidth = 44, rowHeight = 34, onPress, onRelease }: Props) {
   const t = getTuning(instrument, tuning);
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   const n = t.strings.length;
   const cellW = cellWidth;
-  const rowH = 34;
+  const rowH = rowHeight;
   const nameW = 30;
   const W = nameW + (frets + 1) * cellW;
   const H = n * rowH + 22;
@@ -106,7 +108,7 @@ export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, lab
           </g>
         ))}
         {Array.from({ length: frets + 1 }, (_, f) => (
-          <text key={f} x={nameW + f * cellW + cellW / 2} y={H - 6} textAnchor="middle" className="playneck__fret" aria-hidden>
+          <text key={f} x={nameW + f * cellW + cellW / 2} y={H - 6} textAnchor="middle" className={!fretless && [3, 5, 7, 9, 12, 15].includes(f) ? 'playneck__fret playneck__fret--dot' : 'playneck__fret'} aria-hidden>
             {f}
           </text>
         ))}

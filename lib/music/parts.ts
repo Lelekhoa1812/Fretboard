@@ -44,8 +44,9 @@ export function needsPart(id: string): boolean {
 export function fingerFor(id: string, fret: number): number {
   if (fret <= 0) return 0;
   if (id === 'cello' || id === 'bass4' || id === 'bass5') return fret <= 2 ? 1 : fret === 3 ? 2 : fret === 4 ? 3 : 4;
-  // Violin and viola: 1 a tone up, 2 low or high, 3 a fourth up, 4 a fifth up (the next open string).
-  return fret <= 2 ? 1 : fret <= 4 ? 2 : fret === 5 ? 3 : 4;
+  // Violin and viola, first position: 1 a tone up, 2 low or high, 3 a fourth up (high 3 for the
+  // sharp: G-sharp on the D string), 4 a fifth up (the next open string's note).
+  return fret <= 2 ? 1 : fret <= 4 ? 2 : fret <= 6 ? 3 : 4;
 }
 
 interface ChordSpan {

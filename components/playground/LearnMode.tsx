@@ -1,0 +1,616 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { loadVoice, voiceReady } from '@/lib/audio/synth';
+import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
+import { fingerFor } from '@/lib/music/parts';
+import { createPlayer, type Player } from '@/lib/playground/player';
+import { PIECES } from '@/lib/playground/pieces';
+import { arrangeFor } from '@/lib/playground/arrange';
+import { readMidi } from '@/lib/playground/midi';
+import { isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
+import type { LibraryPiece } from '@/lib/playground/library';
+import { whiteCount } from '@/lib/theory/piano';
+import { useWorkbench } from '../state';
+import { useShell } from '../shell';
+import { FallingNotes } from './FallingNotes';
+import { InstrumentSurface } from './InstrumentSurface';
+import { StringHighway } from './StringHighway';
+import { useInstrumentInput, type NoteEvent } from './useInstrumentInput';
+import { bestOctave, bestTop } from '@/lib/playground/typing';
+
+type Mode = 'watch' | 'along' | 'wait';
+const MINE_KEY = 'fretboard.playground.mine';
+const MAX_MINE = 12;
+/** Mutopia's instrument names, for "only pieces for my instrument". */
+const LIB_INSTRUMENT: Record<string, string> = { piano: 'Piano', guitar: 'Guitar', ukulele: 'Guitar', violin: 'Violin', viola: 'Viola', cello: 'Cello', bass4: 'Double', bass5: 'Double' };
+
+interface Mine {
+  score: Score;
+  added: number;
+}
+
+function loadMine(): Mine[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MINE_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((m) => m && isScore(m.score)) : [];
+  } catch {
+    return [];
+  }
+}
+/** Keeps the list on this device, dropping the oldest pieces when storage is full. */
+function saveMine(list: Mine[]): boolean {
+  let l = list.slice(0, MAX_MINE);
+  while (l.length) {
+    try {
+      localStorage.setItem(MINE_KEY, JSON.stringify(l));
+      return true;
+    } catch {
+      l = l.slice(0, -1);
+    }
+  }
+  return false;
+}
+const mineNotesFor = (s: Score, tracks: Set<number>) => s.notes.filter((n) => tracks.has(n.track));
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+export interface Open {
+  original: Score;
+  /** Other movements of the same piece, to switch between. */
+  movements?: Array<{ name: string; score: Score }>;
+}
+
+/**
+ * Learn a piece: pick one (starter pieces, the public-domain library, your own MIDI files, or what
+ * the coach sent), then practise it: watch it, play along in time, or have it wait for each note.
+ */
+export function LearnMode({ instrument, open, setOpen }: { instrument: string; open: Open | null; setOpen: (o: Open | null) => void }) {
+  const { toast } = useShell();
+  const [mine, setMine] = useState<Mine[]>([]);
+  useEffect(() => setMine(loadMine()), []);
+  const remember = useCallback(
+    (s: Score) => {
+      const next = [{ score: s, added: Date.now() }, ...mine.filter((m) => m.score.title !== s.title)];
+      setMine(next.slice(0, MAX_MINE));
+      if (!saveMine(next)) toast('Storage on this device is full, so this piece is open but not kept.');
+    },
+    [mine, toast],
+  );
+
+  if (open) return <Practice key={`${open.original.title}-${instrument}`} open={open} instrument={instrument} onBack={() => setOpen(null)} onMovement={(s) => setOpen({ ...open, original: s })} />;
+  return (
+    <Shelf
+      instrument={instrument}
+      mine={mine}
+      onOpen={setOpen}
+      onRemember={remember}
+      onForget={(t) => {
+        const next = mine.filter((m) => m.score.title !== t);
+        setMine(next);
+        saveMine(next);
+      }}
+    />
+  );
+}
+
+function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument: string; mine: Mine[]; onOpen: (o: Open) => void; onRemember: (s: Score) => void; onForget: (title: string) => void }) {
+  const { toast } = useShell();
+  const inst = INSTRUMENT_BY_ID.get(instrument as never)!;
+  const file = useRef<HTMLInputElement>(null);
+  const [drag, setDrag] = useState(false);
+  const addFile = async (f: File) => {
+    if (f.size > 2_000_000) return toast('That file is larger than 2 MB.');
+    const name = f.name.replace(/\.(mid|midi|json)$/i, '').replace(/[_-]+/g, ' ').trim() || 'My piece';
+    if (/\.json$/i.test(f.name)) {
+      try {
+        const data = JSON.parse(await f.text());
+        if (!isScore(data)) throw new Error('no');
+        onRemember(data);
+        onOpen({ original: data });
+      } catch {
+        toast('That file is not a Playground score.');
+      }
+      return;
+    }
+    const r = readMidi(new Uint8Array(await f.arrayBuffer()), name);
+    if ('error' in r) return toast(r.error);
+    onRemember(r.score);
+    onOpen({ original: r.score });
+    if (r.notes.length) toast(r.notes.join(' '));
+  };
+
+  // ---- The public-domain library ----
+  const [q, setQ] = useState('');
+  const [onlyMine, setOnlyMine] = useState(true);
+  const [found, setFound] = useState<{ pieces: LibraryPiece[]; more: boolean; start: number } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const search = async (start = 0) => {
+    const instrumentName = onlyMine ? LIB_INSTRUMENT[instrument] ?? '' : '';
+    if (!q.trim() && !instrumentName) return toast('Type a composer or a piece to search for.');
+    setBusy('search');
+    try {
+      const res = await fetch(`/api/library?${new URLSearchParams({ q: q.trim(), instrument: instrumentName, start: String(start) })}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'The library did not answer.');
+      setFound((f) => ({ pieces: start && f ? [...f.pieces, ...data.pieces] : data.pieces, more: data.more, start }));
+    } catch (e) {
+      toast((e as Error).message || 'The library could not be reached.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const load = async (p: LibraryPiece) => {
+    setBusy(`p${p.id}`);
+    try {
+      const res = await fetch(`/api/library?id=${p.id}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'That piece could not be loaded.');
+      const credit = /public domain/i.test(data.licence) ? `Public domain, typeset by ${data.maintainer ?? 'a volunteer'} for the Mutopia Project` : `Typeset by ${data.maintainer ?? 'a volunteer'} for the Mutopia Project, ${data.licence}`;
+      const movements: Array<{ name: string; score: Score }> = [];
+      for (const [i, f] of (data.files as Array<{ name: string; data: string }>).entries()) {
+        const title = data.files.length > 1 ? `${data.title}, movement ${i + 1}` : data.title;
+        const r = readMidi(b64(f.data), title);
+        if ('error' in r) continue;
+        movements.push({ name: data.files.length > 1 ? `Movement ${i + 1}` : f.name, score: { ...r.score, info: { composer: data.composer, credit, url: data.url } } });
+      }
+      if (!movements.length) throw new Error('That piece has no MIDI this app can read.');
+      onRemember(movements[0].score);
+      onOpen({ original: movements[0].score, movements: movements.length > 1 ? movements : undefined });
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div
+      className={`learn${drag ? ' learn--drag' : ''}`}
+      onDragOver={(e) => {
+        if ([...e.dataTransfer.types].includes('Files')) {
+          e.preventDefault();
+          setDrag(true);
+        }
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDrag(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) void addFile(f);
+      }}
+    >
+      <section className="learn__sec" aria-labelledby="learn-start">
+        <h3 id="learn-start" className="learn__h">Start here</h3>
+        <ul className="learn__list">
+          {PIECES.map((p) => (
+            <li key={p.id}>
+              <button className="learn__piece" onClick={() => onOpen({ original: p.score })}>
+                <span className="learn__name">{p.title}</span>
+                <span className="learn__by">
+                  {p.by} · {p.level}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="learn__sec" aria-labelledby="learn-mine">
+        <h3 id="learn-mine" className="learn__h">Your pieces</h3>
+        <ul className="learn__list">
+          {mine.map((m) => (
+            <li key={m.score.title} className="learn__mine">
+              <button className="learn__piece" onClick={() => onOpen({ original: m.score })}>
+                <span className="learn__name">{m.score.title}</span>
+                <span className="learn__by">{m.score.info?.composer ?? `${m.score.tracks.length} part${m.score.tracks.length === 1 ? '' : 's'}`}</span>
+              </button>
+              <button className="link learn__forget" aria-label={`Remove ${m.score.title}`} onClick={() => onForget(m.score.title)}>
+                Remove
+              </button>
+            </li>
+          ))}
+          <li>
+            <button className="learn__piece learn__piece--add" onClick={() => file.current?.click()}>
+              <span className="learn__name">Add a MIDI file</span>
+              <span className="learn__by">Or drop a .mid file here</span>
+            </button>
+            <input ref={file} type="file" accept=".mid,.midi,audio/midi,audio/x-midi,.json" hidden onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void addFile(f);
+            }} />
+          </li>
+        </ul>
+      </section>
+
+      <section className="learn__sec" aria-labelledby="learn-lib">
+        <h3 id="learn-lib" className="learn__h">Public-domain library</h3>
+        <p className="learn__note">More than 2,000 pieces from the Mutopia Project, typeset by volunteers from editions out of copyright, free to play and share.</p>
+        <form
+          className="learn__search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search(0);
+          }}
+        >
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Composer or title: Bach, Mozart, sonata, Für Elise" aria-label="Search the public-domain library" maxLength={60} />
+          {LIB_INSTRUMENT[instrument] && (
+            <label className="field--check pg__check">
+              <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} /> Only for {inst.name.toLowerCase()}
+            </label>
+          )}
+          <button className="btn btn--primary btn--sm" disabled={busy === 'search'}>
+            {busy === 'search' ? 'Searching…' : 'Search'}
+          </button>
+        </form>
+        {found && (
+          <>
+            {found.pieces.length === 0 && <p className="learn__note">Nothing found. Try a composer&apos;s name, or untick “Only for {inst.name.toLowerCase()}”.</p>}
+            <ul className="learn__results">
+              {found.pieces.map((p) => (
+                <li key={p.id} className="learn__result">
+                  <div>
+                    <span className="learn__name">{p.title}</span>
+                    <span className="learn__by">
+                      {p.composer} · {p.instrument}
+                      {p.movements ? ' · several movements' : ''}
+                    </span>
+                    <span className="learn__licence">{p.licence}</span>
+                  </div>
+                  <button className="btn btn--ghost btn--sm" disabled={busy !== null} onClick={() => void load(p)}>
+                    {busy === `p${p.id}` ? 'Loading…' : 'Learn it'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {found.more && (
+              <button className="btn btn--ghost btn--sm" disabled={busy !== null} onClick={() => void search(found.start + 10)}>
+                More results
+              </button>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Practice({ open, instrument, onBack, onMovement }: { open: Open; instrument: string; onBack: () => void; onMovement: (s: Score) => void }) {
+  const { state } = useWorkbench();
+  const inst = INSTRUMENT_BY_ID.get(instrument as never)!;
+  const keys = inst.family === 'keyboard';
+  const arranged = useMemo(() => arrangeFor(open.original, instrument), [open.original, instrument]);
+  const score = arranged.score;
+  const [mode, setMode] = useState<Mode>('watch');
+  const [practise, setPractise] = useState<Set<number>>(() => new Set(arranged.learner));
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [loop, setLoop] = useState(false);
+  const [names, setNames] = useState(false);
+  const [tally, setTally] = useState<{ hit: number; miss: number; total: number } | null>(null);
+  const [waiting, setWaiting] = useState<number[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const end = scoreEnd(score);
+  const learnerTrack = score.tracks.find((t) => practise.has(t.id)) ?? score.tracks[0];
+
+  const player = useRef<Player | null>(null);
+  if (!player.current && typeof window !== 'undefined') player.current = createPlayer(score, { onEnd: () => setPlaying(false) });
+  useEffect(() => () => player.current?.dispose(), []);
+  useEffect(() => player.current?.setScore(score), [score]);
+  useEffect(() => player.current?.setSpeed(speed), [speed]);
+  useEffect(() => player.current?.setSilent(mode === 'watch' ? new Set() : practise), [mode, practise]);
+  useEffect(() => player.current?.setLoop(loop && end > 0 ? [0, end] : null), [loop, end]);
+  const beat = useCallback(() => player.current?.beat() ?? 0, []);
+
+  // ---- Wait for me: the music stops at each of the learner's notes until they play it. ----
+  const groups = useMemo(() => {
+    const by = new Map<number, Set<number>>();
+    for (const n of score.notes) if (practise.has(n.track)) {
+      const k = Math.round(n.start * 32) / 32;
+      by.set(k, (by.get(k) ?? new Set()).add(n.midi));
+    }
+    return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([start, midis]) => ({ start, midis }));
+  }, [score.notes, practise]);
+  const wait = useRef({ idx: 0, got: new Set<number>() });
+  const hits = useRef(new Set<PNote>());
+  const waitingRef = useRef<number[] | null>(null);
+  waitingRef.current = waiting;
+  useEffect(() => {
+    if (!playing || mode !== 'wait') return;
+    let raf = 0;
+    const tick = () => {
+      const p = player.current!;
+      const g = groups[wait.current.idx];
+      if (g && p.playing() && p.beat() >= g.start - 1e-3) {
+        p.pause();
+        setWaiting([...g.midis]);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, mode, groups]);
+
+  const live = useRef({ mode, playing, groups, practise, speed, score });
+  live.current = { mode, playing, groups, practise, speed, score };
+  const onNote = useCallback((e: NoteEvent) => {
+    if (!e.on) return;
+    const { mode: m, playing: pl, groups: gs, practise: pr, speed: sp, score: s } = live.current;
+    const p = player.current!;
+    const b = p.beat();
+    if (m === 'wait' && pl) {
+      const w = wait.current;
+      const g = gs[w.idx];
+      // A note may come a little early, as long as it is one of those wanted next.
+      if (g && g.midis.has(e.midi) && b >= g.start - 0.75) {
+        w.got.add(e.midi);
+        setTally((t) => (t ? { ...t, hit: t.hit + 1 } : t));
+        if ([...g.midis].every((x) => w.got.has(x))) {
+          w.idx++;
+          w.got = new Set();
+          setWaiting(null);
+          if (!p.playing()) p.play(g.start);
+        }
+      } else setTally((t) => (t ? { ...t, miss: t.miss + 1 } : t));
+    } else if (m === 'along' && pl) {
+      // Within a sixth of a second of a note owed counts as a hit.
+      const tol = (0.17 * s.bpm * sp) / 60;
+      const n = s.notes.find((x) => pr.has(x.track) && x.midi === e.midi && !hits.current.has(x) && Math.abs(x.start - b) <= tol);
+      if (n) hits.current.add(n);
+      setTally((t) => (t ? (n ? { ...t, hit: t.hit + 1 } : { ...t, miss: t.miss + 1 }) : t));
+    }
+  }, []);
+  const input = useInstrumentInput({ instrument, tuning: learnerTrack.tuning, voice: learnerTrack.voice, surface: 'notes', colour: '#a0beff', onNote });
+
+  const play = async () => {
+    const p = player.current!;
+    if (playing) {
+      p.pause();
+      setPlaying(false);
+      setWaiting(null);
+      return;
+    }
+    const ids = [...new Set(score.tracks.map((t) => t.voice))];
+    if (!ids.every(voiceReady)) {
+      setLoading(true);
+      await Promise.all(ids.map(loadVoice));
+      setLoading(false);
+    }
+    let from = p.beat();
+    if (from >= end - 1e-3) from = 0;
+    const practising = mode !== 'watch';
+    if (from <= 1e-3) {
+      from = 0;
+      wait.current = { idx: 0, got: new Set() };
+      hits.current = new Set();
+      setTally(practising ? { hit: 0, miss: 0, total: score.notes.filter((n) => practise.has(n.track)).length } : null);
+    } else if (mode === 'wait') {
+      const i = groups.findIndex((g) => g.start >= from - 1e-3);
+      wait.current = { idx: i < 0 ? groups.length : i, got: new Set() };
+    }
+    setWaiting(null);
+    p.play(from);
+    setPlaying(true);
+  };
+  const restart = () => {
+    const p = player.current!;
+    p.pause();
+    p.play(0);
+    p.pause();
+    setPlaying(false);
+    setWaiting(null);
+    setTally(null);
+    wait.current = { idx: 0, got: new Set() };
+  };
+  useEffect(() => {
+    restart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, practise]);
+
+  // Keys and strings lit by the music: what sounds now, in its part's colour.
+  const [playLit, setPlayLit] = useState<{ keys: Map<number, string>; neck: Map<string, string> }>({ keys: new Map(), neck: new Map() });
+  useEffect(() => {
+    if (!playing) return setPlayLit({ keys: new Map(), neck: new Map() });
+    let raf = 0;
+    let last = '';
+    const tick = () => {
+      const b = beat();
+      const k = new Map<number, string>();
+      const nk = new Map<string, string>();
+      for (const n of score.notes) {
+        if (!(n.start <= b && b < n.start + n.dur - 0.03)) continue;
+        const c = trackColour(score.tracks.findIndex((t) => t.id === n.track));
+        if (keys || practise.has(n.track)) k.set(n.midi, c);
+        if (practise.has(n.track) && n.string !== undefined) nk.set(`${n.string}:${n.fret}`, c);
+      }
+      const sig = [...k.keys(), ...nk.keys()].join(',');
+      if (sig !== last) {
+        last = sig;
+        setPlayLit({ keys: k, neck: nk });
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, score, beat, keys, practise]);
+  const lit = useMemo(() => {
+    const m = new Map<number, string | true>(playLit.keys);
+    if (waiting) for (const k of waiting) m.set(k, '#7cf3c8');
+    return m;
+  }, [playLit, waiting]);
+  const neckLit = useMemo(() => {
+    const m = new Map(playLit.neck);
+    if (waiting) for (const n of score.notes) if (practise.has(n.track) && waiting.includes(n.midi) && n.string !== undefined && Math.abs(n.start - (groups[wait.current.idx]?.start ?? -1)) < 0.05) m.set(`${n.string}:${n.fret}`, '#7cf3c8');
+    return m;
+  }, [playLit, waiting, score.notes, practise, groups]);
+
+  // Typing reaches the piece: the octave of the keys, or the strings under the rows of keys.
+  const { setOctave, setTopString, stringCount } = input;
+  useEffect(() => {
+    if (keys) setOctave(bestOctave(mineNotesFor(score, practise).map((n) => n.midi)));
+    else setTopString(bestTop(mineNotesFor(score, practise).filter((n) => n.string !== undefined) as Array<{ string: number; fret: number }>, stringCount));
+  }, [score, practise, keys, stringCount, setOctave, setTopString]);
+
+  // The stage: falling notes onto the keyboard, or a highway of strings onto the fingerboard.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageW, setStageW] = useState(800);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setStageW(Math.floor(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const range = useMemo(() => rangeFor(score.notes), [score.notes]);
+  const keyW = Math.max(16, Math.min(40, Math.floor(stageW / whiteCount(range[0], range[1]))));
+  const mineNotes = useMemo(() => score.notes.filter((n) => practise.has(n.track)), [score.notes, practise]);
+  const bowed = inst.family === 'bowed';
+  const name = (m: number) => noteLabel(noteFromPc(mod12(m), state.accidentals));
+  const maxFret = Math.max(7, ...mineNotes.map((n) => n.fret ?? 0));
+
+  const hands = keys && score.tracks.length === 2 && /right/i.test(score.tracks[0].name) && /left/i.test(score.tracks[1].name);
+  const credit = open.original.info?.credit;
+
+  return (
+    <div className="study" ref={stageRef}>
+      <div className="study__head">
+        <button className="btn btn--ghost btn--sm" onClick={onBack}>
+          ← Pieces
+        </button>
+        <div className="study__title">
+          <h3>{score.title}</h3>
+          <p>
+            {open.original.info?.composer ?? (keys ? '' : `Arranged for ${inst.name.toLowerCase()}`)}
+            {credit && (
+              <>
+                {open.original.info?.composer ? ' · ' : ''}
+                {open.original.info?.url ? (
+                  <a href={open.original.info.url} target="_blank" rel="noreferrer">
+                    {credit}
+                  </a>
+                ) : (
+                  credit
+                )}
+              </>
+            )}
+          </p>
+        </div>
+        {open.movements && (
+          <label className="field field--inline">
+            <span className="field__label">Movement</span>
+            <select className="select select--sm" value={open.movements.findIndex((m) => m.score === open.original)} onChange={(e) => onMovement(open.movements![Number(e.target.value)].score)}>
+              {open.movements.map((m, i) => (
+                <option key={i} value={i}>
+                  {i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      <div className="study__bar" role="group" aria-label="Practice">
+        <button className="btn btn--primary study__play" onClick={play} disabled={loading}>
+          {loading ? 'Loading sounds…' : playing || waiting ? 'Pause' : 'Play'}
+        </button>
+        <button className="btn btn--ghost" onClick={restart} aria-label="Back to the start">
+          ⏮
+        </button>
+        <div className="seg seg--quiet" role="radiogroup" aria-label="How to practise">
+          {(
+            [
+              ['watch', 'Watch'],
+              ['along', 'Play along'],
+              ['wait', 'Wait for me'],
+            ] as const
+          ).map(([m, l]) => (
+            <button key={m} role="radio" aria-checked={mode === m} className="seg__item" onClick={() => setMode(m)}>
+              {l}
+            </button>
+          ))}
+        </div>
+        {hands && (
+          <div className="seg seg--quiet" role="radiogroup" aria-label="Which hand you play">
+            {(
+              [
+                [[0], 'Right hand'],
+                [[1], 'Left hand'],
+                [[0, 1], 'Both'],
+              ] as const
+            ).map(([ids, l]) => (
+              <button key={l} role="radio" aria-checked={practise.size === ids.length && ids.every((i) => practise.has(i))} className="seg__item" onClick={() => setPractise(new Set(ids))}>
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="field field--inline">
+          <span className="field__label">Speed</span>
+          <select className="select select--sm" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            {[0.25, 0.5, 0.75, 1].map((x) => (
+              <option key={x} value={x}>
+                {Math.round(x * 100)}%
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field--check pg__check">
+          <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
+        </label>
+        {keys && (
+          <label className="field--check pg__check">
+            <input type="checkbox" checked={names} onChange={(e) => setNames(e.target.checked)} /> Note names
+          </label>
+        )}
+      </div>
+      <p className="study__status" aria-live="polite">
+        {waiting
+          ? `Play ${waiting.map(name).join(' and ')} to go on.`
+          : tally
+            ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.`
+            : mode === 'watch'
+              ? 'Watch and listen first. Then choose Play along, or Wait for me to have the music wait for each note.'
+              : mode === 'wait'
+                ? 'Press Play: the music stops at each of your notes until you play it.'
+                : `Press Play and play your ${keys ? (hands ? 'hand' : 'part') : 'part'} in time; the app plays the rest.`}
+      </p>
+
+      <InstrumentSurface
+        input={input}
+        instrument={instrument}
+        tuning={learnerTrack.tuning}
+        surface="notes"
+        voice={learnerTrack.voice}
+        accidentals={state.accidentals}
+        lit={lit}
+        neckLit={neckLit}
+        keyRange={keys ? range : undefined}
+        keyWidth={keys ? keyW : undefined}
+        frets={keys ? undefined : Math.min(15, maxFret + 1)}
+        compact
+        stage={
+          keys ? (
+            <div className="pg__stage">
+              <FallingNotes score={score} beat={beat} lo={range[0]} hi={range[1]} keyWidth={keyW} height={stageW < 560 ? 200 : stageW < 900 ? 260 : 300} dim={mode === 'watch' ? undefined : new Set(score.tracks.map((t) => t.id).filter((id) => !practise.has(id)))} held={() => input.held.keys()} names={names ? name : undefined} />
+            </div>
+          ) : (
+            <StringHighway
+              notes={mineNotes}
+              beat={beat}
+              bpm={score.bpm * speed}
+              strings={input.tuning.strings}
+              stringNames={input.tuning.strings.map(name)}
+              label={(n) => (bowed ? String(fingerFor(instrument, n.fret ?? 0)) : String(n.fret ?? ''))}
+              held={() => input.neckLit.keys()}
+              waiting={() => waitingRef.current}
+            />
+          )
+        }
+      />
+      {!keys && <p className="study__legend">{bowed ? 'Each note shows the finger to use: 0 is the open string, 1 the first finger.' : 'Each note shows the fret to play, on its string.'} The app plays the other parts on piano.</p>}
+    </div>
+  );
+}

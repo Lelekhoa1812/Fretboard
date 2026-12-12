@@ -61,6 +61,38 @@ export function stringsPlace(code: string, stringCount: number, top: number): { 
 /** The highest string shown on the number row, by default the instrument's top string. */
 export const defaultTop = (stringCount: number) => stringCount - 1;
 
+/** The typing octave whose 18 keys reach the most of these notes (a tie goes nearest octave 4). */
+export function bestOctave(midis: number[]): number {
+  let best = 4;
+  let most = -1;
+  for (const o of [4, 3, 5, 2, 6, 1, 7]) {
+    const lo = (o + 1) * 12;
+    const n = midis.filter((m) => m >= lo && m <= lo + 17).length;
+    if (n > most) {
+      best = o;
+      most = n;
+    }
+  }
+  return best;
+}
+
+/** The number-row string that puts the most of these notes under the four rows of keys. */
+export function bestTop(places: Array<{ string: number; fret: number }>, stringCount: number): number {
+  let best = defaultTop(stringCount);
+  let most = -1;
+  for (let t = stringCount - 1; t >= Math.min(3, stringCount - 1); t--) {
+    const n = places.filter((p) => {
+      const r = t - p.string;
+      return r >= 0 && r < STRING_ROWS.length && p.fret < STRING_ROWS[r].length;
+    }).length;
+    if (n > most) {
+      best = t;
+      most = n;
+    }
+  }
+  return best;
+}
+
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 
 /**

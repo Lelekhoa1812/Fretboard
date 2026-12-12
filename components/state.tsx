@@ -83,8 +83,15 @@ export type Action =
 
 function reducer(state: WorkbenchState, action: Action): WorkbenchState {
   switch (action.type) {
-    case 'set':
+    case 'set': {
+      // An instrument the app does not have (a stale link, a model's guess) is dropped, not trusted:
+      // the top bar and every panel read its name and tunings.
+      if (action.patch.instrument !== undefined && !INSTRUMENT_BY_ID.has(action.patch.instrument)) {
+        const { instrument: _i, tuning: _t, ...rest } = action.patch;
+        return { ...state, ...rest };
+      }
       return { ...state, ...action.patch };
+    }
     case 'view':
       return { ...state, view: action.view, voicingId: null, caption: null, coachNotes: null };
     case 'root':

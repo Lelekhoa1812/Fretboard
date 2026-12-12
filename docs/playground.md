@@ -1,0 +1,102 @@
+# The Playground: what it is for and how it is built
+
+## The problem with the first version
+
+The first Playground put one score editor on screen and every feature around it at once: a title
+field, an Open menu, Save, Download and Import, a transport with Record, tempo, speed, metre, click
+and loop, three practice modes, three views (falling notes, a note grid, a text editor), a track
+list with instrument and sound per track, an instrument panel and a computer-keyboard panel.
+
+Someone who came to play an instrument met a piece of music they had not chosen (Twinkle), two
+coloured tracks, and twenty controls. Nothing said what to do first. The features were reasonable
+one by one; the screen had no first step.
+
+## Who comes here, and what they want
+
+| Job | How often | What they expect | Products that do it well |
+| --- | --- | --- | --- |
+| **Play an instrument now**: hear a violin, try a chord, noodle on a piano | Most visits | Pick an instrument, it fills the screen, it plays at the first touch or key press | GarageBand (instrument browser, then the instrument fills the screen), Chrome Music Lab, virtualpiano.net |
+| **Learn a piece**: follow notes until they can play it | Often, and every time the coach sends a piece | Pick a piece, watch it, then play it with the app waiting or keeping time | Synthesia (song list, then practise with hands, speed and wait), Yousician and Rocksmith (notes travel along a highway of strings), Simply Piano |
+| **Write or record music**: several tracks, edit notes, save | Rarely, by fewer people | A track editor, recording, a note grid, files in and out | GarageBand tracks view, Flat.io, Noteflight |
+
+The order of that table is the order of the screen. Each job gets its own tab, named in plain
+words, and each tab has one main surface:
+
+1. **Play**, open by default: a row of instruments, the chosen one large underneath. Notes or
+   chords, as GarageBand's guitar and strings offer. A short line says how to play it, and the
+   letters of the computer keys are printed on the keys. Record catches what you play so you can
+   hear it back or keep it.
+2. **Learn a piece**: a shelf of pieces for the chosen instrument (starter pieces, the
+   public-domain library, the user's own MIDI files, pieces the coach sent), then a practice
+   screen with one control bar: play, speed, Watch, Play along or Wait for me, and which part
+   the learner plays. Piano pieces fall onto a keyboard; string pieces travel along a highway
+   of strings with the fret or finger on each note, onto the fingerboard.
+3. **Write and record**: the multi-track editor, kept for those who want it, without the
+   practice controls that belong to Learn.
+
+The instrument chosen in Play is the instrument in Learn, so a violinist picks violin once. It
+starts as the instrument chosen for the rest of the app and is remembered.
+
+## Playing from the computer keyboard
+
+Keys are read by position (`KeyboardEvent.code`), so the shape is the same on any layout.
+
+- **Notes on a keyboard instrument**: musical typing (the A row white keys, the row above black
+  keys, Z and X octave, C and V velocity, Space sustain), as GarageBand and Ableton do it.
+- **Notes on a string instrument**: each row of keys is a string, the number row the highest, the
+  keys along a row are frets (or semitones above the open string on bowed strings).
+- **Chords on any instrument**: number keys 1 to 7 play the chords of a key, Shift for sevenths;
+  on guitar and ukulele as a strummed shape.
+
+The Notes or Chords switch decides the keyboard mapping, so there is one choice, not two.
+
+## Pieces from MIDI files
+
+Standard MIDI files are read in the browser by `lib/playground/midi.ts`: format 0 and 1, pulses per
+quarter note, running status, tempo and time signature, note on and off, programme changes for
+the sound, percussion channel skipped. A single piano track that spans both clefs is split into
+right and left hand at middle C. Limits: 2 MB, 20,000 notes, 32 tracks. Scores can be written back
+out as MIDI from the editor.
+
+### The public-domain library
+
+The Mutopia Project publishes more than 2,000 pieces (2,124 in December 2026) typeset from public-domain editions, each with a
+MIDI file and a stated licence (public domain, CC BY or CC BY-SA). Its search filters by
+instrument (piano, guitar, violin, viola, cello), its robots.txt allows everything, and its files
+send no CORS headers, so the app reads them through `app/api/library`:
+
+- `GET /api/library?q=&instrument=&start=` searches and returns title, composer, instrument,
+  licence and id.
+- `GET /api/library?id=931` takes only a numeric piece id, reads that piece's page on Mutopia,
+  follows its own MIDI link (or the movements in its `-mids.zip`, never the LilyPond sources
+  in `-lys.zip`), and returns the files with the maintainer and licence. No address from the
+  client is ever fetched. A suite's first movement is the file named after the suite
+  (`bwv1008.mid` is the Prelude, `bwv1008-1.mid` the Allemande), so it is put first.
+- Mutopia's search matches plain letters only ("Fur Elise" finds "Für Elise", "Für" finds
+  nothing), so accents are taken off a search before it is sent.
+
+A CC BY or CC BY-SA piece names its maintainer and licence with the piece, as the licence asks.
+
+### Arranging a piece for the instrument
+
+A piece written for the chosen instrument keeps every part, with strings and frets worked out for
+string instruments (a part that already has them, such as a coach part in drop D, keeps them and
+its tuning). A piece for another instrument gives the learner its tune (the top line, one note at
+a time) and the app plays the rest on piano. Bass takes the lowest line instead.
+
+- **Octave**: the one that fits the most notes; between octaves that fit as well, the one nearer
+  the middle of where the instrument plays easily. Guitar music sounds an octave below the page,
+  so Für Elise lands in open position (E4 down to A3) rather than at the twelfth fret.
+- **Where each note is played**: bowed strings stay in first position with open strings, each
+  note labelled with its finger (fret 6 on the D string is a high third finger). Fretted
+  instruments follow the hand: the hand covers four frets from the first finger, open strings
+  need no hand, and moving the hand or skipping strings costs more the further it goes; the
+  cheapest path through all the notes is taken (`placeLine`, a Viterbi search).
+
+## Built
+
+All three tabs are built (`components/playground/`: `Playground`, `PlayMode`, `LearnMode`,
+`Studio`, with `useInstrumentInput`, `InstrumentSurface` and `StringHighway`). When a piece is
+learned, the typing octave, or the strings under the rows of keys, move to where the piece is
+played (`bestOctave`, `bestTop`). The coach sends a piece with the instrument to learn it on;
+if the Playground has not been opened yet, the piece waits in session storage until it mounts.

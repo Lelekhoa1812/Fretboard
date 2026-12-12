@@ -76,7 +76,7 @@ describe('instrument parts', () => {
   });
 
   it('fingers: violin 1 a tone up, cello 4 a fourth up', () => {
-    expect([0, 2, 4, 5, 7].map((f) => fingerFor('violin', f))).toEqual([0, 1, 2, 3, 4]);
+    expect([0, 2, 4, 5, 6, 7].map((f) => fingerFor('violin', f))).toEqual([0, 1, 2, 3, 3, 4]);
     expect([0, 2, 3, 4, 5].map((f) => fingerFor('cello', f))).toEqual([0, 1, 2, 3, 4]);
   });
 

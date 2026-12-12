@@ -26,3 +26,19 @@ cello recordings, since the collection has no viola.
 The Playground's pieces are public domain (Beethoven's "Ode to Joy" theme and the opening of
 "Für Elise", the traditional "Twinkle, Twinkle, Little Star") or exercises, written out for the
 app; their left-hand parts are simple accompaniments.
+
+## Public-domain library
+
+"Learn a piece" searches and loads pieces from the [Mutopia Project](https://www.mutopiaproject.org),
+whose volunteers typeset music from editions that are out of copyright. Fretboard reads Mutopia's
+search pages and MIDI files on request through its own server (`app/api/library`) and keeps
+nothing beyond a short cache; it does not copy the collection.
+
+Each piece carries its own licence, chosen by the volunteer who typeset it: most are public
+domain, some are Creative Commons Attribution or Attribution-ShareAlike. The app shows every
+piece's composer, the maintainer who typeset it, its licence, and a link to its Mutopia page
+wherever the piece is open, as those licences ask.
+
+The MIDI file in `tests/fixtures/fur-elise-mutopia-931.mid` is Mutopia piece 931, Beethoven's
+"Für Elise", typeset by Stelios Samelis and placed in the public domain.
+

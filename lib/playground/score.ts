@@ -38,6 +38,8 @@ export interface Score {
   meter: [number, number];
   tracks: Track[];
   notes: PNote[];
+  /** Where the piece came from, shown with it: composer, and the credit its licence asks for. */
+  info?: { composer?: string; credit?: string; url?: string };
 }
 
 /** Track colours on the stage: the first two read as right and left hand, like a lesson video. */
@@ -263,14 +265,32 @@ export const CURRENT_KEY = 'fretboard.playground.current';
 /** Fired to show a score in the Playground from anywhere in the app (a coach card, a piece button). */
 export const OPEN_EVENT = 'fretboard:playground-open';
 
-/** Put a score in the Playground and switch to it. */
-export function openInPlayground(score: Score) {
+/** A piece handed to the Playground before it was on screen, read once when it opens. */
+export const INCOMING_KEY = 'fretboard.playground.incoming';
+
+/** A piece sent to the Playground, and the instrument to learn it on (else the piece's own). */
+export interface Incoming {
+  score: Score;
+  instrument?: string;
+}
+
+/** Put a piece in the Playground to learn, and switch to it. */
+export function openInPlayground(score: Score, instrument?: string) {
+  const detail: Incoming = { score, instrument };
   try {
-    localStorage.setItem(CURRENT_KEY, JSON.stringify(score));
+    sessionStorage.setItem(INCOMING_KEY, JSON.stringify(detail));
   } catch {
     /* storage full: the event still carries it */
   }
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: score }));
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail }));
+}
+
+/** Reads what was sent: the current shape, or a bare score from before it carried an instrument. */
+export function readIncoming(x: unknown): Incoming | null {
+  if (isScore(x)) return { score: x };
+  const o = x as Partial<Incoming> | null;
+  if (o && isScore(o.score)) return { score: o.score, instrument: typeof o.instrument === 'string' ? o.instrument : undefined };
+  return null;
 }
 
 /** The keys a score needs, padded to whole octaves, never fewer than three. */

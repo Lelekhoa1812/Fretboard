@@ -1,6 +1,6 @@
 import { readNoteText, type Score } from './score';
-import { INSTRUMENT_BY_ID, getTuning } from '../theory/instruments';
-import { partRange } from '../music/parts';
+import { INSTRUMENT_BY_ID } from '../theory/instruments';
+import { arrangeFor } from './arrange';
 
 /**
  * Starter pieces for the Playground and the falling-notes lessons. All are public domain
@@ -116,49 +116,9 @@ export const PIECES: Piece[] = DEFS.map((d) => {
   };
 });
 
-/**
- * A piano piece for another instrument: on strings the right-hand tune (bass: the left-hand line)
- * moves by whole octaves into the instrument's first-position range and gets a string and fret
- * for every note; the other hand stays on piano for the app to play underneath.
- */
+/** A starter piece for another instrument: see arrangeFor. */
 export function pieceFor(score: Score, instrument: string): Score {
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
-  if (!inst || inst.family === 'keyboard') return structuredClone(score);
-  const bass = instrument === 'bass4' || instrument === 'bass5';
-  const lineTrack = bass ? 1 : 0;
-  const line = score.notes.filter((n) => n.track === lineTrack);
-  const [lo, hi] = partRange(instrument);
-  let shift = 0;
-  let best = -1;
-  for (const k of [0, -12, 12, -24, 24, -36]) {
-    const fit = line.filter((n) => n.midi + k >= lo && n.midi + k <= hi).length;
-    if (fit > best) {
-      best = fit;
-      shift = k;
-    }
-  }
-  const t = getTuning(instrument, inst.tunings[0].id);
-  const maxFret = bass ? 12 : 7;
-  const placed = line.map((n) => {
-    let m = n.midi + shift;
-    while (m < lo) m += 12;
-    while (m > hi) m -= 12;
-    let pos: { string: number; fret: number } | null = null;
-    t.strings.forEach((open, s) => {
-      const f = m - open;
-      if (f >= 0 && f <= maxFret && (!pos || f < pos.fret)) pos = { string: s, fret: f };
-    });
-    return { ...n, midi: m, track: 0, ...(pos ? pos : {}) };
-  });
-  const others = score.notes.filter((n) => n.track !== lineTrack).map((n) => ({ ...n, track: 1 }));
-  return {
-    title: `${score.title} (${inst.name.toLowerCase()})`,
-    bpm: score.bpm,
-    meter: score.meter,
-    tracks: [
-      { id: 0, name: inst.name, voice: inst.voice, instrument: inst.id, tuning: inst.tunings[0].id },
-      { id: 1, name: 'Piano (the app plays)', voice: 'piano', instrument: 'piano', tuning: 'standard' },
-    ],
-    notes: [...placed, ...others],
-  };
+  const s = arrangeFor(score, instrument).score;
+  return inst && inst.family !== 'keyboard' ? { ...s, title: `${score.title} (${inst.name.toLowerCase()})` } : s;
 }
