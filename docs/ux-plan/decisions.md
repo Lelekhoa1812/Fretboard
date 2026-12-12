@@ -5,3 +5,7 @@
 - 2026-12-12: The learning path's Teach me sends at once; the plan request on Practice still fills the box, because the learner finishes that sentence.
 - 2026-12-12: Starter pieces keep one definition and take a second title for instruments that are not keyboards (for example "C major scale" on guitar).
 - 2026-12-12: The tuner's reference notes (CAP-10), check scoping (CAP-08) and the Learn bar regrouping (CAP-09) wait for a later round; this round fixes what blocks a first success.
+- 2026-12-12: Round 4. The tuner's reference notes and check scoping are built this round. The Learn bar regrouping (S-ctrl-1) stays in draft: at both sizes the bar already reads Play, the practice mode, then speed and loop, and on a phone it wraps in that order; revisit if a part picker crowds it.
+- 2026-12-12: Round 4. A starter exercise may carry a one-line version for string instruments that play one note at a time (not bass, which plays the roots, and not keyboards). The four-chord exercise becomes broken chords there, because holding the top note taught no chords at all.
+- 2026-12-12: Round 4. A check is scoped by fields the coach fills on the lesson step (check_scope: strings and highest fret), not by reading the step's words.
+

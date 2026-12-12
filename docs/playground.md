@@ -172,3 +172,25 @@ are in `docs/ux-plan/`. What it changed:
   keyboard (`pieceOn`), and a new Write and record project starts on a track for your instrument.
 - **A regression fixed.** The Copy, Try again, Helpful and Not right actions under each answer
   had taken the red outline meant for a cut-off answer.
+
+## The fourth round: practice that fits the instrument
+
+A fourth walkthrough (December 2026) went through the parts the third round had not judged
+closely, as a new visitor who plays violin and then guitar: Listen, Practice, Write and record and
+the lesson checks. The plan is in `docs/ux-plan/` (CAP-11 to CAP-13). What it changed:
+
+- **Phone screens stay put.** The practice week row's hidden screen-reader labels were positioned
+  against the page rather than the panel that scrolls, so on a phone the whole page scrolled past
+  the app and hid the Practice title. The side panels, the coach's conversation, the tab staff and
+  the note grid are now positioned scroll boxes.
+- **Four chords that are chords.** Arranged for violin, viola, cello, guitar or ukulele, the
+  four-chord exercise used to ask for its top note held five times. These instruments now get
+  "Broken chords: C, G, Am, F", each chord's notes one after another over the roots the app plays
+  (`PieceDef.line`, chosen by `pieceOn`); bass keeps the roots, piano both hands.
+- **Tune by ear.** The tuner lists the open strings low to high; tapping one plays its note on the
+  instrument's sound for three seconds, and the detector ignores the app's own reference note.
+  With the microphone on, the string nearest the note heard is marked.
+- **Checks that match the step.** A lesson step can name the strings and the highest fret it
+  teaches (`check_scope`), and its check asks only about those.
+- **Wording.** Bowed strings say "position" in the touch hint, the note grid says "Tap" on a touch
+  screen, and a one-minute day reads "1 minute".

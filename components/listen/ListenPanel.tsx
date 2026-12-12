@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
-import { getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { midiToHz, noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
 import { logEvent, markActive } from '@/lib/progress/store';
 import { IconMic, IconStop } from '../icons';
@@ -36,6 +37,12 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   const [heard, setHeard] = useState<Heard | null>(null);
   const [history, setHistory] = useState<string[]>([]);
   const [level, setLevel] = useState(0);
+  // A reference note playing from a tapped string; the detector ignores the room while it sounds.
+  const [sounding, setSounding] = useState<number | null>(null);
+  const refNote = useRef<{ cancel: () => void } | null>(null);
+  const refTimer = useRef(0);
+  const refUntil = useRef(0);
+  const refSeq = useRef(0); // the latest tap: a note still loading for an earlier tap is dropped
 
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -61,6 +68,13 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   }, []);
 
   useEffect(() => stop, [stop]);
+  useEffect(
+    () => () => {
+      refNote.current?.cancel();
+      clearTimeout(refTimer.current);
+    },
+    [],
+  );
 
   const start = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -106,6 +120,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
       if (rms > 0.02) markActive(); // playing counts as practice
 
       if (modeRef.current === 'tuner') {
+        if (performance.now() < refUntil.current) return; // the app's own reference note, not the string
         const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate, { minHz: minHzRef.current });
         // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
         const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
@@ -156,6 +171,29 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   }, [heard, onHeard]);
 
   const tuning = getTuning(state.instrument, state.tuning);
+  const inst = INSTRUMENT_BY_ID.get(state.instrument as never);
+  const strung = !!inst && inst.family !== 'keyboard';
+  const REF_SECONDS = 3;
+  const playRef = (i: number) => {
+    const seq = ++refSeq.current;
+    refNote.current?.cancel();
+    clearTimeout(refTimer.current);
+    if (sounding === i) {
+      setSounding(null);
+      refUntil.current = 0;
+      return;
+    }
+    setSounding(i);
+    const voice = inst?.voice ?? 'pluck';
+    const go = () => {
+      if (seq !== refSeq.current) return;
+      refNote.current = playNote(tuning.strings[i], { voice, duration: REF_SECONDS });
+      refUntil.current = performance.now() + REF_SECONDS * 1000 + 300;
+      refTimer.current = window.setTimeout(() => setSounding(null), REF_SECONDS * 1000);
+    };
+    if (voiceReady(voice)) go();
+    else void loadVoice(voice).then(go);
+  };
   const target = pitch ? tuning.strings.reduce((best, s) => (Math.abs(s - (pitch.midi + pitch.cents / 100)) < Math.abs(best - (pitch.midi + pitch.cents / 100)) ? s : best), tuning.strings[0]) : null;
 
   return (
@@ -171,11 +209,23 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
         </div>
       </div>
 
+      {mode === 'tuner' && strung && (
+        <RefStrings
+          strings={tuning.strings}
+          sounding={sounding}
+          target={mic === 'on' ? target : null}
+          inTune={mic === 'on' && !!pitch && target === pitch.midi && Math.abs(pitch.cents) <= 5}
+          onPlay={playRef}
+        />
+      )}
+
       {mic !== 'on' ? (
         <div className="listen__start">
           <p className="listen__intro">
             {mode === 'tuner'
-              ? `Play one string at a time. The tuner shows the nearest note and how far off it is, against ${tuning.name} tuning.`
+              ? strung
+                ? `Tap a string to hear its note and tune to it by ear, or use the microphone to see how far off each string is, against ${tuning.name} tuning.`
+                : 'Play one note at a time. The tuner shows the nearest note and how far off it is.'
               : 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.'}{' '}
             Audio stays on this device.
           </p>
@@ -233,6 +283,51 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
         </div>
       )}
     </section>
+  );
+}
+
+/** The open strings, low to high as players tune them: tap one to hear its note. */
+function RefStrings({
+  strings,
+  sounding,
+  target,
+  inTune,
+  onPlay,
+}: {
+  strings: number[];
+  sounding: number | null;
+  target: number | null;
+  inTune: boolean;
+  onPlay: (i: number) => void;
+}) {
+  const { state } = useWorkbench();
+  return (
+    <div className="tstrings" role="group" aria-label="Reference notes for each open string" style={{ '--strings': strings.length } as React.CSSProperties}>
+      {strings.map((m, i) => {
+        const name = noteLabel(noteFromPc(m % 12, state.accidentals));
+        const octave = Math.floor(m / 12) - 1;
+        const num = strings.length - i;
+        const heard = target === m;
+        return (
+          <button
+            key={i}
+            className={`tstring${heard ? ' tstring--heard' : ''}${heard && inTune ? ' tstring--ok' : ''}`}
+            aria-pressed={sounding === i}
+            aria-label={`Play ${name}${octave}, string ${num}${heard ? (inTune ? ', heard in tune' : ', the string being heard') : ''}`}
+            onClick={() => onPlay(i)}
+          >
+            <span className="tstring__note">
+              {name}
+              <sub>{octave}</sub>
+            </span>
+            <span className="tstring__num" aria-hidden>
+              <span className="tstring__word">String </span>
+              {num}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

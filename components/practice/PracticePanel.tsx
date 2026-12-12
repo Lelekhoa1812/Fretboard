@@ -151,6 +151,12 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
   );
 }
 
+/** "1 minute", "12 minutes": a day that counts as practised shows at least a minute. */
+export function minutesLabel(min: number): string {
+  const m = Math.max(1, Math.round(min));
+  return `${m} minute${m === 1 ? '' : 's'}`;
+}
+
 function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string, number> }) {
   const cells = Array.from({ length: 14 }, (_, i) => {
     const d = new Date();
@@ -167,7 +173,7 @@ function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string,
           title={`${c.d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}: ${Math.round(c.min)} min`}
         >
           <span className="sr-only">
-            {c.d.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}: {c.active ? `${Math.round(c.min)} minutes` : 'no practice'}
+            {c.d.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}: {c.active ? minutesLabel(c.min) : 'no practice'}
           </span>
           <span aria-hidden className="day__dow">{c.d.toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>
         </li>

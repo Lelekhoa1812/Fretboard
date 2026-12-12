@@ -787,7 +787,7 @@ export function buildTools(initial: Workspace) {
           .array(
             z.object({
               title: z.string().max(60),
-              text: z.string().max(500).describe('What to do or understand in this step, in plain words for the level. Fingerings only as a tool returned them.'),
+              text: z.string().max(500).describe('What to do or understand in this step, in plain words for the level. Fingerings only as a tool returned them. Fretting fingers are 1 (index) to 4 (little); a fret number is not a finger.'),
               show: z
                 .object({
                   chord: z.string().max(24).optional(),
@@ -801,6 +801,13 @@ export function buildTools(initial: Workspace) {
               chords: z.array(z.string().min(1).max(24)).max(8).optional().describe('Chords to play the groove on, or a progression to load'),
               bpm: z.number().int().min(40).max(220).optional(),
               check: z.enum(quizTopicIds).optional().describe('An app-graded quiz topic to check this step'),
+              check_scope: z
+                .object({
+                  strings: z.array(z.number().int().min(1).max(7)).max(7).optional().describe('String numbers as players count them, 1 = the highest-sounding string'),
+                  up_to_fret: z.number().int().min(1).max(12).optional().describe('The highest fret the step covers'),
+                })
+                .optional()
+                .describe('For a neck check (neck_notes, find_on_string), the part of the neck the step teaches, so the check asks only about it (for example the low E and A strings up to fret 5: strings [6, 5], up_to_fret 5). Leave it out when the step covers the whole neck.'),
             }),
           )
           .min(2)

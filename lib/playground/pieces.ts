@@ -17,6 +17,11 @@ interface PieceDef {
   parts: { name: string; text: string }[];
   /** The title off a keyboard, where only the tune is played (no "hands together" on a guitar). */
   oneHand?: string;
+  /**
+   * The exercise for string instruments that play one note at a time (not bass, which takes the
+   * roots, and not keyboards): used when the top note of the right hand's chords would teach nothing.
+   */
+  line?: { title: string; text: string };
 }
 
 const DEFS: PieceDef[] = [
@@ -87,6 +92,8 @@ const DEFS: PieceDef[] = [
       { name: 'Right hand', text: 'C4+E4+G4:4 | B3+D4+G4 | C4+E4+A4 | C4+F4+A4 | C4+E4+G4:4' },
       { name: 'Left hand', text: 'C3:4 | G2 | A2 | F2 | C3' },
     ],
+    // The same chords one note at a time, up and back: each bar is the chord's notes.
+    line: { title: 'Broken chords: C, G, Am, F', text: 'C4 E4 G4 E4 | B3 D4 G4 D4 | C4 E4 A4 E4 | C4 F4 A4 F4 | C4 E4 G4:2' },
   },
 ];
 
@@ -97,36 +104,44 @@ export interface Piece {
   level: string;
   score: Score;
   oneHand?: string;
+  /** The one-line version for string instruments other than bass, as a score: see PieceDef.line. */
+  line?: { title: string; score: Score };
 }
 
 /** A starter piece as the given instrument shows it: its title, and the score under that title. */
 export function pieceOn(p: Piece, instrument: string): { title: string; score: Score } {
   const keyboard = INSTRUMENT_BY_ID.get(instrument as never)?.family === 'keyboard';
-  const title = !keyboard && p.oneHand ? p.oneHand : p.title;
+  if (keyboard) return { title: p.title, score: p.score };
+  if (p.line && !/^bass/.test(instrument)) return p.line;
+  const title = p.oneHand ?? p.title;
   return { title, score: title === p.score.title ? p.score : { ...p.score, title } };
 }
 
-export const PIECES: Piece[] = DEFS.map((d) => {
-  const notes = d.parts.flatMap((p, track) => {
+function scoreOf(d: PieceDef, title: string, parts: PieceDef['parts']): Score {
+  const notes = parts.flatMap((p, track) => {
     const r = readNoteText(p.text, track);
     if ('error' in r) throw new Error(`${d.id} ${p.name}: ${r.error}`);
     return r.notes;
   });
   return {
-    id: d.id,
-    title: d.title,
-    by: d.by,
-    level: d.level,
-    ...(d.oneHand ? { oneHand: d.oneHand } : {}),
-    score: {
-      title: d.title,
-      bpm: d.bpm,
-      meter: d.meter,
-      tracks: d.parts.map((p, id) => ({ id, name: p.name, voice: 'piano', instrument: 'piano', tuning: 'standard' })),
-      notes,
-    },
+    title,
+    bpm: d.bpm,
+    meter: d.meter,
+    tracks: parts.map((p, id) => ({ id, name: p.name, voice: 'piano', instrument: 'piano', tuning: 'standard' })),
+    notes,
   };
-});
+}
+
+export const PIECES: Piece[] = DEFS.map((d) => ({
+  id: d.id,
+  title: d.title,
+  by: d.by,
+  level: d.level,
+  ...(d.oneHand ? { oneHand: d.oneHand } : {}),
+  // The line is the tune; the left hand stays for the app to play under it.
+  ...(d.line ? { line: { title: d.line.title, score: scoreOf(d, d.line.title, [{ name: 'Tune', text: d.line.text }, ...d.parts.slice(1)]) } } : {}),
+  score: scoreOf(d, d.title, d.parts),
+}));
 
 /** A starter piece for another instrument: see arrangeFor. */
 export function pieceFor(score: Score, instrument: string): Score {

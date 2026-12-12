@@ -33,3 +33,16 @@ The system shall group the Learn controls so the first look lands on Play and th
 
 ### CAP-10: Tune without a microphone
 The system shall play each open string's reference note on the tuner, so a learner without a microphone can tune by ear.
+
+### CAP-11: Phone screens stay inside the app
+The system shall keep every phone screen's content inside its own scrolling panel, so the page never scrolls past the app and the top bar and title stay in place.
+
+### CAP-12: Starter exercises suit the instrument
+The system shall give each starter exercise a part the instrument can play: on a one-line string instrument (violin, viola, cello, guitar and ukulele in Learn a piece) the four-chord exercise is played as broken chords, the chord's notes one after another, not as the top note held.
+
+### CAP-13: Words fit the instrument and the device
+The system shall:
+- say "position", not "fret", for bowed strings in touch hints;
+- say "Tap" rather than "Click" on a touch screen;
+- write "1 minute", not "1 minutes".
+

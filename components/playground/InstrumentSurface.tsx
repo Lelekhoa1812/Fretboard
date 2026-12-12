@@ -142,7 +142,7 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
         ? null
         : fine
           ? null
-          : 'Press a string at a fret; slide along it to change the note.';
+          : `Press a string at a ${inst?.family === 'bowed' ? 'position' : 'fret'}; slide along it to change the note.`;
 
   // How to play from the computer keyboard: one line above the instrument, or folded away below
   // it when a stage (falling notes, a highway) needs the room.

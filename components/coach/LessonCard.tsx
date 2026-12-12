@@ -30,6 +30,8 @@ interface Step {
   chords?: string[];
   bpm?: number;
   check?: QuizTopic;
+  /** The part of the neck a neck check asks about: string numbers (1 = highest) and the highest fret. */
+  check_scope?: { strings?: number[]; up_to_fret?: number };
 }
 
 export interface Lesson {
@@ -69,7 +71,16 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   const quiz = useMemo(
     () =>
       step?.check
-        ? generateQuiz({ topic: step.check, count: 4, level: quizLevelFor(level), instrument: state.instrument, tuning: state.tuning, accidentals: state.accidentals })
+        ? generateQuiz({
+            topic: step.check,
+            count: 4,
+            level: quizLevelFor(level),
+            instrument: state.instrument,
+            tuning: state.tuning,
+            accidentals: state.accidentals,
+            strings: step.check_scope?.strings,
+            maxFret: step.check_scope?.up_to_fret,
+          })
         : null,
     // A new quiz per step; changing instrument mid-step should not reshuffle answers.
     // eslint-disable-next-line react-hooks/exhaustive-deps

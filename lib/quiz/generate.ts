@@ -54,6 +54,10 @@ export interface QuizOptions {
   accidentals?: AccidentalPreference;
   /** Anchor chord, scale and key questions on this pitch class. */
   rootPc?: number;
+  /** Ask neck questions only on these strings, numbered as players count them (1 = the highest). */
+  strings?: number[];
+  /** Ask neck questions no higher than this fret. */
+  maxFret?: number;
   rng?: () => number;
 }
 
@@ -145,11 +149,16 @@ export function generateQuiz(opts: QuizOptions): Quiz {
   const rootPc = () => (opts.rootPc != null ? mod12(opts.rootPc) : pick(rng, cfg.naturalOnly ? NATURAL_PCS : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
   const label = (pcv: number) => noteLabel(noteFromPc(pcv, pref));
   const stringName = (i: number) => `string ${tuning.strings.length - i} (${label(mod12(tuning.strings[i]))})`;
+  // The strings and frets a lesson step teaches, when it names them; otherwise the whole neck for the level.
+  const N = tuning.strings.length;
+  const allowed = (opts.strings ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= N).map((n) => N - n);
+  const pickString = () => (allowed.length ? pick(rng, allowed) : Math.floor(rng() * N));
+  const topFret = opts.maxFret != null && opts.maxFret >= 1 ? Math.min(cfg.maxFret, Math.floor(opts.maxFret)) : cfg.maxFret;
 
   const build: Record<Kind, () => Omit<QuizItem, 'id' | 'kind'>> = {
     neck_notes() {
-      const s = Math.floor(rng() * tuning.strings.length);
-      const fret = 1 + Math.floor(rng() * cfg.maxFret);
+      const s = pickString();
+      const fret = 1 + Math.floor(rng() * topFret);
       const ans = mod12(tuning.strings[s] + fret);
       const answer = label(ans);
       return {
@@ -163,9 +172,11 @@ export function generateQuiz(opts: QuizOptions): Quiz {
     },
 
     find_on_string() {
-      const s = Math.floor(rng() * tuning.strings.length);
-      const target = rootPc();
+      const s = pickString();
       const open = mod12(tuning.strings[s]);
+      // Within a step's frets, the note is chosen from those frets; otherwise any note, at its lowest fret.
+      const scoped = opts.maxFret != null && opts.maxFret >= 1 && opts.maxFret < 11;
+      const target = scoped ? mod12(open + Math.floor(rng() * (topFret + 1))) : rootPc();
       const fret = mod12(target - open);
       const answer = String(fret);
       const wrong = [fret + 1, fret - 1, fret + 2, fret - 2, fret + 5, fret + 7].map((f) => mod12(f)).map(String);

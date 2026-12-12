@@ -308,6 +308,8 @@ button:disabled {
 }
 
 .app__panel {
+  /* Positioned, so visually hidden labels inside it scroll with it instead of stretching the page. */
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1405,6 +1407,7 @@ button:disabled {
 /* ---------- coach ---------- */
 
 .coach__log {
+  position: relative; /* hidden labels scroll with the conversation */
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1861,6 +1864,88 @@ button:disabled {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--s-4);
+}
+
+/* Reference notes: one button per open string, low to high, as players tune. */
+.tstrings {
+  display: grid;
+  grid-template-columns: repeat(var(--strings, 4), minmax(0, 1fr));
+  gap: var(--s-2);
+  padding: 0 var(--s-4) var(--s-4);
+}
+
+/* Six strings at 320 px: the number alone under each note. */
+@media (max-width: 359px) {
+  .tstrings {
+    gap: 6px;
+  }
+
+  .tstring__word {
+    display: none;
+  }
+}
+
+.tstring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 64px;
+  padding: var(--s-2) 2px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.tstring:hover {
+  border-color: var(--ink-2);
+}
+
+.tstring:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tstring:active {
+  background: var(--sunk);
+}
+
+.tstring[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.tstring--heard {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tstring--ok {
+  border-color: var(--ok);
+  box-shadow: inset 0 0 0 1px var(--ok);
+}
+
+.tstring__note {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.tstring__note sub {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  vertical-align: baseline;
+  margin-left: 1px;
+}
+
+.tstring__num {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
 }
 
 .listen__intro {
@@ -3906,6 +3991,7 @@ tspan.acc {
 }
 
 .tabc__staff {
+  position: relative;
   display: grid;
   gap: var(--s-2);
   min-width: 0;
@@ -4781,6 +4867,7 @@ tspan.acc {
 
 /* Note grid */
 .roll-wrap {
+  position: relative;
   overflow: auto;
   max-height: 420px;
   border: 1px solid var(--rule);

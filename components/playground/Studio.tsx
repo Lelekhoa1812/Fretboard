@@ -29,7 +29,7 @@ import { whiteCount } from '@/lib/theory/piano';
 import { useWorkbench } from '../state';
 import { useShell } from '../shell';
 import { FallingNotes } from './FallingNotes';
-import { InstrumentSurface, SoundSelect } from './InstrumentSurface';
+import { InstrumentSurface, SoundSelect, useFinePointer } from './InstrumentSurface';
 import { PianoRoll } from './PianoRoll';
 import { useInstrumentInput, type NoteEvent, type Surface } from './useInstrumentInput';
 
@@ -84,6 +84,7 @@ function download(data: BlobPart, type: string, name: string) {
 export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: number } | null; onTaken: () => void }) {
   const { state } = useWorkbench();
   const { toast } = useShell();
+  const fine = useFinePointer();
   const [score, setScoreState] = useState<Score>(() => emptyScore());
   const [ready, setReady] = useState(false);
   const [trackId, setTrackId] = useState(0);
@@ -492,7 +493,9 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
                   </button>
                 ))}
               </div>
-              <span className="pg__gridhint">Click the grid to add a note on {track.name}; click a note to remove it.</span>
+              <span className="pg__gridhint">
+                {fine ? 'Click' : 'Tap'} the grid to add a note on {track.name}; {fine ? 'click' : 'tap'} a note to remove it.
+              </span>
             </div>
             <PianoRoll
               score={score}
