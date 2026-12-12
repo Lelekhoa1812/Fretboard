@@ -16,3 +16,8 @@ Depends on: none
 Status: built
 Verify: on bass, ask the coach to teach a song (for example Let It Be). show_song returns bassPositions for the song's chords and each level's opening notes with string and fret from the card itself, a root at the same pitch prefers the open string (Am: root A on the A string, open), and the answer names no guitar string such as "6th string" (tests/instrument-songs.test.ts and tests/instrument-fit.test.ts).
 Depends on: none
+
+## Story S-coach-11: A piano song names the chord shapes its card plays
+Status: built
+Verify: on piano, ask "Teach me Let It Be by the Beatles on piano, I am a beginner": the coach names C4 E4 G4 in root position (1 3 5), B3 D4 G4 in first inversion (1 2 5), C4 E4 A4 in first inversion (1 2 5) and C4 F4 A4 in second inversion (1 3 5) over C3, G2, A2 and F2, matching the card, and never calls them all root position (tests/instrument-songs.test.ts).
+Depends on: none

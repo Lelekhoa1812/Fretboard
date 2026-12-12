@@ -128,3 +128,13 @@ describe('ukulele songs use ukulele shapes and the key they really sound in', ()
     expect(gc.moves.join(' ')).toMatch(/ring finger: string 2 fret 3 → string 1 fret 3/);
   });
 });
+
+describe('a piano part names the chord shapes the card plays', () => {
+  it('gives each right-hand chord its inversion and fingers over the left-hand root', async () => {
+    const { chordPart, partFacts } = await import('@/lib/music/parts');
+    const s = chordPart(['C', 'G', 'Am', 'F'].map((chord) => ({ chord, beats: 4 })), 'piano', 'beginner', { title: 't', bpm: 70, meter: [4, 4] });
+    expect(partFacts(s, 'piano').opening).toBe(
+      'right-hand chords in order: C4 E4 G4 (root position, fingers 1 3 5) over C3 in the left hand; B3 D4 G4 (first inversion, fingers 1 2 5) over G2 in the left hand; C4 E4 A4 (first inversion, fingers 1 2 5) over A2 in the left hand; C4 F4 A4 (second inversion, fingers 1 3 5) over F2 in the left hand',
+    );
+  });
+});

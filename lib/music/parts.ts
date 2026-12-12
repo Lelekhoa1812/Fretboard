@@ -392,5 +392,33 @@ export function partFacts(s: Score, instrument: string): { tracks: string[]; ran
         : undefined,
     };
   }
+  if (instrument === 'piano') return { tracks, range, opening: pianoOpening(s, name) };
   return { tracks, range };
+}
+
+/**
+ * The right hand's first chords as the card plays them, each with its keys, its inversion over the left hand's
+ * root and the usual fingers (1 3 5 for root position and second inversion, 1 2 5 for first inversion), and the
+ * left hand's note under it: what the coach names, so it never calls a voice-led inversion "root position".
+ */
+function pianoOpening(s: Score, name: (m: number) => string): string | undefined {
+  const starts = [...new Set(s.notes.filter((n) => n.track === 0).map((n) => n.start))].sort((a, b) => a - b);
+  const out: string[] = [];
+  let prev = '';
+  for (const at of starts) {
+    const rh = s.notes.filter((n) => n.track === 0 && n.start === at).map((n) => n.midi).sort((a, b) => a - b);
+    const lh = s.notes.filter((n) => n.track === 1 && n.start === at).map((n) => n.midi).sort((a, b) => a - b)[0];
+    if (rh.length < 3) continue;
+    const keys = rh.map(name).join(' ');
+    if (keys === prev) continue;
+    prev = keys;
+    const pcs = new Set(rh.map(mod12));
+    const root = lh !== undefined && pcs.has(mod12(lh)) ? mod12(lh) : null;
+    const gap = mod12(rh[0] - (root ?? rh[0]));
+    const shape = root === null ? '' : gap === 0 ? 'root position' : gap === 3 || gap === 4 ? 'first inversion' : gap >= 5 && gap <= 8 ? 'second inversion' : '';
+    const fingers = rh.length === 3 ? (rh[2] - rh[1] >= 5 ? '1 2 5' : '1 3 5') : null;
+    out.push(`${keys}${shape ? ` (${shape}${fingers ? `, fingers ${fingers}` : ''})` : fingers ? ` (fingers ${fingers})` : ''}${lh !== undefined ? ` over ${name(lh)} in the left hand` : ''}`);
+    if (out.length >= 6) break;
+  }
+  return out.length ? `right-hand chords in order: ${out.join('; ')}` : undefined;
 }
