@@ -38,6 +38,13 @@ describe('songs and pieces follow the instrument', () => {
     });
   }
 
+  it('a bass part names each chord\'s root and fifth on the bass\'s own strings', async () => {
+    const r = await exec(buildTools(wsFor('bass4')).show_song, SONG);
+    expect(r.bassPositions).toContain('F: root F on the E string, fret 1; fifth C on the A string, fret 3');
+    expect(r.bassPositions.join(' ')).not.toMatch(/B string|6th|fifth string/);
+    expect((await exec(buildTools(wsFor('piano')).show_song, SONG)).bassPositions).toBeUndefined();
+  });
+
   it('show_tab on piano turns a public-domain melody into two hands', async () => {
     const r = await exec(buildTools(wsFor('piano')).show_tab, {
       title: 'Ode to Joy', composer: 'Beethoven', kind: 'chord-melody', source: 'public-domain', composerDied: 1827, level: 'beginner', bpm: 96,

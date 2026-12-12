@@ -21,7 +21,8 @@ export function rootAndFifth(chord: Chord, strings: number[], maxFret = 7): { ro
   strings.forEach((open, i) => {
     for (let fret = 0; fret <= maxFret; fret++) {
       const midi = open + fret;
-      if (midi % 12 === rootPc && (!root || midi < root.midi)) root = { i, fret, midi };
+      // The lowest root; at the same pitch an open string (or the lower fret) is easier to find and to read.
+      if (midi % 12 === rootPc && (!root || midi < root.midi || (midi === root.midi && fret < root.fret))) root = { i, fret, midi };
     }
   });
   if (!root) return null;

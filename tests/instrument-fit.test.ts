@@ -186,6 +186,8 @@ describe('bass root and fifth', () => {
     expect(describeRootFifth(parseChordSymbol('C')!, bass4)).toBe('C: root C on the A string, fret 3; fifth G on the D string, fret 5');
     expect(describeRootFifth(parseChordSymbol('E')!, bass4)).toBe('E: root E on the E string, open; fifth B on the A string, fret 2');
     expect(describeRootFifth(parseChordSymbol('Bdim')!, bass4)).toMatch(/fifth F on/);
+    // Same pitch on two strings: the open string wins.
+    expect(describeRootFifth(parseChordSymbol('Am')!, bass4)).toMatch(/^Am: root A on the A string, open;/);
   });
   it('is in the progression result on bass only', async () => {
     const { buildTools } = await import('../lib/agent/tools');

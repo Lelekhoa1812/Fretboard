@@ -372,7 +372,7 @@ export function buildTools(initial: Workspace) {
     if (id === 'piano')
       return 'Teach it as a piano teacher: what the right hand plays (which chords or melody, which inversion, where the thumb sits) and what the left hand plays (roots, root and fifth, broken octaves), hands separately first, then together slowly; name keys with octaves (C4 is middle C) and fingers by number (1 thumb, 2 index, 3 middle, 4 ring, 5 little). There is no strumming, groove, picking or capo on piano: never mention them. The card shows falling notes onto a keyboard, plays at any speed, and opens in the Playground, where "Wait for me" stops at each note until they play it.';
     if (id === 'bass4' || id === 'bass5')
-      return 'Teach it as a bass teacher: the root of each chord on the downbeat, locking in with the drums, where the fifth and octave sit under the hand, and the approach notes that lead into the next chord at the higher levels; name strings and frets from the card, and fingers 1 to 4 for the fretting hand, alternating i and m to pluck. Never talk about strumming, a capo or chord shapes.';
+      return `Teach it as a bass teacher: the root of each chord on the downbeat, locking in with the drums, where the fifth and octave sit under the hand, and the approach notes that lead into the next chord at the higher levels; name strings and frets only from the result's bassPositions, copied word for word ("root A on the A string, open": the note comes first, then its string; never swap them) (a bass has ${ws.instrument === 'bass5' ? 'five strings, B E A D G' : 'four strings, E A D G'}; never count strings like a guitar's), and fingers 1 to 4 for the fretting hand, alternating i and m to pluck. Call it the bass part on the card, not a tab. Never talk about strumming, a capo or chord shapes.`;
     return `Teach it as a ${instName().toLowerCase()} teacher: which string and finger each note uses (finger 1 to 4, 0 for an open string; from the card's facts), long full bows with a down-bow on the downbeat, keeping the bow straight and the sound even, and for double stops two neighbouring strings at the same pressure. The app plays the chords on piano so they hear the harmony. Never talk about strumming, picking patterns, frets or a capo.`;
   };
   /** Every level's part of a run of chords, simplified the way each level plays it. */
@@ -1224,6 +1224,8 @@ const guitarTabs = tabs.length
             parts,
             instrument: ws.instrument,
             facts: Object.fromEntries(PART_LEVELS.map((lv) => [lv, partFacts(parts[lv], ws.instrument)])),
+            // On bass, where each chord's root and fifth sit: the only strings and frets the coach may name.
+            ...(ws.instrument.startsWith('bass') ? { bassPositions: [...new Set(played.map((x) => x.chord))].slice(0, 12).map((c) => { const ch = parseChordSymbol(c); return ch ? describeRootFifth(ch, currentTuning().strings) : null; }).filter(Boolean) } : {}),
             fromMemory,
             check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
             yourLevel: lv,
