@@ -619,8 +619,13 @@ export function buildTools(initial: Workspace) {
         count: z.number().int().min(3).max(8).default(5),
         level: z.enum(['easy', 'medium', 'hard']).default('medium'),
         root: z.string().max(4).optional().describe('Optional root note to anchor chord, scale and key questions, e.g. "Bb"'),
+        focus: z
+          .array(z.string().max(24))
+          .max(6)
+          .optional()
+          .describe('For ear_intervals or ear_chords when the user wants to tell particular sounds apart: only these, e.g. ["major 3rd", "minor 3rd"] or ["maj", "m"]. Every question then plays one of them and offers only them.'),
       }),
-      execute: async ({ topic, count, level, root }) => {
+      execute: async ({ topic, count, level, root, focus }) => {
         const r = root ? parseNote(root) : null;
         if (root && !r) return { error: `"${root}" is not a note name.` };
         const quiz = generateQuiz({
@@ -631,6 +636,7 @@ export function buildTools(initial: Workspace) {
           tuning: ws.tuning,
           accidentals: ws.accidentals,
           rootPc: r ? pc(r) : undefined,
+          focus,
         });
         return { applied: true, quiz };
       },

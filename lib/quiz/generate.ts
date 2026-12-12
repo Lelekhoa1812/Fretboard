@@ -58,6 +58,11 @@ export interface QuizOptions {
   strings?: number[];
   /** Ask neck questions no higher than this fret. */
   maxFret?: number;
+  /**
+   * For ear training: only these intervals ("major 3rd", "m3") or chord qualities ("maj", "minor"), so a learner
+   * who cannot tell two apart hears and chooses between just those. Ignored unless at least two are recognised.
+   */
+  focus?: string[];
   rng?: () => number;
 }
 
@@ -135,6 +140,32 @@ function shuffle<T>(rng: () => number, xs: T[]): T[] {
 function withOptions(rng: () => number, answer: string, wrong: string[]): string[] {
   const uniq = [...new Set(wrong.filter((w) => w !== answer))];
   return shuffle(rng, [answer, ...shuffle(rng, uniq).slice(0, 3)]);
+}
+
+const ORD_WORDS: Record<string, string> = { second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th' };
+
+/** The semitone sizes a focus list names (by name, word or short form), or null when fewer than two are named. */
+export function focusIntervals(focus: string[] | undefined): number[] | null {
+  if (!focus?.length) return null;
+  const norm = (x: string) => x.trim().toLowerCase().replace(/\b(second|third|fourth|fifth|sixth|seventh)\b/g, (w) => ORD_WORDS[w]).replace(/^perfect /, '').replace(/\s+/g, ' ');
+  const found = new Set<number>();
+  for (const f of focus) {
+    for (const [k, iv] of Object.entries(EAR_INTERVALS)) {
+      if (f.trim() === iv.short || norm(f) === norm(iv.name) || (iv.name === 'octave' && /^(octave|p8|8ve)$/i.test(f.trim()))) found.add(Number(k));
+    }
+  }
+  return found.size >= 2 ? [...found].sort((a, b) => a - b) : null;
+}
+
+/** The chord quality ids a focus list names (by id or name), or null when fewer than two are named. */
+export function focusQualities(focus: string[] | undefined): string[] | null {
+  if (!focus?.length) return null;
+  const found = new Set<string>();
+  for (const f of focus) {
+    const q = CHORD_QUALITIES.find((x) => x.id === f.trim() || x.name.toLowerCase() === f.trim().toLowerCase());
+    if (q) found.add(q.id);
+  }
+  return found.size >= 2 ? [...found] : null;
 }
 
 export function generateQuiz(opts: QuizOptions): Quiz {
@@ -245,7 +276,8 @@ export function generateQuiz(opts: QuizOptions): Quiz {
 
     ear_intervals() {
       const ear = EAR[level];
-      const semis = pick(rng, ear.semis);
+      const pool = focusIntervals(opts.focus) ?? ear.semis;
+      const semis = pick(rng, pool);
       const style = pick(rng, ear.styles);
       const low = 48 + Math.floor(rng() * 12);
       const iv = EAR_INTERVALS[semis];
@@ -255,7 +287,8 @@ export function generateQuiz(opts: QuizOptions): Quiz {
         skill: `ear-interval:${iv.short}`,
         skillLabel: `Hearing ${an} ${iv.name}`,
         prompt: `Listen: which interval is this (${how})?`,
-        options: withOptions(rng, iv.name, ear.semis.filter((x) => x !== semis).sort((a, b) => Math.abs(a - semis) - Math.abs(b - semis)).slice(0, 5).map((x) => EAR_INTERVALS[x].name)),
+        // The nearest sizes are the ones a learner confuses (a minor 3rd with a major 3rd), so they are always the choices.
+        options: shuffle(rng, [iv.name, ...pool.filter((x) => x !== semis).sort((a, b) => Math.abs(a - semis) - Math.abs(b - semis) || a - b).slice(0, 3).map((x) => EAR_INTERVALS[x].name)]),
         answer: iv.name,
         explain: `The notes were ${label(mod12(low))} and ${label(mod12(low + semis))}, ${semis} semitone${semis === 1 ? '' : 's'} apart: ${an} ${iv.name}. ${style === 'down' ? 'Sing the higher note, then slide down to the lower one' : 'Sing the lower note, then slide up to the higher one'} to feel the distance.`,
         audio: { midis: style === 'down' ? [low + semis, low] : [low, low + semis], style: style === 'together' ? 'together' : 'up' },
@@ -264,11 +297,12 @@ export function generateQuiz(opts: QuizOptions): Quiz {
 
     ear_chords() {
       const ear = EAR[level];
-      const qid = pick(rng, ear.chords);
+      const chords = focusQualities(opts.focus) ?? ear.chords;
+      const qid = pick(rng, chords);
       const quality = CHORD_QUALITIES.find((q) => q.id === qid)!;
       const low = 48 + Math.floor(rng() * 8);
       const midis = quality.formula.map((t) => low + parseInterval(t).semitones);
-      const others = ear.chords.filter((c) => c !== qid).map((c) => CHORD_QUALITIES.find((q) => q.id === c)!.name);
+      const others = chords.filter((c) => c !== qid).map((c) => CHORD_QUALITIES.find((q) => q.id === c)!.name);
       const chord = chordOnPc(mod12(low), quality, pref);
       return {
         skill: `ear-chord:${qid}`,
@@ -300,11 +334,13 @@ export function generateQuiz(opts: QuizOptions): Quiz {
 
   const items: QuizItem[] = [];
   const seen = new Set<string>();
+  // A focus on two sounds (a major or a minor 3rd) is a two-way choice; otherwise every question has at least three.
+  const fewest = focusIntervals(opts.focus) || focusQualities(opts.focus) ? 2 : 3;
   for (let i = 0, guard = 0; items.length < count && guard < count * 12; guard++) {
     const kind = kinds[i % kinds.length];
     const item = build[kind]();
     const key = item.audio ? `${item.prompt}:${item.audio.midis.join(',')}` : item.prompt;
-    if (seen.has(key) || item.options.length < 3) continue;
+    if (seen.has(key) || item.options.length < fewest) continue;
     seen.add(key);
     items.push({ id: `q${items.length + 1}`, kind, ...item });
     i++;

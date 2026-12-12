@@ -95,3 +95,32 @@ describe('mastery model', () => {
     expect(masterySummary(m, t)).toEqual(['Due: 100% of 4, due for review', 'Weak: 20% of 5']);
   });
 });
+
+describe('an ear quiz can focus on the sounds a learner confuses', () => {
+  it('plays only major and minor 3rds and offers only those when asked', async () => {
+    const { generateQuiz, focusIntervals } = await import('@/lib/quiz/generate');
+    expect(focusIntervals(['major third', 'm3'])).toEqual([3, 4]);
+    expect(focusIntervals(['major 3rd'])).toBeNull();
+    const q = generateQuiz({ topic: 'ear_intervals', count: 8, level: 'medium', focus: ['major 3rd', 'minor 3rd'] });
+    expect(q.items).toHaveLength(8);
+    for (const item of q.items) {
+      expect(['major 3rd', 'minor 3rd']).toContain(item.answer);
+      expect([...item.options].sort()).toEqual(['major 3rd', 'minor 3rd']);
+    }
+  });
+  it('always offers the nearest interval as a choice without a focus', async () => {
+    const { generateQuiz } = await import('@/lib/quiz/generate');
+    const q = generateQuiz({ topic: 'ear_intervals', count: 8, level: 'easy' });
+    expect(q.items).toHaveLength(8);
+    for (const item of q.items) {
+      if (item.answer === 'minor 3rd') expect(item.options).toContain('major 3rd');
+      if (item.answer === 'major 3rd') expect(item.options).toContain('minor 3rd');
+    }
+  });
+  it('limits an ear chord quiz to the qualities named', async () => {
+    const { generateQuiz } = await import('@/lib/quiz/generate');
+    const q = generateQuiz({ topic: 'ear_chords', count: 6, level: 'hard', focus: ['major', 'minor'] });
+    expect(q.items).toHaveLength(6);
+    for (const item of q.items) expect([...item.options].sort()).toEqual(['major', 'minor']);
+  });
+});
