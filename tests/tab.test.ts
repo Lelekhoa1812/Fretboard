@@ -558,3 +558,29 @@ describe('tab facts off the guitar', () => {
     expect(f.perBar[0]).not.toMatch(/thumb|fingers/);
   });
 });
+
+describe('a pasted tab must be the user\'s', () => {
+  const ws = { instrument: 'bass4' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+  const riff = ['G|---------|', 'D|---------|', 'A|-7-7-7-3-|', 'E|---------|'].join('\n');
+  it('refuses a tab the coach wrote itself', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const out: any = await (buildTools(ws).show_tab as any).execute(
+      { title: 'Song', kind: 'pasted', level: 'beginner', bpm: 100, pasted: riff },
+      { toolCallId: 't', messages: [{ role: 'user', content: 'Find me a tab for a song and teach me the bass line' }] },
+    );
+    expect(out.error).toMatch(/not one the user gave/);
+  });
+  it('accepts the same tab when the user pasted it, spacing aside', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const out: any = await (buildTools(ws).show_tab as any).execute(
+      { title: 'Song', kind: 'pasted', level: 'beginner', bpm: 100, pasted: riff },
+      { toolCallId: 't', messages: [{ role: 'user', content: `Teach me this:\nG|---------|\nD|---------|\nA|-7-7-7-3-|\nE|---------|` }] },
+    );
+    expect(out.error).toBeUndefined();
+  });
+  it('matches lines with their string names retyped', async () => {
+    const { tabFromUser } = await import('@/lib/agent/tools');
+    expect(tabFromUser('A|-7-7-7-3-|', 'a |-7-7-7-3-|')).toBe(true);
+    expect(tabFromUser('A|-7-7-7-3-|', 'play me something')).toBe(false);
+  });
+});
