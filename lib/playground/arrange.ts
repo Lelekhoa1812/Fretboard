@@ -14,11 +14,12 @@ import { chordPlaces, type PNote, type Score } from './score';
  *
  * The learner's part is always track 0; `learner` lists the tracks they play.
  */
-export function arrangeFor(score: Score, instrument: string): { score: Score; learner: number[] } {
+/** learner: the tracks the user plays. parts: when the piece has a part for each of several players (a duet), the tracks they can choose between. */
+export function arrangeFor(score: Score, instrument: string): { score: Score; learner: number[]; parts?: number[] } {
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   if (!inst || inst.family === 'keyboard') {
     const s = structuredClone(score);
-    return { score: s, learner: [s.tracks[0].id] };
+    return { score: s, learner: [s.tracks[0].id], ...(s.ensemble && s.tracks.length > 1 ? { parts: s.tracks.map((t) => t.id) } : {}) };
   }
   const tuning = getTuning(instrument, inst.tunings[0].id);
   const bowed = inst.family === 'bowed';
@@ -31,7 +32,12 @@ export function arrangeFor(score: Score, instrument: string): { score: Score; le
     const ids = new Set(own.map((t) => t.id));
     // A part written for this very instrument keeps its tuning (drop D stays drop D).
     const ownTuning = own[0].instrument === instrument && inst.tunings.some((x) => x.id === own[0].tuning) ? own[0].tuning : inst.tunings[0].id;
-    const placed = placeChords(score.notes.filter((n) => ids.has(n.track)), getTuning(instrument, ownTuning).strings, Math.max(maxFret, 12));
+    const strings = getTuning(instrument, ownTuning).strings;
+    // A duet's parts are two players: each is placed on its own instrument. Voices of one player share it.
+    const separate = !!score.ensemble && own.length > 1;
+    const placed = separate
+      ? own.flatMap((t) => placeChords(score.notes.filter((n) => n.track === t.id), strings, Math.max(maxFret, 12)))
+      : placeChords(score.notes.filter((n) => ids.has(n.track)), strings, Math.max(maxFret, 12));
     const rest = score.notes.filter((n) => !ids.has(n.track));
     const order = [...own, ...score.tracks.filter((t) => !ids.has(t.id))];
     const renum = new Map(order.map((t, i) => [t.id, i]));
@@ -41,7 +47,8 @@ export function arrangeFor(score: Score, instrument: string): { score: Score; le
         tracks: order.map((t, i) => ({ ...t, id: i, ...(ids.has(t.id) ? { tuning: ownTuning, instrument } : {}) })),
         notes: [...placed, ...rest].map((n) => ({ ...n, track: renum.get(n.track)! })),
       },
-      learner: own.map((_, i) => i),
+      learner: separate ? [0] : own.map((_, i) => i),
+      ...(separate ? { parts: own.map((_, i) => i) } : {}),
     };
   }
 

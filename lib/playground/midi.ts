@@ -233,6 +233,9 @@ export function readMidi(bytes: Uint8Array, title = 'Imported piece'): MidiRead 
     return { id, name: (named ?? (kept.length > 1 ? `${s.name} ${id + 1}` : s.name)).slice(0, 30), voice: s.voice, instrument: s.instrument, tuning: 'standard' };
   });
   const notes: PNote[] = kept.flatMap((p, track) => p.notes.map((n) => ({ midi: n.midi, start: q(n.on), dur: Math.max(1 / 32, q(n.off) - q(n.on)), track })));
+  // Two tracks that each name a guitar (or violin, cello…) are two players, as in a duet.
+  const stringParts = tracksOut.map((t) => t.instrument).filter((i) => i !== 'piano');
+  const ensemble = stringParts.some((i, k) => stringParts.indexOf(i) !== k);
   notes.sort((a, b) => a.start - b.start || a.track - b.track || b.midi - a.midi);
   // Leading silence (a pickup bar of rests) is trimmed to a whole bar.
   const first = notes.length ? notes[0].start : 0;
@@ -240,7 +243,7 @@ export function readMidi(bytes: Uint8Array, title = 'Imported piece'): MidiRead 
   const shift = Math.floor(first / bar) * bar;
   if (shift > 0) for (const n of notes) n.start -= shift;
   return {
-    score: { title: title.slice(0, 80), bpm: Math.max(20, Math.min(300, Math.round(60_000_000 / tempo))), meter, tracks: tracksOut, notes },
+    score: { title: title.slice(0, 80), bpm: Math.max(20, Math.min(300, Math.round(60_000_000 / tempo))), meter, tracks: tracksOut, notes, ...(ensemble ? { ensemble: true } : {}) },
     notes: said,
   };
 }

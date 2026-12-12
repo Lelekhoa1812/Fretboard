@@ -135,6 +135,38 @@ describe('library searches and pieces', () => {
     expect(soundingOctave(sounding)).toBe(sounding);
   });
 
+  it('a duet for two guitars gives each player a part to choose, placed on its own guitar', () => {
+    const r = readMidi(readFileSync('tests/fixtures/fur-elise-mutopia-931.mid'), 'Duet');
+    if ('error' in r) throw new Error(r.error);
+    const duet = asWrittenFor(r.score, '2 Guitars');
+    expect(duet.ensemble).toBe(true);
+    expect(duet.tracks.map((t) => [t.name, t.instrument])).toEqual([['Guitar 1', 'guitar'], ['Guitar 2', 'guitar']]);
+    const a = arrangeFor(duet, 'guitar');
+    expect(a.learner).toEqual([0]);
+    expect(a.parts).toEqual([0, 1]);
+    // Each part is placed by itself: notes sounding together in the two parts may share a string.
+    const onString = (track: number) => a.score.notes.filter((n) => n.track === track && n.string !== undefined).length;
+    expect(onString(1)).toBeGreaterThan(0.9 * duet.notes.filter((n) => n.track === 1).length);
+    // On piano both parts fit two hands: the piano player can take either or all.
+    expect(arrangeFor(duet, 'piano').parts).toEqual([0, 1]);
+    // One guitar's piece is not a duet; nor is a piano piece.
+    expect(asWrittenFor(r.score, 'Guitar').ensemble).toBeUndefined();
+    expect(arrangeFor(asWrittenFor(r.score, 'Guitar'), 'guitar').parts).toBeUndefined();
+    expect(arrangeFor(r.score, 'piano').parts).toBeUndefined();
+  });
+
+  it('a MIDI file with two guitar tracks is read as two players', () => {
+    const base = PIECES[0].score;
+    const notes = base.notes.slice(0, 20);
+    const two = { ...base, tracks: [0, 1].map((id) => ({ id, name: `Guitar ${id + 1}`, voice: 'guitar-nylon', instrument: 'guitar', tuning: 'standard' })), notes: notes.map((n, i) => ({ ...n, track: i % 2 })) };
+    const r = readMidi(writeMidi(two), 'x');
+    if ('error' in r) throw new Error(r.error);
+    expect(r.score.ensemble).toBe(true);
+    const one = readMidi(writeMidi({ ...two, tracks: [two.tracks[0]], notes: notes.map((n) => ({ ...n, track: 0 })) }), 'x');
+    if ('error' in one) throw new Error(one.error);
+    expect(one.score.ensemble).toBeUndefined();
+  });
+
   it('drops the colon LilyPond puts after a staff name', () => {
     const score = { ...PIECES[0].score, tracks: [{ ...PIECES[0].score.tracks[0], name: 'guitar:' }], notes: PIECES[0].score.notes.filter((n) => n.track === PIECES[0].score.tracks[0].id).map((n) => ({ ...n, track: PIECES[0].score.tracks[0].id })) };
     const r = readMidi(writeMidi(score), 'x');

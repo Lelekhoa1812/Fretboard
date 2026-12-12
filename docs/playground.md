@@ -82,8 +82,10 @@ default). A piece the library lists for guitar, violin, viola or cello is treate
 so a guitar piece keeps its bass and melody on the guitar rather than being cut to its tune. Guitar
 music is written an octave above where it sounds and some files keep the written pitch (Sor's
 Waltz, Op. 1 No. 2 reaches B5, past the 12th fret); such a guitar piece is moved down an octave
-when that fits more of it between the low E and the 12th fret. A duet ("2 Guitars") is left as it
-is. In a sample of 14 movements by Giuliani, Sor and Tárrega, 98.6% of the notes land on the
+when that fits more of it between the low E and the 12th fret. A duet ("2 Guitars", "2 Violins")
+becomes Guitar 1 and Guitar 2: each part is placed on its own instrument, the learner picks a part
+("Your part") and the app plays the other on the same instrument; on piano both parts can be taken
+together. A MIDI file whose tracks name the same string instrument twice is read as a duet too. In a sample of 14 movements by Giuliani, Sor and Tárrega, 98.6% of the notes land on the
 guitar. LilyPond's "guitar:" staff names lose the colon.
 
 ### The coach's search

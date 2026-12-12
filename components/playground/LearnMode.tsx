@@ -461,6 +461,10 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const maxFret = Math.max(7, ...mineNotes.map((n) => n.fret ?? 0));
 
   const hands = keys && score.tracks.length === 2 && /right/i.test(score.tracks[0].name) && /left/i.test(score.tracks[1].name);
+  // A duet (or more): one part each, and the app plays the others.
+  const parts = arranged.parts && arranged.parts.length > 1 ? arranged.parts : null;
+  const others = score.tracks.filter((t) => !practise.has(t.id) && score.notes.some((n) => n.track === t.id));
+  const othersOn = others.length && others.every((t) => t.instrument === instrument) ? ` on the ${inst.name.toLowerCase()}` : others.every((t) => t.voice === 'piano') ? ' on piano' : '';
   const credit = open.original.info?.credit;
 
   return (
@@ -536,6 +540,20 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
             ))}
           </div>
         )}
+        {parts && (
+          <div className="seg seg--quiet" role="radiogroup" aria-label="Your part">
+            {parts.map((id) => (
+              <button key={id} role="radio" aria-checked={practise.size === 1 && practise.has(id)} className="seg__item" onClick={() => setPractise(new Set([id]))}>
+                {score.tracks[id].name}
+              </button>
+            ))}
+            {keys && (
+              <button role="radio" aria-checked={practise.size === parts.length} className="seg__item" onClick={() => setPractise(new Set(parts))}>
+                All
+              </button>
+            )}
+          </div>
+        )}
         <label className="field field--inline">
           <span className="field__label">Speed</span>
           <select className="select select--sm" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
@@ -599,7 +617,13 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           )
         }
       />
-      {!keys && <p className="study__legend">{bowed ? 'Each note shows the finger to use: 0 is the open string, 1 the first finger.' : 'Each note shows the fret to play, on its string.'} The app plays the other parts on piano.</p>}
+      {!keys && (
+        <p className="study__legend">
+          {bowed ? 'Each note shows the finger to use: 0 is the open string, 1 the first finger.' : 'Each note shows the fret to play, on its string.'}
+          {others.length ? ` The app plays the ${others.length > 1 ? 'other parts' : 'other part'}${othersOn}.` : ''}
+          {parts ? ` This is a ${parts.length === 2 ? 'duet' : 'piece for several players'}: pick your part above.` : ''}
+        </p>
+      )}
     </div>
   );
 }

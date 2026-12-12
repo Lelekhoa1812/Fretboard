@@ -40,6 +40,11 @@ export interface Score {
   notes: PNote[];
   /** Where the piece came from, shown with it: composer, and the credit its licence asks for. */
   info?: { composer?: string; credit?: string; url?: string };
+  /**
+   * Its tracks for one instrument are different players' parts (a guitar duet, a string quartet's
+   * two violins), not the voices or hands of one player: each is placed and learned on its own.
+   */
+  ensemble?: boolean;
 }
 
 /** Track colours on the stage: the first two read as right and left hand, like a lesson video. */

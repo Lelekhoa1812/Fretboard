@@ -48,9 +48,18 @@ const WRITTEN_FOR: Record<string, { instrument: string; voice: string }> = {
  * every note of it on that instrument (bass and melody of a guitar piece) instead of arranging it.
  */
 export function asWrittenFor(score: Score, writtenFor?: string): Score {
-  const w = WRITTEN_FOR[(writtenFor ?? '').trim().toLowerCase()];
+  const listed = (writtenFor ?? '').trim().toLowerCase();
+  // "2 Guitars", "Two violins": a duet (or more) for one instrument, a part for each player.
+  const group = /^(\d|two|three|four)\s+([a-z]+?)s$/.exec(listed);
+  const w = WRITTEN_FOR[group ? group[2] : listed];
   if (!w || !score.tracks.every((t) => t.instrument === 'piano')) return score;
-  const own = { ...score, tracks: score.tracks.map((t) => ({ ...t, instrument: w.instrument, voice: w.voice })) };
+  const players = group && score.tracks.length > 1;
+  const label = w.instrument[0].toUpperCase() + w.instrument.slice(1);
+  const own: Score = {
+    ...score,
+    tracks: score.tracks.map((t, i) => ({ ...t, instrument: w.instrument, voice: w.voice, ...(players ? { name: `${label} ${i + 1}` } : {}) })),
+    ...(players ? { ensemble: true } : {}),
+  };
   return w.instrument === 'guitar' ? soundingOctave(own) : own;
 }
 
