@@ -1,0 +1,104 @@
+'use client';
+
+import { useEffect, useRef, type PointerEvent } from 'react';
+import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/theory/notes';
+
+interface Props {
+  instrument: string;
+  tuning: string;
+  frets?: number;
+  accidentals: AccidentalPreference;
+  /** Positions sounding now ("string:fret") with a colour each. */
+  lit?: Map<string, string>;
+  onPress: (midi: number, string: number, fret: number) => void;
+  onRelease: (midi: number, string: number, fret: number) => void;
+}
+
+/**
+ * A neck to play on: every string and fret is a pad. Press to sound the note, slide along a
+ * string to change it, let go to stop it. High string on top, as in tab.
+ */
+export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, onPress, onRelease }: Props) {
+  const t = getTuning(instrument, tuning);
+  const inst = INSTRUMENT_BY_ID.get(instrument as never);
+  const n = t.strings.length;
+  const cellW = 44;
+  const rowH = 34;
+  const nameW = 30;
+  const W = nameW + (frets + 1) * cellW;
+  const H = n * rowH + 22;
+  const down = useRef<{ id: number; s: number; f: number } | null>(null);
+  const midiOf = (s: number, f: number) => t.strings[s] + f;
+  const rowOf = (s: number) => n - 1 - s;
+
+  const press = (e: PointerEvent, s: number, f: number) => {
+    e.preventDefault();
+    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+    down.current = { id: e.pointerId, s, f };
+    onPress(midiOf(s, f), s, f);
+  };
+  const enter = (e: PointerEvent, s: number, f: number) => {
+    const d = down.current;
+    if (!d || d.id !== e.pointerId || (d.s === s && d.f === f)) return;
+    onRelease(midiOf(d.s, d.f), d.s, d.f);
+    down.current = { id: e.pointerId, s, f };
+    onPress(midiOf(s, f), s, f);
+  };
+  useEffect(() => {
+    const up = () => {
+      const d = down.current;
+      if (!d) return;
+      down.current = null;
+      onRelease(midiOf(d.s, d.f), d.s, d.f);
+    };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  });
+
+  const fretless = inst?.family === 'bowed';
+  return (
+    <div className="keys-wrap">
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="playneck" role="group" aria-label={`${inst?.name ?? 'Instrument'} neck to play: press a string at a fret.`}>
+        {t.strings.map((open, s) => (
+          <g key={s}>
+            <text x={4} y={rowOf(s) * rowH + rowH / 2 + 4} className="playneck__name" aria-hidden>
+              {noteLabel(noteFromPc(mod12(open), accidentals))}
+            </text>
+            {Array.from({ length: frets + 1 }, (_, f) => {
+              const key = `${s}:${f}`;
+              const c = lit?.get(key);
+              const midi = midiOf(s, f);
+              return (
+                <rect
+                  key={f}
+                  x={nameW + f * cellW + 1}
+                  y={rowOf(s) * rowH + 1}
+                  width={cellW - 2}
+                  height={rowH - 2}
+                  rx={5}
+                  className={`playneck__pad${f === 0 ? ' playneck__pad--open' : ''}${c ? ' playneck__pad--lit' : ''}`}
+                  style={c ? ({ '--lit': c } as React.CSSProperties) : undefined}
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={`${noteLabel(noteFromPc(mod12(open), accidentals))} string, ${f === 0 ? 'open' : `${fretless ? 'position' : 'fret'} ${f}`}: ${noteLabel(noteFromPc(mod12(midi), accidentals))}`}
+                  onPointerDown={(e) => press(e, s, f)}
+                  onPointerEnter={(e) => enter(e, s, f)}
+                />
+              );
+            })}
+          </g>
+        ))}
+        {Array.from({ length: frets + 1 }, (_, f) => (
+          <text key={f} x={nameW + f * cellW + cellW / 2} y={H - 6} textAnchor="middle" className="playneck__fret" aria-hidden>
+            {f}
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { midiToHz } from '../theory/notes';
+import { SAMPLE_NOTES as SAMPLE_LIST, VOICE_BY_ID, nearestSample, type Voice } from './voices';
 
 /**
  * Plucked-string playback (Karplus–Strong), rendered once per pitch into an
@@ -68,6 +69,147 @@ function bufferFor(midi: number): AudioBuffer {
   return b;
 }
 
+// ---- Sampled voices ---------------------------------------------------------------------------
+
+/** Decoded samples by "folder/note", with a gain that evens out how loud each recording is. */
+const samples = new Map<string, { buffer: AudioBuffer; norm: number }>();
+const loading = new Map<string, Promise<void>>();
+let voiceId = 'guitar-acoustic';
+
+/** The voice strum, pluck and playNotes use from now on. Starts loading its samples. */
+export function setVoice(id: string) {
+  if (!VOICE_BY_ID.has(id)) return;
+  voiceId = id;
+  if (ctx) void loadVoice(id);
+}
+
+export function currentVoice(): string {
+  return voiceId;
+}
+
+/** Fetches and decodes a voice's samples once; until they arrive its notes play on the synth string. */
+export function loadVoice(id: string): Promise<void> {
+  const v = VOICE_BY_ID.get(id);
+  if (!v || !v.sources.length) return Promise.resolve();
+  const have = loading.get(id);
+  if (have) return have;
+  const c = audio();
+  const p = Promise.all(
+    v.sources.flatMap((folder) =>
+      (SAMPLE_LIST[folder] ?? []).map(async (note) => {
+        const key = `${folder}/${note}`;
+        if (samples.has(key)) return;
+        try {
+          const res = await fetch(`/samples/${folder}/${note}.mp3`);
+          if (!res.ok) return;
+          const buffer = await c.decodeAudioData(await res.arrayBuffer());
+          // Peak of the attack, so a quiet recording is not drowned by a loud neighbour.
+          const d = buffer.getChannelData(0);
+          let peak = 0;
+          for (let i = 0; i < Math.min(d.length, buffer.sampleRate * 0.6); i++) peak = Math.max(peak, Math.abs(d[i]));
+          samples.set(key, { buffer, norm: peak > 0.01 ? 0.7 / peak : 1 });
+        } catch {
+          /* offline or blocked: this note falls back to the synth string */
+        }
+      }),
+    ),
+  ).then(() => undefined);
+  loading.set(id, p);
+  // A failed load may be retried later, for example when the connection comes back.
+  p.then(() => {
+    if (!v.sources.every((f) => (SAMPLE_LIST[f] ?? []).every((n) => samples.has(`${f}/${n}`)))) loading.delete(id);
+  });
+  return p;
+}
+
+
+export function voiceReady(id: string): boolean {
+  const v = VOICE_BY_ID.get(id);
+  if (!v) return false;
+  return !v.sources.length || v.sources.some((f) => (SAMPLE_LIST[f] ?? []).some((n) => samples.has(`${f}/${n}`)));
+}
+
+/**
+ * One note on a voice, starting at `at`. Plucked and struck voices ring out (or are damped after
+ * `duration`); sustained ones hold, looping a steady stretch, for `duration` (default one second).
+ * Returns the node and its gain so a held note can be released later.
+ */
+function voiceNote(v: Voice, midi: number, at: number, level: number, duration?: number): { src: AudioBufferSourceNode; g: GainNode } {
+  const c = audio();
+  const near = v.sources.length ? nearestSample(v, midi) : null;
+  const sample = near ? samples.get(`${near.folder}/${near.note}`) : undefined;
+  if (!sample && v.sources.length) void loadVoice(v.id);
+  const src = c.createBufferSource();
+  const g = c.createGain();
+  if (sample && near) {
+    src.buffer = sample.buffer;
+    src.playbackRate.value = Math.pow(2, (midi - near.note) / 12);
+    level *= sample.norm * v.gain;
+    if (v.sustain) {
+      src.loop = true;
+      src.loopStart = Math.min(0.7, sample.buffer.duration * 0.25);
+      src.loopEnd = Math.max(src.loopStart + 0.3, sample.buffer.duration - 0.5);
+    }
+  } else {
+    src.buffer = bufferFor(midi);
+  }
+  const attack = v.sustain ? 0.04 : 0.003;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(level, at + attack);
+  src.connect(g).connect(master!);
+  src.start(at);
+  const hold = duration ?? (v.sustain ? 1 : undefined);
+  // A plucked note given a length is damped by the hand, quickly; other voices fade as they would.
+  if (hold !== undefined) release({ src, g }, at + Math.max(attack + 0.01, hold), v.family === 'plucked' ? 0.04 : v.release, level);
+  active.add(src);
+  src.onended = () => active.delete(src);
+  return { src, g };
+}
+
+function release(n: { src: AudioBufferSourceNode; g: GainNode }, end: number, seconds: number, level?: number) {
+  const g = n.g.gain;
+  if (level !== undefined) g.setValueAtTime(level, end);
+  else {
+    g.cancelScheduledValues(end);
+    g.setValueAtTime(g.value, end);
+  }
+  g.exponentialRampToValueAtTime(0.0001, end + Math.max(0.02, seconds));
+  try {
+    n.src.stop(end + Math.max(0.02, seconds) + 0.02);
+  } catch {
+    /* already stopped */
+  }
+}
+
+/** Plays one note now or at `when` on a voice (the current one by default). */
+export function playNote(midi: number, o: { when?: number; duration?: number; gain?: number; voice?: string } = {}): { cancel: () => void } {
+  const c = audio();
+  const v = VOICE_BY_ID.get(o.voice ?? voiceId) ?? VOICE_BY_ID.get('pluck')!;
+  const n = voiceNote(v, midi, o.when ?? c.currentTime + 0.01, o.gain ?? 0.8, o.duration);
+  // Cancelling silences a note already sounding and drops one still waiting to start.
+  return {
+    cancel: () => {
+      try {
+        n.g.gain.cancelScheduledValues(0);
+        n.g.gain.setValueAtTime(n.g.gain.value, c.currentTime);
+        n.g.gain.linearRampToValueAtTime(0, c.currentTime + 0.05);
+        n.src.stop(c.currentTime + 0.06);
+      } catch {
+        /* never started or already over */
+      }
+    },
+  };
+}
+
+/** A note held down on a virtual instrument: it sounds until `stop()`. */
+export function holdNote(midi: number, o: { voice?: string; gain?: number } = {}): { stop: () => void } {
+  const c = audio();
+  const v = VOICE_BY_ID.get(o.voice ?? voiceId) ?? VOICE_BY_ID.get('pluck')!;
+  // Plucked voices ring out on their own; held, they are damped only when let go.
+  const n = voiceNote(v, midi, c.currentTime + 0.005, o.gain ?? 0.8, v.sustain ? 60 : undefined);
+  return { stop: () => release(n, audio().currentTime, v.release) };
+}
+
 export function stopAll() {
   for (const s of active) {
     try {
@@ -92,30 +234,17 @@ export function stopAll() {
  * is the spread between strings; `duration` damps the notes after that many
  * seconds, for choked chords and muted chucks.
  */
-export function strum(midis: number[], opts: { gapMs?: number; when?: number; gain?: number; dir?: 'down' | 'up'; duration?: number } = {}) {
+export function strum(midis: number[], opts: { gapMs?: number; when?: number; gain?: number; dir?: 'down' | 'up'; duration?: number; voice?: string } = {}) {
   const c = audio();
   const start = opts.when ?? c.currentTime + 0.02;
   const gap = (opts.gapMs ?? 28) / 1000;
   const sorted = [...midis].sort((a, b) => a - b);
   if (opts.dir === 'up') sorted.reverse();
+  const v = VOICE_BY_ID.get(opts.voice ?? voiceId) ?? VOICE_BY_ID.get('pluck')!;
   sorted.forEach((m, i) => {
-    const src = c.createBufferSource();
-    src.buffer = bufferFor(m);
-    const g = c.createGain();
     const at = start + i * gap;
     const level = (opts.gain ?? 0.9) / Math.sqrt(Math.max(1, midis.length) * 0.6);
-    g.gain.setValueAtTime(level, at);
-    src.connect(g).connect(master!);
-    src.start(at);
-    // stop() is only allowed after start().
-    if (opts.duration !== undefined) {
-      const end = at + Math.max(0.02, opts.duration);
-      g.gain.setValueAtTime(level, end - 0.015);
-      g.gain.linearRampToValueAtTime(0, end);
-      src.stop(end + 0.01);
-    }
-    active.add(src);
-    src.onended = () => active.delete(src);
+    voiceNote(v, m, at, level, opts.duration);
   });
 }
 

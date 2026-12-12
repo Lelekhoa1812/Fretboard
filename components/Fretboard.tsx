@@ -133,6 +133,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
 
   const barre = display.voicing?.barre;
   const inlays = instrument.inlays.filter((f) => f <= frets);
+  const fretless = instrument.family === 'bowed';
   const midAcross = (strPos(0) + strPos(nStrings - 1)) / 2;
 
   return (
@@ -152,8 +153,8 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
         height={H}
         className="neck__svg"
         {...(interactive
-          ? { role: 'grid', 'aria-label': `${instrument.name} neck. Arrow keys move between strings and frets; Enter or Space toggles a note.`, 'aria-rowcount': nStrings }
-          : { role: 'img', 'aria-label': `${instrument.name} fretboard showing ${display.focusText}` })}
+          ? { role: 'grid', 'aria-label': `${instrument.name} ${fretless ? 'fingerboard' : 'neck'}. Arrow keys move between strings and ${fretless ? 'semitone positions' : 'frets'}; Enter or Space toggles a note.`, 'aria-rowcount': nStrings }
+          : { role: 'img', 'aria-label': `${instrument.name} ${fretless ? 'fingerboard' : 'fretboard'} showing ${display.focusText}` })}
       >
         {range && (
           <rect
@@ -193,12 +194,34 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
           const a = strPos(0);
           const b = strPos(nStrings - 1);
           const p = x + G;
+          // A bowed instrument has no frets: these are only guides to where each semitone falls.
+          const cls = i === 0 ? 'neck__nut' : fretless ? 'neck__fret--guide' : 'neck__fret';
           return vertical ? (
-            <line key={i} x1={a} x2={b} y1={p} y2={p} className={i === 0 ? 'neck__nut' : 'neck__fret'} />
+            <line key={i} x1={a} x2={b} y1={p} y2={p} className={cls} />
           ) : (
-            <line key={i} y1={a} y2={b} x1={p} x2={p} className={i === 0 ? 'neck__nut' : 'neck__fret'} />
+            <line key={i} y1={a} y2={b} x1={p} x2={p} className={cls} />
           );
         })}
+
+        {/* Beginner tapes across the fingerboard, numbered with the finger that stops there. */}
+        {fretless &&
+          (instrument.tapes ?? [])
+            .filter((t) => t.fret <= frets)
+            .map((t) => {
+              const c = fretCenter(t.fret) + G;
+              const a = strPos(0) + (vertical ? -10 : 10);
+              const b = strPos(nStrings - 1) + (vertical ? 10 : -10);
+              return (
+                <g key={`tape${t.fret}`} aria-hidden>
+                  {vertical ? <line x1={a} x2={b} y1={c} y2={c} className="neck__tape" /> : <line y1={a} y2={b} x1={c} x2={c} className="neck__tape" />}
+                  {vertical ? (
+                    <text x={strPos(0) - 24} y={c + 4} textAnchor="end" className="neck__tapenum">{t.finger}</text>
+                  ) : (
+                    <text x={c} y={strPos(0) + 26} textAnchor="middle" className="neck__tapenum">{t.finger}</text>
+                  )}
+                </g>
+              );
+            })}
 
         {tuning.strings.map((_, s) => {
           const weight = 0.7 + (1 - s / Math.max(1, nStrings - 1)) * 1.3;
@@ -276,7 +299,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
                     className="neck__hit"
                     role="gridcell"
                     aria-selected={on}
-                    aria-label={`${stringName(s)} string, ${f === 0 ? 'open' : `fret ${f}`}: ${name}`}
+                    aria-label={`${stringName(s)} string, ${f === 0 ? 'open' : fretless ? `${f} semitone${f > 1 ? 's' : ''} up` : `fret ${f}`}: ${name}`}
                     tabIndex={focus[0] === s && focus[1] === f ? 0 : -1}
                     onFocus={() => setFocus([s, f])}
                     onClick={() => onTap?.(s, f)}

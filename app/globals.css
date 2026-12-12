@@ -364,7 +364,7 @@ button:disabled {
   bottom: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: calc(var(--nav-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: color-mix(in srgb, var(--raised) 94%, transparent);
@@ -4303,4 +4303,506 @@ tspan.acc {
 }
 .tabc__checked--warn {
   color: var(--signal);
+}
+
+/* ---------- piano keyboard ---------- */
+
+/* Keys keep a real piano's colours in both themes; the heads on them use fixed ink to match. */
+.keys-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  max-width: 100%;
+  touch-action: pan-x;
+}
+
+.keys {
+  display: block;
+  margin-inline: auto;
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.key {
+  outline: none;
+  transition: fill 60ms linear;
+}
+
+.key--white {
+  fill: #f6f5f0;
+  stroke: #a9a99f;
+  stroke-width: 1;
+}
+
+.key--black {
+  fill: #1c1e23;
+  stroke: #0b0c0e;
+  stroke-width: 1;
+}
+
+.key[role='button'] {
+  cursor: pointer;
+}
+
+.key--white[role='button']:hover {
+  fill: #ecebe4;
+}
+
+.key--black[role='button']:hover {
+  fill: #2b2e35;
+}
+
+.key--lit.key--white {
+  fill: var(--lit, #8fb0ff);
+}
+
+.key--lit.key--black {
+  fill: color-mix(in srgb, var(--lit, #8fb0ff) 70%, #000);
+}
+
+.key:focus-visible {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
+.key__c {
+  fill: #6c6c64;
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.key__c--middle {
+  fill: #22408c;
+  font-weight: 750;
+}
+
+.keys .head__shape {
+  stroke: #f6f5f0;
+}
+
+.keys .head--root .head__shape {
+  fill: #22408c;
+}
+
+.keys .head--root .head__label {
+  fill: #fff;
+}
+
+.keys .head__ring {
+  stroke: #22408c;
+}
+
+.keys .head--tone .head__shape,
+.keys .head--note .head__shape {
+  fill: #15171c;
+}
+
+.keys .head--tone .head__label,
+.keys .head--note .head__label {
+  fill: #f6f5f0;
+}
+
+.keys .head--scale .head__shape {
+  fill: #fff;
+  stroke: #15171c;
+}
+
+.keys .head--scale .head__label {
+  fill: #15171c;
+}
+
+.keys .head--tapped .head__shape {
+  fill: #fff;
+  stroke: #22408c;
+  stroke-width: 2.5;
+}
+
+.keys .head--tapped .head__label {
+  fill: #22408c;
+}
+
+/* Bowed instruments: no fret wires, only faint semitone guides and the beginner's finger tapes. */
+.neck__fret--guide {
+  stroke: var(--fret);
+  stroke-width: 0.75;
+  stroke-dasharray: 2 5;
+  opacity: 0.6;
+}
+
+.neck__tape {
+  stroke: var(--signal);
+  stroke-width: 3;
+  opacity: 0.55;
+  stroke-linecap: round;
+}
+
+.neck__tapenum {
+  fill: var(--signal);
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* ---------- main area tabs (wide layout) ---------- */
+
+.maintabs {
+  margin: var(--s-3) 0 var(--s-2);
+  width: fit-content;
+}
+
+/* ---------- playground ---------- */
+
+.pg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-bottom: var(--s-5);
+}
+
+.pg__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+.pg__titleinput {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 650;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  margin-left: -6px;
+  min-width: 0;
+  width: min(420px, 100%);
+}
+
+.pg__titleinput:hover,
+.pg__titleinput:focus {
+  border-color: var(--rule-strong);
+  outline: none;
+}
+
+.pg__files,
+.pg__transport,
+.pg__practice,
+.pg__gridbar,
+.pg__writebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.pg__transport {
+  padding: var(--s-2);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.pg__play {
+  min-width: 96px;
+}
+
+.btn--rec {
+  background: var(--signal);
+  color: #fff;
+  border-color: var(--signal);
+}
+
+.select--sm {
+  height: 32px;
+  padding-block: 0;
+  font-size: var(--text-sm);
+}
+
+.pg__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.pg__hands {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.pg__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.pg__tally {
+  font-family: var(--font-num);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.pg__waiting {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  color: var(--ok);
+}
+
+.pg__tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.pg__track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  padding: 6px var(--s-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.pg__track--on {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pg__trackpick {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.pg__trackpick .pg__swatch {
+  width: 14px;
+  height: 14px;
+}
+
+.pg__trackname {
+  width: 130px;
+  height: 32px;
+}
+
+.pg__count {
+  font-family: var(--font-num);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.pg__views {
+  width: fit-content;
+}
+
+.pg__body {
+  min-width: 0;
+}
+
+/* The stage is always dark, like a lesson video, whatever the theme. */
+.pg__stage {
+  position: relative;
+  border-radius: var(--r-md);
+  background: #05060a;
+  overflow: hidden;
+}
+
+.pg__stagescroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.pg__stagescroll .keys-wrap {
+  overflow: visible;
+}
+
+.pg__stagescroll .keys {
+  margin: 0;
+}
+
+.falling {
+  display: block;
+}
+
+.pg__empty {
+  position: absolute;
+  inset: 0 0 120px;
+  display: grid;
+  place-items: center;
+  padding: var(--s-4);
+  text-align: center;
+  color: #c9cbd3;
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
+
+.pg__instrument {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.pg__hint {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  line-height: 1.6;
+}
+
+.pg__write {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.pg__text {
+  font-family: var(--font-num);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  min-height: 120px;
+  resize: vertical;
+}
+
+.pg__error {
+  color: var(--signal);
+  font-size: var(--text-sm);
+}
+
+/* Note grid */
+.roll-wrap {
+  overflow: auto;
+  max-height: 420px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.roll {
+  display: block;
+  cursor: crosshair;
+  font-family: var(--font-num);
+}
+
+.roll__row {
+  fill: var(--raised);
+}
+
+.roll__row--black {
+  fill: var(--sunk);
+}
+
+.roll__step {
+  stroke: var(--rule);
+  stroke-width: 0.5;
+  opacity: 0.6;
+}
+
+.roll__beat {
+  stroke: var(--rule-strong);
+  stroke-width: 0.75;
+}
+
+.roll__bar {
+  stroke: var(--ink-3);
+  stroke-width: 1.25;
+}
+
+.roll__label {
+  fill: var(--ink-3);
+  font-size: 9px;
+}
+
+.roll__label--c {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
+.roll__note {
+  stroke: rgba(0, 0, 0, 0.35);
+  stroke-width: 1;
+}
+
+.roll__other {
+  fill: var(--ink-3);
+  opacity: 0.3;
+}
+
+.roll__cursor {
+  stroke: var(--signal);
+  stroke-width: 2;
+}
+
+/* Neck to play on */
+.playneck {
+  display: block;
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-x;
+}
+
+.playneck__pad {
+  fill: var(--raised);
+  stroke: var(--rule-strong);
+  cursor: pointer;
+}
+
+.playneck__pad--open {
+  fill: var(--sunk);
+}
+
+.playneck__pad:hover {
+  fill: var(--accent-wash);
+}
+
+.playneck__pad--lit {
+  fill: var(--lit, var(--accent));
+}
+
+.playneck__name {
+  fill: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.playneck__fret {
+  fill: var(--ink-3);
+  font-family: var(--font-num);
+  font-size: 10px;
+}
+
+.pg__files .select--sm {
+  width: auto;
+  min-width: 150px;
+}
+
+.voicings__note {
+  margin: 0 0 var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  max-width: 62ch;
 }

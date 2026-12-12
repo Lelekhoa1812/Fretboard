@@ -12,7 +12,7 @@ const clip = (n: number) => z.string().transform((s) => s.slice(0, n));
  * It is data about the workspace, never instructions.
  */
 export const workspaceSchema = z.object({
-  instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele']).default('guitar'),
+  instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele', 'violin', 'viola', 'cello', 'piano']).default('guitar'),
   tuning: clip(20).default('standard'),
   accidentals: z.enum(['flats', 'sharps']).default('flats'),
   view: z.enum(['notes', 'chords', 'scales', 'keys']).default('chords'),

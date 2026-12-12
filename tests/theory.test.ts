@@ -115,8 +115,8 @@ describe('voicings', () => {
       }
     }
   });
-  it('voices triads on bass and ukulele', () => {
-    for (const inst of INSTRUMENTS) {
+  it('voices triads on every stringed instrument', () => {
+    for (const inst of INSTRUMENTS.filter((i) => i.family !== 'keyboard')) {
       const t = inst.tunings[0];
       expect(findVoicings(parseChordSymbol('G')!, t).length, inst.id).toBeGreaterThan(0);
     }

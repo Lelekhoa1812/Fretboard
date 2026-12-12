@@ -1,10 +1,11 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
-import { INSTRUMENTS, getTuning, type Tuning } from '../theory/instruments';
+import { INSTRUMENTS, getTuning, hasStrings, type Tuning } from '../theory/instruments';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
+import { keyName, pianoChord } from '../theory/piano';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
@@ -73,6 +74,14 @@ export function stringNames(t: Tuning): string[] {
     const same = t.strings.filter((_, j) => names[j] === n);
     return t.strings[i] === Math.min(...same) ? `low ${n}` : t.strings[i] === Math.max(...same) ? `high ${n}` : n;
   });
+}
+
+/** A chord on the piano: close position from the root around middle C, then its inversions. */
+export function pianoVoicings(c: Chord): Array<{ name: string; keys: string }> {
+  const tones = [...new Set(c.tones.map((t) => t.pc))];
+  const name = (m: number) => keyName(m, (p) => noteId(noteFromPc(p, 'sharps')));
+  const labels = ['root position', 'first inversion', 'second inversion', 'third inversion'];
+  return tones.slice(0, 4).map((_, i) => ({ name: labels[i], keys: pianoChord(tones, pc(c.root), i).map(name).join(' ') }));
 }
 
 export const voicingSummary = (v: Voicing, t?: Tuning) => ({
@@ -302,7 +311,7 @@ export function buildTools(initial: Workspace) {
         symbols.map((symbol) => {
           const c = chordOrError(symbol);
           if ('error' in c) return { symbol, ...c };
-          return { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())) };
+          return hasStrings(ws.instrument) ? { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())) } : { ...chordFacts(c), pianoKeys: pianoVoicings(c) };
         }),
     }),
 
@@ -371,7 +380,7 @@ export function buildTools(initial: Workspace) {
         "Name the chord a fret pattern makes on an instrument: the exact notes on each string and the ranked chord names. Use it whenever the user gives frets (x32010, 3-2-0-0-0-3) or when you have read frets from a diagram or photo. Frets run from the lowest string; use null for a muted string and 0 for open.",
       inputSchema: z.object({
         frets: z.array(z.number().int().min(0).max(24).nullable()).min(3).max(8),
-        instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele']).optional(),
+        instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele', 'violin', 'viola', 'cello']).optional(),
         tuning: z.string().max(24).optional(),
       }),
       execute: async ({ frets, instrument, tuning }) => {
@@ -407,6 +416,7 @@ export function buildTools(initial: Workspace) {
         const c = chordOrError(symbol);
         if ('error' in c) return c;
         // The user's own tuning unless another instrument is named: drop D voicings for a drop D player.
+        if (!hasStrings(instrument ?? ws.instrument)) return { chord: c.symbol, instrument: 'piano', pianoKeys: pianoVoicings(c), note: 'Piano keys, lowest first, with octave numbers (C4 is middle C).' };
         const tuning = instrument && instrument !== ws.instrument ? getTuning(instrument, 'standard') : currentTuning();
         const window: [number, number] | undefined =
           fromFret !== undefined || toFret !== undefined ? [fromFret ?? 0, toFret ?? (fromFret ?? 0) + 4] : undefined;
@@ -427,6 +437,7 @@ export function buildTools(initial: Workspace) {
       execute: async ({ string, fromFret, toFret }) => {
         const t = currentTuning();
         const n = t.strings.length;
+        if (!n) return { error: 'The piano has no strings or frets: name the keys instead (C4 is middle C).' };
         if (string && string > n) return { error: `${t.name} has ${n} strings.` };
         const [a, b] = fromFret <= toFret ? [fromFret, toFret] : [toFret, fromFret];
         const indices = string ? [n - string] : t.strings.map((_, i) => n - 1 - i);

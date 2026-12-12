@@ -2,15 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHORD_QUALITIES, parseChordSymbol } from '@/lib/theory/chords';
-import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning, hasStrings } from '@/lib/theory/instruments';
 import { noteFromPc, noteLabel, pc as pcOf } from '@/lib/theory/notes';
 import { SCALE_TYPES } from '@/lib/theory/scales';
 import type { Voicing } from '@/lib/theory/voicings';
-import { computeDisplay, degreeName, keyChords, typesetInterval, type Display } from '@/lib/display';
+import { computeDisplay, degreeName, inversionName, inversionOf, keyChords, typesetInterval, type Display } from '@/lib/display';
 import { scaleOnPc, SCALE_BY_ID } from '@/lib/theory/scales';
-import { strum } from '@/lib/audio/synth';
+import { holdNote, strum } from '@/lib/audio/synth';
+import { pianoChord } from '@/lib/theory/piano';
 import { logEvent } from '@/lib/progress/store';
 import { Fretboard } from '../Fretboard';
+import { Keyboard } from '../Keyboard';
 import { IconPlay, IconPlus, IconReset } from '../icons';
 import { useWorkbench, type View } from '../state';
 import { ProgressionBar } from './ProgressionBar';
@@ -69,19 +71,24 @@ export function Explorer() {
 
       <Pickers display={display} />
 
-      <NeckWrap orientation={orientation}>
-        <Fretboard
-          display={display}
-          orientation={orientation}
-          interactive={state.view === 'notes'}
-          onTap={(s, f) => {
-            dispatch({ type: 'tap', key: `${s}:${f}` });
-            const tuning = getTuning(state.instrument, state.tuning);
-            strum([tuning.strings[s] + f], { gapMs: 0 });
-          }}
-        />
-      </NeckWrap>
+      {display.keys ? (
+        <PianoKeys display={display} />
+      ) : (
+        <NeckWrap orientation={orientation}>
+          <Fretboard
+            display={display}
+            orientation={orientation}
+            interactive={state.view === 'notes'}
+            onTap={(s, f) => {
+              dispatch({ type: 'tap', key: `${s}:${f}` });
+              const tuning = getTuning(state.instrument, state.tuning);
+              strum([tuning.strings[s] + f], { gapMs: 0 });
+            }}
+          />
+        </NeckWrap>
+      )}
 
+      {state.view === 'chords' && display.keys && display.chord && <Inversions display={display} />}
       {state.view === 'chords' && display.voicings && <Voicings display={display} />}
       {state.view === 'keys' && <KeyTable />}
       {state.view === 'notes' && <NotesTools display={display} />}
@@ -245,7 +252,7 @@ function Pickers({ display }: { display: Display }) {
             <span>Seventh chords</span>
           </label>
         )}
-        {state.view !== 'keys' && (
+        {state.view !== 'keys' && hasStrings(state.instrument) && (
           <label className="field">
             <span className="field__label">Hand position</span>
             <select
@@ -261,11 +268,11 @@ function Pickers({ display }: { display: Display }) {
               <option value="all">Whole neck</option>
               {positions.map(([a, b]) => (
                 <option key={a} value={`${a}-${b}`}>
-                  Frets {a}–{b}
+                  {inst.family === 'bowed' ? 'Positions' : 'Frets'} {a}–{b}
                 </option>
               ))}
               {state.range && !positions.some(([a, b]) => a === state.range![0] && b === state.range![1]) && (
-                <option value={state.range.join('-')}>Frets {state.range[0]}–{state.range[1]}</option>
+                <option value={state.range.join('-')}>{inst.family === 'bowed' ? 'Positions' : 'Frets'} {state.range[0]}–{state.range[1]}</option>
               )}
             </select>
           </label>
@@ -282,6 +289,9 @@ function Voicings({ display }: { display: Display }) {
   return (
     <section className="voicings" aria-labelledby="voicings-h">
       <h2 id="voicings-h" className="section-h">Fingerings</h2>
+      {INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed' && (
+        <p className="voicings__note">A bow sounds two neighbouring strings at once, so play these as double stops (two strings at a time) or as broken chords, one string after another.</p>
+      )}
       <ul className="voicings__list">
         {voicings.map((v) => (
           <li key={v.id}>
@@ -488,5 +498,74 @@ function NeckWrap({ orientation, children }: { orientation: 'horizontal' | 'vert
     <div ref={ref} className="neck-wrap" data-orientation={orientation} data-overflow={overflow || undefined} data-scrolled-end={atEnd || undefined}>
       {children}
     </div>
+  );
+}
+
+/**
+ * The piano in place of the neck: any key plays while held; in the notes view a press also
+ * marks the key, so the chord it makes is named.
+ */
+function PianoKeys({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const held = useRef(new Map<number, { stop: () => void }>());
+  const [lit, setLit] = useState<Map<number, true>>(new Map());
+  useEffect(() => () => held.current.forEach((h) => h.stop()), []);
+  return (
+    <div className="neck-wrap neck-wrap--keys">
+      <Keyboard
+        lo={36}
+        hi={84}
+        marks={display.keys}
+        lit={lit}
+        labels={state.labels}
+        accidentals={state.accidentals}
+        height={170}
+        label={`Piano showing ${display.focusText}`}
+        onPress={(m) => {
+          held.current.get(m)?.stop();
+          held.current.set(m, holdNote(m));
+          setLit((l) => new Map(l).set(m, true));
+          if (state.view === 'notes') dispatch({ type: 'tap', key: `k:${m}` });
+        }}
+        onRelease={(m) => {
+          held.current.get(m)?.stop();
+          held.current.delete(m);
+          setLit((l) => {
+            const n = new Map(l);
+            n.delete(m);
+            return n;
+          });
+        }}
+      />
+    </div>
+  );
+}
+
+function Inversions({ display }: { display: Display }) {
+  const { state, dispatch } = useWorkbench();
+  const chord = display.chord!;
+  const now = inversionOf(state);
+  const n = Math.min(4, new Set(chord.tones.map((t) => t.pc)).size);
+  return (
+    <section className="voicings" aria-labelledby="inv-h">
+      <h2 id="inv-h" className="section-h">Inversions</h2>
+      <div className="seg" role="radiogroup" aria-label="Inversion">
+        {Array.from({ length: n }, (_, i) => (
+          <button
+            key={i}
+            role="radio"
+            aria-checked={now === i}
+            className="seg__item"
+            onClick={() => {
+              dispatch({ type: 'set', patch: { voicingId: i ? `inv${i}` : null, caption: null } });
+              const midis = pianoChord(chord.tones.map((t) => t.pc), chord.tones[0].pc, i);
+              strum(midis, { gapMs: 0 });
+            }}
+          >
+            {inversionName(i)}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

@@ -2,17 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { VOICES, VOICE_BY_ID, type VoiceFamily } from '@/lib/audio/voices';
+import { loadVoice, setVoice } from '@/lib/audio/synth';
+
+const FAMILIES: [VoiceFamily, string][] = [
+  ['plucked', 'Plucked strings'],
+  ['keys', 'Keyboards'],
+  ['bowed', 'Bowed strings'],
+  ['wind', 'Wind and brass'],
+  ['percussion', 'Tuned percussion'],
+];
 import { markActive, tickEngagement } from '@/lib/progress/store';
 import { CoachPanel } from './coach/CoachPanel';
 import { Explorer } from './explore/Explorer';
 import { ListenPanel } from './listen/ListenPanel';
 import { PracticePanel } from './practice/PracticePanel';
-import { IconCalendar, IconClose, IconCoach, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
+import { IconCalendar, IconClose, IconCoach, IconKeys, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
+import { Playground } from './playground/Playground';
 import { ShellProvider } from './shell';
 import { WorkbenchProvider, useWorkbench } from './state';
 
-type Tab = 'explore' | 'coach' | 'listen' | 'practice';
-const SIDE_TABS: { id: Exclude<Tab, 'explore'>; label: string; Icon: typeof IconCoach }[] = [
+type Tab = 'explore' | 'playground' | 'coach' | 'listen' | 'practice';
+type Side = 'coach' | 'listen' | 'practice';
+const SIDE_TABS: { id: Side; label: string; Icon: typeof IconCoach }[] = [
   { id: 'coach', label: 'Coach', Icon: IconCoach },
   { id: 'listen', label: 'Listen', Icon: IconWave },
   { id: 'practice', label: 'Practice', Icon: IconCalendar },
@@ -41,7 +53,9 @@ function useWide() {
 function Shell() {
   const wide = useWide();
   const [tab, setTab] = useState<Tab>('explore');
-  const [side, setSide] = useState<Exclude<Tab, 'explore'>>('coach');
+  const [side, setSide] = useState<Side>('coach');
+  // The wide layout's main column: the fretboard explorer or the Playground.
+  const [mainView, setMainView] = useState<'explore' | 'playground'>('explore');
   const [heard, setHeard] = useState<string | undefined>();
   const [prefill, setPrefill] = useState<{ text: string; n: number } | undefined>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -59,9 +73,24 @@ function Shell() {
     };
   }, []);
 
-  const active: Tab = wide ? (tab === 'explore' ? side : tab) : tab;
+  // Every sound in the app plays on the chosen voice; its samples load on the first touch.
+  const { state: ws } = useWorkbench();
+  const voice = ws.sound === 'auto' ? INSTRUMENT_BY_ID.get(ws.instrument)?.voice ?? 'guitar-acoustic' : ws.sound;
+  useEffect(() => {
+    setVoice(voice);
+    const warm = () => void loadVoice(voice);
+    window.addEventListener('pointerdown', warm, { once: true });
+    return () => window.removeEventListener('pointerdown', warm);
+  }, [voice]);
+
+  const [seenPlayground, setSeenPlayground] = useState(false);
+  useEffect(() => {
+    if (tab === 'playground' || mainView === 'playground') setSeenPlayground(true);
+  }, [tab, mainView]);
+  const active: Tab = wide ? (tab === 'explore' || tab === 'playground' ? side : tab) : tab;
+  const main: 'explore' | 'playground' = wide ? mainView : tab === 'playground' ? 'playground' : 'explore';
   const openPanel = useCallback(
-    (t: Exclude<Tab, 'explore'>) => {
+    (t: Side) => {
       setSide(t);
       setTab(t);
     },
@@ -82,6 +111,7 @@ function Shell() {
   // Anything that changes the neck from a side panel must bring the neck into view on phones.
   const showNeck = useCallback(() => {
     if (!window.matchMedia('(min-width: 1024px)').matches) setTab('explore');
+    else setMainView('explore');
   }, []);
   const onHeard = useCallback((h: string | undefined) => setHeard(h), []);
 
@@ -91,10 +121,32 @@ function Shell() {
       <a className="skip" href="#main">Skip to the fretboard</a>
       <Header onSettings={() => setSettingsOpen(true)} />
       <div className="app__body">
-        <main id="main" className="app__main" hidden={!wide && tab !== 'explore'}>
-          <Explorer />
+        <main id="main" className="app__main" hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
+          {wide && (
+            <div className="maintabs seg" role="tablist" aria-label="Main area">
+              {(
+                [
+                  ['explore', 'Fretboard'],
+                  ['playground', 'Playground'],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={mainView === id} className="seg__item" onClick={() => setMainView(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div hidden={main !== 'explore'}>
+            <Explorer />
+          </div>
+          {/* Mounted on first visit, then kept so a score and its playback survive switching away. */}
+          {(main === 'playground' || seenPlayground) && (
+            <div hidden={main !== 'playground'}>
+              <Playground />
+            </div>
+          )}
         </main>
-        <aside className="app__side" aria-label="Coach, listening and practice" hidden={!wide && tab === 'explore'}>
+        <aside className="app__side" aria-label="Coach, listening and practice" hidden={!wide && (tab === 'explore' || tab === 'playground')}>
           {wide && (
             <div className="sidetabs" role="tablist" aria-label="Side panel">
               {SIDE_TABS.map(({ id, label }) => (
@@ -121,7 +173,7 @@ function Shell() {
 }
 
 function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
-  const items: { id: Tab; label: string; Icon: typeof IconCoach }[] = [{ id: 'explore', label: 'Fretboard', Icon: IconNeck }, ...SIDE_TABS];
+  const items: { id: Tab; label: string; Icon: typeof IconCoach }[] = [{ id: 'explore', label: 'Fretboard', Icon: IconNeck }, { id: 'playground', label: 'Play', Icon: IconKeys }, ...SIDE_TABS];
   return (
     <nav className="bottomnav" aria-label="Sections">
       {items.map(({ id, label, Icon }) => (
@@ -190,7 +242,9 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
           value={state.instrument}
           onChange={(e) => {
             const next = INSTRUMENT_BY_ID.get(e.target.value as typeof state.instrument)!;
-            dispatch({ type: 'set', patch: { instrument: next.id, tuning: next.tunings[0].id, frets: Math.min(state.frets, next.maxFrets), voicingId: null, range: null } });
+            // The piano has no frets: the neck keeps its own setting for when the player comes back to it.
+            const frets = next.maxFrets ? Math.min(state.frets || next.defaultFrets, next.maxFrets) : state.frets;
+            dispatch({ type: 'set', patch: { instrument: next.id, tuning: next.tunings[0].id, frets, voicingId: null, range: null, tapped: [] } });
           }}
         >
           {INSTRUMENTS.map((i) => (
@@ -212,6 +266,21 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
       </label>
       {!compact && (
         <>
+          <label className="field">
+            <span className="field__label">Sound</span>
+            <select className="select" value={state.sound} onChange={(e) => dispatch({ type: 'set', patch: { sound: e.target.value } })}>
+              <option value="auto">Match the instrument ({VOICE_BY_ID.get(inst.voice)?.name})</option>
+              {FAMILIES.map(([fam, label]) => (
+                <optgroup key={fam} label={label}>
+                  {VOICES.filter((v) => v.family === fam).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
           <fieldset className="field">
             <legend className="field__label">Accidentals</legend>
             <div className="seg" role="radiogroup">
@@ -222,8 +291,8 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
               ))}
             </div>
           </fieldset>
-          <label className="field">
-            <span className="field__label">Frets shown</span>
+          {inst.maxFrets > 0 && <label className="field">
+            <span className="field__label">{inst.family === 'bowed' ? 'Positions shown' : 'Frets shown'}</span>
             <select className="select" value={state.frets} onChange={(e) => dispatch({ type: 'set', patch: { frets: Number(e.target.value) } })}>
               {[12, 15, 17, 19, 21, 24].filter((n) => n <= inst.maxFrets).map((n) => (
                 <option key={n} value={n}>
@@ -231,7 +300,7 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
           <label className="field field--check">
             <input type="checkbox" checked={state.leftHanded} onChange={(e) => dispatch({ type: 'set', patch: { leftHanded: e.target.checked } })} />
             <span>

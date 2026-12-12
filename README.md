@@ -1,6 +1,6 @@
 # Fretboard
 
-A practice workbench for guitar, bass and ukulele. See any chord, scale or key on the neck, hear it, pick a playable fingering, tune up, let the microphone name the chord you are strumming, and ask a coach that answers by putting things on the fretboard.
+A practice workbench for guitar, bass, ukulele, violin, viola, cello and piano. See any chord, scale or key on the neck or keyboard, hear it, pick a playable fingering, tune up, let the microphone name the chord you are strumming, and ask a coach that answers by putting things on the fretboard.
 
 Live: https://fretboard-ten.vercel.app
 
@@ -8,7 +8,9 @@ Live: https://fretboard-ten.vercel.app
 
 - **Explore.** Chords (39 qualities), scales and modes (17), keys with diatonic triads or sevenths and Roman numerals, and a Notes view where you tap frets and Fretboard names the chord. Notes are spelled for the key (F♯ major has E♯, C°7 has B𝄫).
 - **Fingerings.** Voicings are searched, not looked up: every fret combination in a hand position is checked for the chord's tones, a playable span and finger count, barres are detected, and the results are ranked. This works on every tuning, including drop D, DADGAD, open tunings, bass and re-entrant ukulele.
-- **Hear it.** A plucked-string synth (Karplus–Strong) strums any shape or note.
+- **Hear it.** Recorded instruments play any shape or note: acoustic, classical and electric guitar, electric bass, harp, grand piano, organ, violin, viola, cello, double bass, flute, clarinet, saxophone, trumpet and xylophone (Settings, Sound), with a plucked-string synth (Karplus–Strong) while the recordings load. Samples are self-hosted under CC BY 3.0; see [CREDITS.md](CREDITS.md).
+- **Violin, viola, cello and piano.** The bowed instruments show a fretless fingerboard with beginner finger tapes (1 to 4) and semitone positions. The piano shows a keyboard: chords as one inversion at a time (root position, first, second, third), scales and keys on every octave, and keys you press name the chord.
+- **Playground.** A section of its own for writing and playing music. Write a part as notes (`C4 D4:0.5 C4+E4+G4:2`), as ASCII tab for any string instrument, or on a note grid; record it from an on-screen keyboard or fingerboard, the computer keyboard or a MIDI keyboard (with a one-bar count-in and optional snap to sixteenths); give each track its own instrument and sound; and play it back at 50–125% speed with a click and loop. Piano pieces fall onto the keyboard like a lesson video, each hand in its own colour, and you can practise one hand while the app plays the other: "Play along" counts the notes you hit in time, "Wait for me" stops at each note until you play it. Scores save in the browser and download or import as JSON. Starter pieces are public domain (Ode to Joy, Twinkle, the opening of Für Elise) or exercises.
 - **Progressions.** Build one from a key, or let the coach load one, then step through or play along at a set tempo.
 - **Listen.** A tuner (YIN pitch detection, cents from the nearest note and nearest open string) and a chord listener (spectral-peak chroma matched against chord templates that model overtones). The microphone opens only when you press the button and audio never leaves the device.
 - **Coach.** An agent with theory and display tools. It looks facts up rather than recalling them, shows chords, scales and progressions on your fretboard, offers alternatives as playable cards, switches instrument, and proposes practice plans as a card you add to the Practice tab. It can quiz you (questions and answers are generated and graded by the theory engine, never by the model), offers tappable follow-ups, looks at a photo (it writes down the frets it reads, names the chord with the engine and shows them as an editable card, because free vision models misread chord-diagram dots about half the time), and keeps earlier conversations on your device with edit-and-resend. Dictation is available where the browser supports speech recognition, and there is a hands-free voice mode (below).
@@ -113,9 +115,11 @@ LIVE=1 npx vitest run tests/live/coach.live.test.ts
 
 ```
 app/            Next.js App Router: page, layout, global styles, /api/coach
-components/     Workbench shell, Fretboard, Explorer, coach, listen and practice panels
+components/     Workbench shell, Fretboard, Keyboard, Explorer, Playground, coach, listen and practice panels
 lib/theory/     notes, chords, scales, instruments, voicing search
-lib/audio/      synth, pitch and chord detection
+lib/audio/      synth, sampled voices, pitch and chord detection
+lib/playground/ score model, note and tab text, player, starter pieces
+public/samples/ instrument samples (CC BY 3.0, see CREDITS.md)
 lib/agent/      coach loop, tools, instructions, model chain, workspace schema
 lib/progress/   on-device practice history
 tests/          unit tests and the live eval

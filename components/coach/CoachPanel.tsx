@@ -624,7 +624,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, name a chord from frets you type, or look at a photo (labels and tab numbers read well; dots in small chord diagrams often do not, so it will ask you to check). It teaches guitar, bass and ukulele theory; it can be wrong, so check anything important against the neck.
+              Ask about anything on the neck. The coach can see what you have open, explain it, put chords, scales and progressions on the fretboard, quiz you, build a practice plan, name a chord from frets you type, or look at a photo (labels and tab numbers read well; dots in small chord diagrams often do not, so it will ask you to check). It teaches theory for guitar, bass, ukulele, violin, viola, cello and piano; it can be wrong, so check anything important against the neck.
             </p>
             <ul className="starters">
               {starters.map((s) => (

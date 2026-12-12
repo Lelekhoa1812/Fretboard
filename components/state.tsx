@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { AccidentalPreference } from '@/lib/theory/notes';
-import type { Instrument } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, type Instrument } from '@/lib/theory/instruments';
 
 export type View = 'notes' | 'chords' | 'scales' | 'keys';
 export type Labels = 'notes' | 'intervals';
@@ -43,6 +43,8 @@ export interface WorkbenchState {
   theme: 'light' | 'dark' | 'system';
   /** Left-handed: the neck is drawn mirrored, nut on the right (or the lowest string on the right, upright). */
   leftHanded: boolean;
+  /** The sound played: a voice id from lib/audio/voices, or 'auto' for the instrument's own. */
+  sound: string;
 }
 
 export const initialState: WorkbenchState = {
@@ -67,6 +69,7 @@ export const initialState: WorkbenchState = {
   progressionIndex: 0,
   theme: 'system',
   leftHanded: false,
+  sound: 'auto',
 };
 
 export type Action =
@@ -91,6 +94,8 @@ function reducer(state: WorkbenchState, action: Action): WorkbenchState {
       return { ...state, notePcs: has ? state.notePcs.filter((p) => p !== action.pc) : [...state.notePcs, action.pc], coachNotes: null };
     }
     case 'tap': {
+      // A piano key ("k:60") toggles on its own: two hands can hold any keys at once.
+      if (action.key.startsWith('k:')) return { ...state, tapped: state.tapped.includes(action.key) ? state.tapped.filter((k) => k !== action.key) : [...state.tapped, action.key] };
       // one tapped fret per string, like a real hand
       const [s] = action.key.split(':');
       const others = state.tapped.filter((k) => k.split(':')[0] !== s);
@@ -119,6 +124,7 @@ const PERSIST_KEYS: (keyof WorkbenchState)[] = [
   'theme',
   'leftHanded',
   'progression',
+  'sound',
 ];
 const STORAGE_KEY = 'fretboard.workbench.v2';
 
@@ -130,7 +136,15 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) dispatch({ type: 'set', patch: JSON.parse(raw) });
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<WorkbenchState>;
+        // A setting from another version of the app (an instrument it no longer has) is dropped, not trusted.
+        if (saved.instrument && !INSTRUMENT_BY_ID.has(saved.instrument)) {
+          delete saved.instrument;
+          delete saved.tuning;
+        }
+        dispatch({ type: 'set', patch: saved });
+      }
     } catch {
       /* first visit or storage unavailable */
     }

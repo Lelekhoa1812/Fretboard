@@ -9,7 +9,7 @@ const music = Noto_Music({ subsets: ['music'], weight: '400', variable: '--font-
 const serif = Newsreader({ subsets: ['latin'], variable: '--font-serif', display: 'swap', axes: ['opsz'], style: ['normal', 'italic'] });
 
 export const metadata: Metadata = {
-  title: 'Fretboard — chords, scales and keys on guitar, bass and ukulele',
+  title: 'Fretboard — chords, scales and keys on guitar, bass, ukulele, strings and piano',
   description:
     'See any chord, scale or key on the neck, hear it, find playable fingerings, tune up, name the chord you are strumming, and ask a coach that can put the answer on the fretboard.',
   applicationName: 'Fretboard',

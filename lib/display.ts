@@ -1,5 +1,6 @@
 import { type Chord, getQuality, chordOnPc, identifyChord, parseChordSymbol, CHORD_QUALITIES } from './theory/chords';
-import { getTuning, INSTRUMENT_BY_ID } from './theory/instruments';
+import { getTuning, hasStrings, INSTRUMENT_BY_ID, PIANO_RANGE } from './theory/instruments';
+import { keyName, pianoChord } from './theory/piano';
 import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from './theory/notes';
 import { SCALE_BY_ID, diatonicChords, scaleOnPc, type Scale } from './theory/scales';
 import { findVoicings, type Voicing } from './theory/voicings';
@@ -41,7 +42,21 @@ export interface Display {
   voicing?: Voicing;
   identified?: { symbol: string; label: string; name: string }[];
   focusText: string; // compact description for the coach
+  /** Piano only: the keys to light, by MIDI number. */
+  keys?: KeyMark[];
 }
+
+export interface KeyMark {
+  midi: number;
+  role: MarkRole;
+  label: string;
+  interval?: string;
+}
+
+const INVERSIONS = ['Root position', 'First inversion', 'Second inversion', 'Third inversion'];
+/** The chord inversion a piano shows, kept in voicingId as "inv1" and so on. */
+export const inversionOf = (s: WorkbenchState) => Math.max(0, Number(/^inv(\d)$/.exec(s.voicingId ?? '')?.[1] ?? 0));
+export const inversionName = (i: number) => INVERSIONS[i] ?? `Inversion ${i}`;
 
 const DEGREE_NAMES: Record<string, string> = {
   '1': 'root', b2: 'minor 2nd', '2': '2nd', b3: 'minor 3rd', '#2': 'augmented 2nd', '3': 'major 3rd', '4': '4th',
@@ -60,6 +75,50 @@ export function currentChord(s: WorkbenchState): Chord {
 }
 
 export function computeDisplay(s: WorkbenchState): Display {
+  const d = computeNeck(s);
+  return hasStrings(s.instrument) ? d : withKeys(s, d);
+}
+
+/**
+ * The piano's picture of the same focus: a chord as one voicing around middle C, a scale or a
+ * set of notes on every key of that name, and keys the user pressed.
+ */
+function withKeys(s: WorkbenchState, d: Display): Display {
+  const name = (m: number) => keyName(m, (p) => noteLabel(noteFromPc(p, s.accidentals)));
+  const all = (pcs: Map<number, { role: MarkRole; label: string; interval?: string }>) => {
+    const out: KeyMark[] = [];
+    for (let m = PIANO_RANGE[0]; m <= PIANO_RANGE[1]; m++) {
+      const k = pcs.get(mod12(m));
+      if (k) out.push({ midi: m, ...k });
+    }
+    return out;
+  };
+  if (s.coachNotes?.length) return { ...d, keys: all(new Map(s.coachNotes.map((p) => [mod12(p), { role: 'note' as const, label: noteLabel(noteFromPc(p, s.accidentals)) }]))) };
+  if (d.scale) return { ...d, keys: all(new Map(d.scale.degrees.map((g) => [g.pc, { role: g.interval === '1' ? ('root' as const) : ('scale' as const), label: g.label, interval: g.interval }]))) };
+  if (d.chord) {
+    const inv = Math.min(inversionOf(s), d.chord.tones.length - 1);
+    const byPc = new Map(d.chord.tones.map((t) => [t.pc, t]));
+    const midis = pianoChord(d.chord.tones.map((t) => t.pc), d.chord.tones[0].pc, inv);
+    const keys = midis.map((m) => {
+      const t = byPc.get(mod12(m))!;
+      return { midi: m, role: t.interval === '1' ? ('root' as const) : ('tone' as const), label: t.label, interval: t.interval };
+    });
+    return { ...d, keys, voicings: undefined, voicing: undefined, muted: [], subtitle: s.caption ?? `${inversionName(inv)}: ${midis.map(name).join(' ')}`, focusText: `${d.chord.symbol}, piano ${inversionName(inv).toLowerCase()} ${midis.map(name).join(' ')}` };
+  }
+  // Notes view: the names picked light every key of that name; pressed keys are marked as tapped.
+  const keys = all(new Map(s.notePcs.map((p) => [p, { role: 'note' as const, label: noteLabel(noteFromPc(p, s.accidentals)) }])));
+  for (const m of pianoTaps(s)) {
+    const k = keys.find((x) => x.midi === m);
+    if (k) k.role = 'tapped';
+    else keys.push({ midi: m, role: 'tapped', label: noteLabel(noteFromPc(mod12(m), s.accidentals)) });
+  }
+  return { ...d, keys };
+}
+
+/** Keys pressed in the notes view, stored in tapped as "k:60". */
+export const pianoTaps = (s: WorkbenchState) => s.tapped.filter((k) => k.startsWith('k:')).map((k) => Number(k.slice(2))).filter(Number.isFinite);
+
+function computeNeck(s: WorkbenchState): Display {
   const tuning = getTuning(s.instrument, s.tuning);
   const frets = Math.min(s.frets, INSTRUMENT_BY_ID.get(s.instrument)?.maxFrets ?? 24);
 
@@ -167,17 +226,19 @@ function notesDisplay(s: WorkbenchState, strings: number[], frets: number): Disp
     }
   }
   // Read the notes from the bass up: tapped positions by pitch, then names picked above.
-  const byPitch = [...tappedPositions].sort((a, b) => a.midi - b.midi).map((p) => p.pc);
+  const pressed = pianoTaps(s).map((m) => ({ pc: mod12(m), midi: m }));
+  const byPitch = [...tappedPositions, ...pressed].sort((a, b) => a.midi - b.midi).map((p) => p.pc);
   const sorted = [...new Set([...byPitch, ...s.notePcs])];
   void pcs;
-  const bass = tappedPositions.length ? tappedPositions.reduce((a, b) => (a.midi <= b.midi ? a : b)).pc : undefined;
+  const lowest = [...tappedPositions, ...pressed];
+  const bass = lowest.length ? lowest.reduce((a, b) => (a.midi <= b.midi ? a : b)).pc : undefined;
   const identified = sorted.length >= 2
     ? identifyChord(sorted, { bassPc: bass, pref: s.accidentals }).slice(0, 3).map((m) => ({ symbol: m.chord.symbol, label: m.chord.label, name: m.chord.name }))
     : [];
   const labels = sorted.map((p) => noteLabel(noteFromPc(p, s.accidentals)));
   return {
     title: labels.length ? labels.join(' · ') : 'Notes',
-    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add another note to name a chord' : 'Tap frets on the neck or note names below',
+    subtitle: identified.length ? `Reads as ${identified[0].label}` : labels.length ? 'Add another note to name a chord' : hasStrings(s.instrument) ? 'Tap frets on the neck or note names below' : 'Press keys or pick note names below',
     legend: labels.map((l) => ({ label: l, role: 'note' })),
     marks: clip(marks, s.range),
     muted: [],
