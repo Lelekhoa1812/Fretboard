@@ -82,7 +82,7 @@ export const CASES: Case[] = [
   { id: 'uke-prog', instrument: 'ukulele', ask: 'Show me the chords C, Am, F, G on ukulele with fingers, and how to move between them.', level: 'beginner' },
   { id: 'uke-songs', instrument: 'ukulele', ask: 'Name three easy songs for a beginner ukulele player and the chords each uses.', level: 'beginner' },
   { id: 'bari-d-g', instrument: 'ukulele', tuning: 'baritone', ask: 'How do I play D major and G major on baritone ukulele, with fingers?' },
-  { id: 'uke-low-g', instrument: 'ukulele', ask: 'What is the difference between low G and high G tuning on a ukulele?' },
+  { id: 'uke-low-g', instrument: 'ukulele', ask: 'What is the difference between low G and high G tuning on a ukulele?', must: [/G3/, /G4/], forbid: [/(extends|adds|widens|grows|increases)[^.]{0,60}(range|compass)[^.]{0,30}an octave/i, /\bfingerings? (will |would )?(change|differ)/i, /(need to|have to|must) (adjust|relearn|change)[^.]{0,40}(fingering|shape|voicing)/i] },
   { id: 'piano-minor', instrument: 'piano', ask: 'Show me the A natural minor scale on piano with fingers for both hands.' },
   { id: 'piano-145', instrument: 'piano', ask: 'Teach me a I IV V I progression in C on piano, with fingers, I am a beginner.', level: 'beginner' },
   { id: 'piano-pedal', instrument: 'piano', ask: 'How do I use the sustain pedal on piano? I am a beginner.', level: 'beginner' },
