@@ -17,3 +17,8 @@ Depends on: none
 Status: built
 Verify: on violin, Chords, C, ask the coach "How do I play C as double stops?". The answer pairs C (finger 3, G string) with E (finger 1, D string), or G (finger 3, D string) with C (low 2, A string), and never names a note outside the chord. The show_on_fretboard result for a chord on a bowed instrument carries firstPosition and doubleStops; on guitar it carries neither (tests/instrument-fit.test.ts).
 Depends on: none
+
+## Story S-coach-4: A fretted scale's strings and frets come from the app, and receipts name scales as learners do
+Status: built
+Verify: on ukulele, ask the coach "Show me the A minor pentatonic scale in first position and tell me which fingers to use." The receipt reads "Put A minor pentatonic on the fretboard" (not "pentatonicMinor"), and the answer names only G, C, E and A strings with A at fret 2 on G, D at fret 2 on C, G at fret 3 on E and C at fret 3 on A. The show_on_fretboard result for a scale on a fretted instrument carries byString; on piano it does not (tests/instrument-fit.test.ts).
+Depends on: none

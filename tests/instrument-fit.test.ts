@@ -148,6 +148,25 @@ describe('first-position fingers and double stops for bowed chords', () => {
   });
 });
 
+describe('a fretted scale by string', () => {
+  it('lists the ukulele’s A minor pentatonic in first position string by string', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument: 'ukulele', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'A', scale: 'pentatonicMinor', fromFret: 0, toFret: 3 }, { toolCallId: 't', messages: [] })) as { byString?: string[] };
+    expect(r.byString).toEqual(['G string (string 4): G open, A fret 2', 'C string (string 3): C open, D fret 2', 'E string (string 2): E open, G fret 3', 'A string (string 1): A open, C fret 3']);
+  });
+  it('gives no list on piano', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'A', scale: 'pentatonicMinor' }, { toolCallId: 't', messages: [] })) as { byString?: string[] };
+    expect(r.byString).toBeUndefined();
+  });
+});
+
 describe('bass root and fifth', () => {
   it('places each root low and its fifth in the same hand position', async () => {
     const { describeRootFifth } = await import('../lib/theory/bass');

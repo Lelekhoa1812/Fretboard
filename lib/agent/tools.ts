@@ -317,6 +317,21 @@ export function buildTools(initial: Workspace) {
       return { string: `${OPEN_NAMES[open % 12]} string`, stops };
     });
   };
+  /** On a fretted instrument, each wanted note on each string within the frets shown (first position when no range is given). */
+  const frettedByString = (pcs: { pc: number; label: string }[], from = 0, to = 4) => {
+    const inst = INSTRUMENT_BY_ID.get(ws.instrument);
+    if (!inst || inst.family === 'bowed' || ws.instrument === 'piano') return undefined;
+    const t = currentTuning();
+    // Strings in playing order, numbered as players number them (string 1 is the one nearest the floor).
+    return t.strings.map((open, i) => {
+      const stops: string[] = [];
+      for (let fret = from; fret <= to; fret++) {
+        const d = pcs.find((x) => x.pc === (open + fret) % 12);
+        if (d) stops.push(`${d.label} ${fret === 0 ? 'open' : `fret ${fret}`}`);
+      }
+      return `${OPEN_NAMES[open % 12]} string (string ${t.strings.length - i}): ${stops.join(', ') || 'none'}`;
+    });
+  };
   const firstPosition = (pcs: { pc: number; label: string }[]) =>
     bowedStops(pcs)?.map((s) => `${s.string}: ${s.stops.map((x) => `${x.label} ${x.finger}`).join(', ')}`);
   /** Two different chord notes on neighbouring strings, each from the first-position list, so a bowed chord is taught as real double stops. */
@@ -1646,6 +1661,8 @@ const guitarTabs = tabs.length
             display: { kind: 'scale' as const, root: noteId(r), scale: input.scale, range: range(input), caption: input.caption },
             shownOn: shownOn(),
             firstPosition: firstPosition(sc.degrees),
+            // Name strings, frets and notes from here: the scale within the frets shown.
+            byString: frettedByString(sc.degrees, input.fromFret ?? 0, input.toFret ?? Math.max(4, (input.fromFret ?? 0) + 4)),
             facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
           };
         }

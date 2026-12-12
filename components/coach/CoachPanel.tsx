@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel, parseNote, pc } from '@/lib/theory/notes';
+import { SCALE_BY_ID } from '@/lib/theory/scales';
 import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
@@ -193,13 +194,16 @@ function applyTool(name: string, out: Record<string, any>, state: WorkbenchState
   void state;
 }
 
+/** A scale as a learner reads it ("A minor pentatonic"), never its internal id ("pentatonicMinor"). */
+const scaleName = (root: unknown, id: unknown) => `${typeof root === 'string' ? root : ''} ${SCALE_BY_ID.get(String(id))?.name ?? (id ? String(id) : 'scale')}`.trim();
+
 function receipt(name: string, input: Record<string, any> | undefined, out: Record<string, any> | undefined, surface = 'fretboard'): string | null {
   if (out?.error) return null;
   switch (name) {
     case 'show_on_fretboard': {
       const d = out?.display;
       if (!d) return `Updating the ${surface}`;
-      const what = d.kind === 'chord' ? parseChordSymbol(d.chord)?.label ?? d.chord : d.kind === 'scale' ? `${d.root} ${d.scale}` : (d.notes ?? []).join(' ');
+      const what = d.kind === 'chord' ? parseChordSymbol(d.chord)?.label ?? d.chord : d.kind === 'scale' ? scaleName(d.root, d.scale) : (d.notes ?? []).join(' ');
       return `Put ${what} on the ${surface}`;
     }
     case 'show_progression':
@@ -239,9 +243,9 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
     case 'lookup_chord':
       return `Checked ${(input?.symbols as string[] | undefined)?.join(', ') ?? 'chord'}`;
     case 'lookup_scale':
-      return `Checked ${input?.root ?? ''} ${input?.scale ?? 'scale'}`;
+      return `Checked ${scaleName(input?.root, input?.scale)}`;
     case 'key_harmony':
-      return `Worked out the chords of ${input?.tonic ?? ''} ${input?.scale ?? 'major'}`;
+      return `Worked out the chords of ${scaleName(input?.tonic, input?.scale ?? 'major')}`;
     case 'identify_chord':
       return 'Named the chord';
     case 'fretboard_notes':
