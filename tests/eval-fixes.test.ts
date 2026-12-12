@@ -22,7 +22,11 @@ describe('fixes from the live eval', () => {
     expect(stringNames(getTuning('ukulele', 'standard'))).toEqual(['G', 'C', 'E', 'A']);
     const [e] = await exec(buildTools(ws).lookup_chord, { symbols: ['E'] });
     const open = e.voicings.find((v: { id: string }) => v.id === '0-2-2-1-0-0');
-    expect(open.byString).toBe('low E open, A fret 2, D fret 2, G fret 1, B open, high E open');
+    expect(open.byString).toBe('low E open, A fret 2 (B), D fret 2 (E), G fret 1 (G♯), B open, high E open');
+    // Drop D: the fourth string is the D string, not a "high D"; each fretted stop names its note.
+    expect(stringNames(getTuning('guitar', 'dropD'))).toEqual(['low D', 'A', 'D', 'G', 'B', 'E']);
+    const [d5] = await exec(buildTools({ ...ws, tuning: 'dropD' }).lookup_chord, { symbols: ['D5'] });
+    expect(d5.voicings.map((v: { byString: string }) => v.byString)).toContain('low D muted, A fret 5 (D), D fret 7 (A), G fret 7 (D), B muted, E muted');
   });
 
   it('counts an original as a version when one site ranks a cover far above it', () => {

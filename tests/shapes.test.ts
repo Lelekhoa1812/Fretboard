@@ -90,4 +90,9 @@ describe('tunings and power chords near a shape', () => {
   it('still catches a wrong shape named as a chord', () => {
     expect(findShapes('The D chord: x32010', g)[0].verdict).toBe('mismatch');
   });
+  it('reads "G5 (5 5 5 x x x)" as naming G5, not an earlier lone D', () => {
+    const dropD = getTuning('guitar', 'dropD');
+    const f = findShapes('The bottom strings are tuned D, A, and D, so a one-finger barre at fret 5 gives you G5 (5 5 5 x x x).', dropD);
+    expect(f[0]).toMatchObject({ verdict: 'ok', claimed: 'G5' });
+  });
 });

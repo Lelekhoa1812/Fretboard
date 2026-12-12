@@ -83,7 +83,9 @@ export function stringNames(t: Tuning): string[] {
   return names.map((n, i) => {
     if (names.filter((x) => x === n).length < 2) return n;
     const same = t.strings.filter((_, j) => names[j] === n);
-    return t.strings[i] === Math.min(...same) ? `low ${n}` : t.strings[i] === Math.max(...same) ? `high ${n}` : n;
+    // "high" only for the top string (a guitar's high E): drop D's fourth string is the D string, not a "high D".
+    const top = t.strings[i] === Math.max(...t.strings);
+    return t.strings[i] === Math.min(...same) ? `low ${n}` : top ? `high ${n}` : n;
   });
 }
 
@@ -101,7 +103,8 @@ export const voicingSummary = (v: Voicing, t?: Tuning) => ({
   bassInterval: v.bassInterval,
   tags: v.tags,
   notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
-  ...(t ? { byString: stringNames(t).map((name, i) => `${name} ${v.frets[i] === null ? 'muted' : v.frets[i] === 0 ? 'open' : `fret ${v.frets[i]}`}`).join(', ') } : {}),
+  // Each fretted stop carries its note, so a shape cannot be retold as another ("a barre at fret 5").
+  ...(t ? { byString: stringNames(t).map((name, i) => { const f = v.frets[i]; return `${name} ${f === null ? 'muted' : f === 0 ? 'open' : `fret ${f} (${v.notes.find((n) => n.string === i)?.label ?? noteId(noteFromPc(mod12(t.strings[i] + f), 'sharps'))})`}`; }).join(', ') } : {}),
 });
 
 /** The text of the latest user message in a tool call's context. */
@@ -329,6 +332,35 @@ export function buildTools(initial: Workspace) {
     });
   };
   /** On a fretted instrument, each wanted note on each string within the frets shown (first position when no range is given). */
+  /** How the fretting hand moves between two chords' common shapes: which finger goes where, which stays. */
+  const changeFacts = (c0: NonNullable<ReturnType<typeof parseChordSymbol>>, c1: NonNullable<ReturnType<typeof parseChordSymbol>>) => {
+    const parsed = [c0, c1];
+        const tuning = currentTuning();
+        const voicings = parsed.map((c) => commonVoicing(c!, tuning));
+        const shapes = parsed.map((c, n) => {
+          const v = voicings[n];
+          return { chord: c!.symbol, frets: v ? v.frets.map((f) => (f === null ? 'x' : String(f))).join('-') : null };
+        });
+        // Where each fretting finger is in each shape, as players say it (string 1 = highest).
+        const where = (v: (typeof voicings)[number], finger: number) => {
+          if (!v) return null;
+          const at = v.frets.map((f, i) => (v.fingers[i] === finger && f ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean);
+          return at.length ? at.join(' and ') : null;
+        };
+        const moves = [1, 2, 3, 4]
+          .map((f) => {
+            const from = where(voicings[0], f);
+            const to = where(voicings[1], f);
+            if (!from && !to) return null;
+            const name = ['', 'index', 'middle', 'ring', 'little'][f];
+            return from === to ? `${name} finger stays on ${from}` : `${name} finger: ${from ?? 'not used'} → ${to ?? 'lifted'}`;
+          })
+          .filter(Boolean);
+        // Fingers that stay on the same string and fret in both shapes: the anchor to keep down.
+        const [a, b] = shapes.map((s) => s.frets?.split('-'));
+        const common = a && b ? a.map((f, i) => (f !== 'x' && f !== '0' && f === b[i] ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean) : [];
+    return { pair: `${c0.symbol}–${c1.symbol}`, shapes, moves, sharedFretted: common.length ? common : 'none: no finger stays on the same string and fret, so the whole hand moves as one shape' };
+  };
   const frettedByString = (pcs: { pc: number; label: string }[], from = 0, to = 4) => {
     const inst = INSTRUMENT_BY_ID.get(ws.instrument);
     if (!inst || inst.family === 'bowed' || ws.instrument === 'piano') return undefined;
@@ -403,6 +435,8 @@ export function buildTools(initial: Workspace) {
   let foundTabs: FoundTab[] = [];
   // Tabs loaded while find_song checked them, so show_tab plays the same notes without loading them again.
   let checkedPages = new Map<string, TabPage>();
+  // Change drills already put in this answer: a second card for the same pair would only repeat the first.
+  const drills = new Set<string>();
   // The names the song was searched under, so show_tab can check the tab it loads is that song.
   let soughtTitles: string[] = [];
   let soughtArtist: string | undefined;
@@ -730,38 +764,18 @@ export function buildTools(initial: Workspace) {
         const bad = chords.filter((_, n) => !parsed[n]);
         if (bad.length) return { error: `Not a chord name: ${bad.join(', ')}` };
         if (parsed[0]!.symbol === parsed[1]!.symbol) return { error: 'Give two different chords.' };
-        const tuning = currentTuning();
-        const voicings = parsed.map((c) => commonVoicing(c!, tuning));
-        const shapes = parsed.map((c, n) => {
-          const v = voicings[n];
-          return { chord: c!.symbol, frets: v ? v.frets.map((f) => (f === null ? 'x' : String(f))).join('-') : null };
-        });
-        // Where each fretting finger is in each shape, as players say it (string 1 = highest).
-        const where = (v: (typeof voicings)[number], finger: number) => {
-          if (!v) return null;
-          const at = v.frets.map((f, i) => (v.fingers[i] === finger && f ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean);
-          return at.length ? at.join(' and ') : null;
-        };
-        const moves = [1, 2, 3, 4]
-          .map((f) => {
-            const from = where(voicings[0], f);
-            const to = where(voicings[1], f);
-            if (!from && !to) return null;
-            const name = ['', 'index', 'middle', 'ring', 'little'][f];
-            return from === to ? `${name} finger stays on ${from}` : `${name} finger: ${from ?? 'not used'} → ${to ?? 'lifted'}`;
-          })
-          .filter(Boolean);
+        const key = [parsed[0]!.symbol, parsed[1]!.symbol].sort().join('|');
+        if (drills.has(key)) return { error: `The ${parsed[0]!.symbol}–${parsed[1]!.symbol} drill is already in this answer. Refer to the card above; do not start it again.` };
+        drills.add(key);
+        const { shapes, moves, sharedFretted } = changeFacts(parsed[0]!, parsed[1]!);
         const pair = `${parsed[0]!.symbol}–${parsed[1]!.symbol}`;
         const past = ws.practice?.changes?.find((x) => x.startsWith(`${pair}:`));
-        // Fingers that stay on the same string and fret in both shapes: the anchor to keep down.
-        const [a, b] = shapes.map((s) => s.frets?.split('-'));
-        const common = a && b ? a.map((f, i) => (f !== 'x' && f !== '0' && f === b[i] ? `string ${tuning.strings.length - i} fret ${f}` : null)).filter(Boolean) : [];
         return {
           applied: true,
           pair,
           shapes,
           moves,
-          sharedFretted: common.length ? common : 'none: no finger stays on the same string and fret, so the whole hand moves as one shape',
+          sharedFretted,
           past: past ?? null,
           note: 'Describe the change only from moves and sharedFretted; do not claim any other shared fingers. The card counts and keeps the best score; the minute starts when the first chord rings.',
         };
@@ -1201,6 +1215,9 @@ const guitarTabs = tabs.length
         const asPart = needsPart(ws.instrument);
         const fromMemory = !songSource || song.fromMemory === true;
         const lv = (ws.practice?.level ?? 'beginner') as (typeof LEVELS)[number];
+        // The key the song sounds in, worked out from the chords and the capo they are written for: the card
+        // header says "sounds in", so a key the model gives for the shapes would be a semitone or more out.
+        const key = soundingKey(song.sections.flatMap((x) => x.chords), song.capo, song.key) ?? null;
         const g = song.groove ? GROOVE_BY_ID.get(song.groove) : undefined;
         // The sheet's own strumming, only from the sheet the coach found (never a pattern the model wrote).
         const st = song.sourceStrum && sheetStrums && song.sourceUrl === sheetStrums.url ? sheetStrums.strums[0] : undefined;
@@ -1227,6 +1244,7 @@ const guitarTabs = tabs.length
             groove: null,
             parts,
             instrument: ws.instrument,
+            key,
             facts: Object.fromEntries(PART_LEVELS.map((lv) => [lv, partFacts(parts[lv], ws.instrument)])),
             // On bass, where each chord's root and fifth sit: the only strings and frets the coach may name.
             ...(ws.instrument.startsWith('bass') ? { bassPositions: [...new Set(played.map((x) => x.chord))].slice(0, 12).map((c) => { const ch = parseChordSymbol(c); return ch ? describeRootFifth(ch, currentTuning().strings) : null; }).filter(Boolean) } : {}),
@@ -1236,15 +1254,25 @@ const guitarTabs = tabs.length
             note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
           };
         }
+        // Every change between neighbouring chords at the user's level, with how the fingers move, so the
+        // coach describes a change from the shapes the card shows rather than from another instrument's.
+        const played = arrangements[LEVELS.indexOf(lv)]?.sections.flatMap((x) => x.chords) ?? [];
+        const pairs = [...new Set(played.map((c, n) => (n && c !== played[n - 1] ? `${played[n - 1]}|${c}` : '')).filter(Boolean))].slice(0, 8);
+        const changes = pairs
+          .map((p) => p.split('|').map((c) => parseChordSymbol(c)))
+          .filter((p): p is [NonNullable<ReturnType<typeof parseChordSymbol>>, NonNullable<ReturnType<typeof parseChordSymbol>>] => !!p[0] && !!p[1] && p[0].symbol !== p[1].symbol)
+          .map(([a, b]) => { const f = changeFacts(a, b); return { pair: f.pair, moves: f.moves, sharedFretted: f.sharedFretted }; });
         return {
           applied: true,
+          key,
+          changes,
           arrangements,
           groove: fromSheet ?? (g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null),
           fromMemory,
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
           yourLevel: lv,
-          note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again.`,
+          note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again. To say how a change feels, use only that pair's moves and sharedFretted in changes (fingers, not frets); never describe a shape or a finger from memory or from another instrument.`,
         };
       },
       // The card needs every level's notes; the model needs only the facts.

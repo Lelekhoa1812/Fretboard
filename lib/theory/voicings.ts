@@ -343,12 +343,33 @@ const BARRE: Record<string, { E: (number | null)[]; A: (number | null)[] }> = {
 };
 
 const STANDARD = [40, 45, 50, 55, 59, 64];
+
+/**
+ * The first shapes every ukulele method teaches (G C E A), with their usual fingers: C with the ring finger,
+ * Am with the middle, G as 1-3-2. Without these the generic finger rule gives the index to every single note.
+ */
+const UKE = [67, 60, 64, 69];
+const UKE_SHAPES: Record<string, [string, string]> = {
+  '0:maj': ['0003', '0003'], '2:maj': ['2220', '1230'], '5:maj': ['2010', '2010'], '7:maj': ['0232', '0132'],
+  '9:maj': ['2100', '2100'], '10:maj': ['3211', '3211'],
+  '9:m': ['2000', '2000'], '2:m': ['2210', '2310'], '4:m': ['0432', '0321'], '7:m': ['0231', '0231'],
+  '0:7': ['0001', '0001'], '2:7': ['2223', '1112'], '4:7': ['1202', '1203'], '7:7': ['0212', '0213'], '9:7': ['0100', '0100'],
+  '9:m7': ['0000', '0000'], '0:maj7': ['0002', '0002'],
+};
 const same = (a: (number | null)[], b: (number | null)[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** The standard open or barre shape for a chord in standard guitar tuning, if there is one, with its method-book fingering. */
 export function standardShape(chord: Chord, tuning: Tuning): Voicing | null {
-  if (chord.bass || !same(tuning.strings, STANDARD)) return null;
+  if (chord.bass) return null;
   const rootPc = chord.tones[0].pc;
+  if (same(tuning.strings, UKE) || same(tuning.strings, [55, 60, 64, 69])) {
+    const u = UKE_SHAPES[`${rootPc}:${chord.quality.id}`];
+    const v = u && voicingAt(chord, tuning, [...u[0]].map(Number));
+    if (!v) return null;
+    const fingers = [...u[1]].map(Number);
+    return { ...v, tags: [...new Set([...(v.tags ?? []), 'standard'])], fingers, notes: v.notes.map((n) => ({ ...n, finger: fingers[n.string] ?? n.finger })) };
+  }
+  if (!same(tuning.strings, STANDARD)) return null;
   const want: { frets: (number | null)[]; fingers?: string }[] = [];
   const open = OPEN_SHAPES[`${rootPc}:${chord.quality.id}`];
   if (open) want.push({ frets: [...open].map((ch) => (ch === 'x' ? null : Number(ch))), fingers: OPEN_FINGERS[open] });
@@ -395,5 +416,7 @@ export function voicingAt(chord: Chord, tuning: Tuning, frets: (number | null)[]
   const bassPc = chord.bass ? pcOfNote(chord) : chord.tones[0].pc;
   const fretted = frets.filter((f): f is number => f !== null && f > 0);
   const span = fretted.length ? Math.max(4, Math.max(...fretted) - Math.min(...fretted) + 1) : 4;
-  return evaluate(frets, tuning.strings, chord, tonePcs, required, bassPc, true, 2, span, true);
+  // A re-entrant tuning (a ukulele's high G) has no fixed lowest string, so the root need not be the lowest note.
+  const reentrant = tuning.strings.some((m, i) => i > 0 && m < tuning.strings[i - 1]);
+  return evaluate(frets, tuning.strings, chord, tonePcs, required, bassPc, !reentrant, 2, span, true);
 }

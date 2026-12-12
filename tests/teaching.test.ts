@@ -276,6 +276,8 @@ describe('chord_changes', () => {
     expect(gc.sharedFretted).toMatch(/^none/);
     expect(await exec(t.chord_changes, { chords: ['C', 'Q'] })).toHaveProperty('error');
     expect(await exec(t.chord_changes, { chords: ['G', 'G'] })).toHaveProperty('error');
+    // The same pair again in one answer (either way round) is refused: one drill card per pair.
+    expect((await exec(t.chord_changes, { chords: ['Am', 'C'] })).error).toMatch(/already in this answer/);
   });
 
   it('progress keeps the best score per pair for the coach', async () => {

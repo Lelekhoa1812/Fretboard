@@ -87,3 +87,30 @@ describe('songs and pieces follow the instrument', () => {
     expect(r.tab.events.length).toBe(7);
   });
 });
+
+describe('ukulele songs use ukulele shapes and the key they really sound in', () => {
+  it('teaches the method-book ukulele fingers', async () => {
+    const { commonVoicing } = await import('@/lib/theory/voicings');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const uke = getTuning('ukulele', 'standard');
+    const at = (s: string) => commonVoicing(parseChordSymbol(s)!, uke)!;
+    expect(at('C').frets).toEqual([0, 0, 0, 3]);
+    expect(at('C').fingers).toEqual([0, 0, 0, 3]);
+    expect(at('G').fingers).toEqual([0, 1, 3, 2]);
+    expect(at('Am').fingers).toEqual([2, 0, 0, 0]);
+  });
+  it('a stated minor key settles the relative-minor question, and the capo moves it', async () => {
+    const { soundingKey } = await import('@/lib/songs/harmony');
+    const riff = ['Am', 'G', 'C', 'F'];
+    expect(soundingKey(riff, 1, 'Am')).toBe('Bbm');
+    expect(soundingKey(riff, 1, 'Bbm')).toBe('Bbm');
+    expect(soundingKey(['G', 'C', 'D', 'G'], 2, undefined)).toBe('A');
+  });
+  it('show_song gives the sounding key and how each change moves the fingers on ukulele', async () => {
+    const r = await exec(buildTools(wsFor('ukulele')).show_song, { title: 'R', artist: 'V', key: 'Am', capo: 1, sections: [{ name: 'V', chords: ['Am', 'G', 'C', 'F'] }] });
+    expect(r.key).toBe('Bbm');
+    const gc = r.changes.find((c: { pair: string }) => c.pair === 'G–C');
+    expect(gc.moves.join(' ')).toMatch(/ring finger: string 2 fret 3 → string 1 fret 3/);
+  });
+});

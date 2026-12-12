@@ -42,3 +42,8 @@ Depends on: none
 Status: built
 Verify: on 5-string bass, ask for E minor pentatonic low down. byString for frets 0 to 5 puts the hand in second position (fret 2 finger 1 to fret 5 finger 4) and never gives a finger above 4; the coach repeats those fingers (tests/instrument-fit.test.ts, "a window wider than the hand"). Cello D major and piano F major answers were checked correct with no change.
 Depends on: none
+
+## Story S-coach-9: Ukulele and drop D shapes are named and fingered as players learn them
+Status: built
+Verify: on ukulele, chord shapes use method-book fingers (C 0003 ring finger, Am 2000 middle, G 0232 as 1-3-2); a song card says "sounds in B♭m, capo 1" for Am-G-C-F with capo 1 and a stated Am, and the coach describes a change only from show_song's changes facts; one drill card per chord pair per answer. In drop D the fourth string is "D" (not "high D"), each fretted stop names its note ("A fret 5 (D)"), and "G5 (5 5 5 x x x)" is checked as G5 (tests/instrument-songs.test.ts, eval-fixes.test.ts, teaching.test.ts, shapes.test.ts).
+Depends on: none

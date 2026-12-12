@@ -146,6 +146,22 @@ const SYMBOL = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
  */
 export function soundingKey(chords: string[], capo: number | undefined, stated: string | undefined): string | undefined {
   const shapes = keyOfChords(chords);
-  if (shapes && shapes.fit >= 0.75 && (capo || !stated)) return `${SYMBOL[mod12(shapes.tonic + (capo ?? 0))]}${shapes.mode === 'minor' ? 'm' : ''}`;
+  if (shapes && shapes.fit >= 0.75 && (capo || !stated)) {
+    let tonic = shapes.tonic;
+    let minor = shapes.mode === 'minor';
+    // The same chords fit a major key and its relative minor (Am G C F: C major or A minor). A stated key
+    // settles which: if it names the shapes' key or its relative, keep its tonic and mode; if it already names
+    // the sounding key, it stands.
+    const m = stated?.trim().match(/^([A-G])([#b♯♭]?)\s*(m(?!aj)|min|minor)?/i);
+    if (m) {
+      const pcOf = (l: string, acc: string) => mod12({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[l.toUpperCase() as 'C'] + (/[#♯]/.test(acc) ? 1 : /[b♭]/.test(acc) ? -1 : 0));
+      const sp = pcOf(m[1], m[2]);
+      const sMinor = !!m[3];
+      const majorOf = (pc: number, isMinor: boolean) => mod12(isMinor ? pc + 3 : pc);
+      if (majorOf(sp, sMinor) === majorOf(tonic, minor)) { tonic = sp; minor = sMinor; }
+      else if (capo && majorOf(mod12(sp - capo), sMinor) === majorOf(tonic, minor)) return stated;
+    }
+    return `${SYMBOL[mod12(tonic + (capo ?? 0))]}${minor ? 'm' : ''}`;
+  }
   return stated;
 }

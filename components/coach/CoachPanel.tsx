@@ -1170,7 +1170,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
     return <PartCard title={inp.title} by={inp.artist ?? inp.composer} instrument={out.instrument} parts={out.parts} level={out.level ?? out.yourLevel} notes={out.notes} fromMemory={out.fromMemory} source={out.from ?? null} interactive={last} />;
   }
   if (name === 'show_song' && done && part.output?.applied && part.input) {
-    return <SongCard song={{ ...(part.input as unknown as SongInput), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} check={(part.output.check ?? null) as SourceCheck | null} onSend={onSend} interactive={last} />;
+    return <SongCard song={{ ...(part.input as unknown as SongInput), ...(typeof part.output.key === 'string' ? { key: part.output.key } : {}), fromMemory: typeof part.output.fromMemory === 'boolean' ? part.output.fromMemory : (part.input as unknown as SongInput).fromMemory }} arrangements={part.output.arrangements as Arrangement[]} groove={(part.output.groove ?? null) as Rhythm | null} check={(part.output.check ?? null) as SourceCheck | null} onSend={onSend} interactive={last} />;
   }
   if (name === 'show_tab' && done && part.output?.applied && part.input) {
     return <TabCard input={part.input as unknown as TabInput} output={part.output as unknown as TabOutput} onSend={onSend} interactive={last} />;

@@ -77,7 +77,8 @@ function claimedBefore(text: string, at: number): string | undefined {
     if (runs.some(([a, b]) => idx >= a && idx < b)) continue;
     let sym = m[3] ? readSymbol(m[2], m[3] === 'minor' ? 'm' : '') : readSymbol(m[2], m[4] ?? '');
     if (!sym) continue;
-    const plain = sym.length <= 2 && !/m/.test(sym.slice(1));
+    // A bare letter (with its accidental): "G5" or "C7" names a chord even when a bracket or "shape" follows.
+    const plain = !m[3] && !m[4];
     const after = window.slice(idx + m[0].length);
     // "the D power chord" names D5; "the D chord" names D.
     const named = /^\s+(power\s+)?chord\b/i.exec(after);
