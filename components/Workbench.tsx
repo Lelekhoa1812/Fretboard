@@ -20,6 +20,7 @@ import { PracticePanel } from './practice/PracticePanel';
 import { IconCalendar, IconClose, IconCoach, IconKeys, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
 import { Playground, openPlaygroundTab } from './playground/Playground';
 import { keepMain, openedPiece, readMain } from '@/lib/playground/resume';
+import { readOpenLesson } from '@/lib/lessons/current';
 import { Welcome, type Door } from './Welcome';
 import { OPEN_EVENT } from '@/lib/playground/score';
 import { ShellProvider } from './shell';
@@ -62,7 +63,8 @@ function useWide() {
  */
 function focusSoon(selector: string, tries = 10) {
   requestAnimationFrame(() => {
-    const el = document.querySelector<HTMLElement>(selector);
+    // The last match: a chat can hold several lesson cards, and the live one is the latest.
+    const el = [...document.querySelectorAll<HTMLElement>(selector)].pop();
     if (el && el.offsetParent !== null) {
       if (!el.matches('button, a[href], input, select, textarea, [tabindex]')) el.setAttribute('tabindex', '-1');
       el.focus();
@@ -123,14 +125,20 @@ function Shell() {
   // A returning visit opens where the learner left off: the Fretboard or the Playground (which
   // reopens its tab and the piece left open). Landing on the Fretboard with a piece still open
   // offers one way back to it.
-  const [carryOn, setCarryOn] = useState<string | null>(null);
+  // A piece left open in the Playground comes first; otherwise a lesson left part-way in the coach.
+  const [carryOn, setCarryOn] = useState<{ kind: 'piece' | 'lesson'; title: string } | null>(null);
   const restored = useRef(false);
   useEffect(() => {
     const m = readMain();
     if (m === 'playground') {
       setMainView('playground');
       setTab('playground');
-    } else if (m === 'explore') setCarryOn(openedPiece(ws.instrument)?.title ?? null);
+    } else {
+      // No stored place means the learner never left the Fretboard, which is where it starts.
+      const piece = openedPiece(ws.instrument)?.title;
+      const lesson = readOpenLesson();
+      setCarryOn(piece ? { kind: 'piece', title: piece } : lesson ? { kind: 'lesson', title: `${lesson.title}, step ${lesson.step + 1} of ${lesson.steps}` } : null);
+    }
     // Read once, at landing: the instrument then is the one the piece is offered on.
   }, []);
   useEffect(() => {
@@ -149,6 +157,10 @@ function Shell() {
     },
     [],
   );
+  const openLesson = useCallback(() => {
+    openPanel('coach');
+    focusSoon('#panel-coach .lesson .lesson__steptitle');
+  }, [openPanel]);
   const askForPlan = useCallback(() => {
     openPanel('coach');
     setPrefill((p) => ({ text: 'Make me a one-week practice plan, about 20 minutes a day, for ', n: (p?.n ?? 0) + 1 }));
@@ -244,6 +256,11 @@ function Shell() {
               <button
                 className="btn btn--primary btn--sm"
                 onClick={() => {
+                  if (carryOn.kind === 'lesson') {
+                    setCarryOn(null);
+                    openLesson();
+                    return;
+                  }
                   openPlaygroundTab('learn');
                   focusSoon('#pg-tab-learn');
                   setSeenPlayground(true);
@@ -251,7 +268,7 @@ function Shell() {
                   else setTab('playground');
                 }}
               >
-                Carry on with {carryOn}
+                Carry on with {carryOn.title}
               </button>
             </div>
           )}
@@ -294,7 +311,7 @@ function Shell() {
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={wide ? `tab-${id}` : `nav-${id}`} className="app__panel" hidden={active !== id}>
               {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} calm={welcome} />}
               {id === 'listen' && <ListenPanel onHeard={onHeard} />}
-              {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} />}
+              {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} onOpenLesson={openLesson} />}
             </div>
           ))}
         </aside>

@@ -1,12 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
 import { parseNote, pc } from '@/lib/theory/notes';
 import { GROOVE_BY_ID } from '@/lib/theory/rhythm';
 import { generateQuiz, type QuizTopic } from '@/lib/quiz/generate';
 import { quizLevelFor } from '@/lib/lessons/curriculum';
-import { setCurrentLesson } from '@/lib/lessons/current';
+import { keepOpenLesson, lessonFinished, readOpenLesson, setCurrentLesson } from '@/lib/lessons/current';
 import { logEvent } from '@/lib/progress/store';
 import { recordAnswers } from '@/lib/progress/mastery';
 import { typeset } from '../Typeset';
@@ -53,12 +53,27 @@ const LEVEL_LABEL: Record<Level, string> = { beginner: 'Beginner', intermediate:
 export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; onSend: (t: string) => void; interactive: boolean }) {
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
-  const [i, setI] = useState(0);
+  // A lesson left part-way reopens at the step the learner reached (only the latest, live card).
+  const [i, setI] = useState(() => {
+    const n = lesson.steps?.length ?? 0;
+    // A finished lesson reopens on its last step, where What's next? is.
+    if (interactive && n && lessonFinished(lesson.title)) return n - 1;
+    const kept = interactive ? readOpenLesson() : null;
+    return kept && kept.title === lesson.title && kept.steps === n ? kept.step : 0;
+  });
   const [checking, setChecking] = useState(false);
   const [drilling, setDrilling] = useState(false);
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useState(() => interactive && lessonFinished(lesson.title));
   const steps = lesson.steps ?? [];
   const step = steps[i];
+  // The live card records that this lesson is under way, so the Fretboard and Practice can offer Carry on.
+  useEffect(() => {
+    if (!interactive || !steps.length || finished) return;
+    keepOpenLesson({ title: lesson.title, unit: lesson.unit, step: i, steps: steps.length });
+    setCurrentLesson(`"${lesson.title}" (${level}), step ${i + 1} of ${steps.length}: ${steps[i]?.title ?? ''}`);
+    // Only when the card first goes live; later steps are recorded by go().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactive]);
   const level = (LEVEL_LABEL[lesson.level] ? lesson.level : 'beginner') as Level;
 
   const go = (n: number) => {
@@ -66,6 +81,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
     setChecking(false);
     setDrilling(false);
     setCurrentLesson(`"${lesson.title}" (${level}), step ${n + 1} of ${steps.length}: ${steps[n]?.title ?? ''}`);
+    keepOpenLesson({ title: lesson.title, unit: lesson.unit, step: n, steps: steps.length });
   };
 
   const quiz = useMemo(
@@ -146,6 +162,7 @@ export function LessonCard({ lesson, onSend, interactive }: { lesson: Lesson; on
   const finish = () => {
     setFinished(true);
     setCurrentLesson(undefined);
+    keepOpenLesson({ title: lesson.title, unit: lesson.unit, step: i, steps: steps.length }, true);
     logEvent({ type: 'lesson', title: lesson.title, level, unit: lesson.unit });
   };
 

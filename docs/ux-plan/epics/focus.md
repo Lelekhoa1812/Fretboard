@@ -16,3 +16,13 @@ Depends on: none
 Status: built
 Verify: with the keyboard alone, Enter on a welcome path moves focus to where it leads: Learn a piece to the Learn a piece tab, Learn the basics to the Practice heading, Just explore to the selected Chords button. Enter on a piece moves focus to its title, and Enter on "← Pieces" returns it to that piece. A reload that reopens a piece does not move focus.
 Depends on: none
+
+## Story S-focus-4: The neck starts inside a phone's first screen
+Status: built
+Verify: at 375x812 on guitar Chords, the neck starts at about 570px (was 675), so the open strings, the nut and the first fret show above the bottom bar. Fingering cards sit side by side (diagram, then frets and tags) and show the full fret list (for example "x 3 2 0 1 0"). The note chips read "1 C" on one line.
+Depends on: none
+
+## Story S-focus-5: A lesson left part-way is picked up where it was
+Status: built
+Verify: start a lesson in the coach, move to step 2 and reload. The Fretboard shows "Carry on with {lesson}, step 2 of 3", which opens the coach at step 2 with focus on the step title, on a phone and on desktop. Practice shows Carry on on that lesson's row instead of Teach me. After Finish lesson and a reload, there is no Carry on, and the card opens on its last step with What's next?
+Depends on: none

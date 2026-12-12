@@ -2,7 +2,7 @@
 
 import { useShell } from '../shell';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
 import { parseNote, pc } from '@/lib/theory/notes';
 import { SCALE_BY_ID } from '@/lib/theory/scales';
@@ -23,6 +23,7 @@ import {
 import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import { IconCheck } from '../icons';
 import { unitsFor } from '@/lib/lessons/curriculum';
+import { readOpenLesson, type OpenLesson } from '@/lib/lessons/current';
 import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
@@ -30,7 +31,7 @@ import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { LEVELS } from '../coach/LevelPicker';
 
 
-export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; onAsk?: (text: string) => void }) {
+export function PracticePanel({ onAskCoach, onAsk, onOpenLesson }: { onAskCoach: () => void; onAsk?: (text: string) => void; onOpenLesson?: () => void }) {
   const p = useProgress();
   const days = useMemo(() => activeDays(p), [p]);
   const s = streak(p);
@@ -57,7 +58,7 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
         </div>
       </section>
 
-      <LearningPath p={p} onAsk={onAsk} />
+      <LearningPath p={p} onAsk={onAsk} onOpenLesson={onOpenLesson} />
 
       <dl className="stats">
         <div className="stat">
@@ -114,8 +115,11 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
 }
 
 /** The units for the learner's level, with the ones finished in a lesson ticked. */
-function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) => void }) {
+function LearningPath({ p, onAsk, onOpenLesson }: { p: ProgressData; onAsk?: (text: string) => void; onOpenLesson?: () => void }) {
   const { state } = useWorkbench();
+  // A lesson left part-way is picked up where it was, not asked for again from step 1.
+  const [under, setUnder] = useState<OpenLesson | null>(null);
+  useEffect(() => setUnder(readOpenLesson()), [p]);
   const level = (p.level ?? 'beginner') as Level;
   const units = unitsFor(level, state.instrument);
   const done = new Set(
@@ -140,10 +144,16 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
               {/* Only the next lesson says what it covers: the rest are a list to come back to. */}
               {u === next && <span className="path__goals">{u.goals.join(' · ')}</span>}
             </span>
-            {onAsk && (
-              <button className="btn btn--secondary btn--sm" aria-label={`${done.has(u.id) ? 'Again' : 'Teach me'}: ${u.title}`} onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>
-                {done.has(u.id) ? 'Again' : 'Teach me'}
+            {under && onOpenLesson && (under.unit === u.id || under.title.toLowerCase().includes(u.title.toLowerCase())) ? (
+              <button className="btn btn--primary btn--sm" aria-label={`Carry on: ${u.title}, step ${under.step + 1} of ${under.steps}`} onClick={onOpenLesson}>
+                Carry on
               </button>
+            ) : (
+              onAsk && (
+                <button className="btn btn--secondary btn--sm" aria-label={`${done.has(u.id) ? 'Again' : 'Teach me'}: ${u.title}`} onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>
+                  {done.has(u.id) ? 'Again' : 'Teach me'}
+                </button>
+              )
             )}
           </li>
         ))}

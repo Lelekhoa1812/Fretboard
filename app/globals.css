@@ -5222,7 +5222,7 @@ tspan.acc {
 
 .pg__padname {
   font-weight: 700;
-  font-size: var(--text-md, 1rem);
+  font-size: var(--text-md);
 }
 
 .pg__padnum {
@@ -5837,4 +5837,47 @@ tspan.acc {
   gap: var(--s-2);
   padding-top: var(--s-1);
   color: var(--ink);
+}
+
+/* Phone Fretboard: the shapes stay above the neck, so they and the note chips are kept short enough
+   for the neck to start inside the first screen. */
+@media (max-width: 719px) {
+  .legend {
+    min-height: 0;
+  }
+  .legend__item {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    padding: 2px var(--s-2);
+  }
+  .legend__note {
+    font-size: var(--text-md);
+  }
+  .title {
+    padding-bottom: var(--s-3);
+  }
+  .voicings--row .voicings__list {
+    grid-auto-columns: 204px;
+  }
+  .voicings--row .vcard {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--s-2);
+    padding: var(--s-2);
+  }
+  .voicings--row .vcard .box {
+    width: auto;
+    height: 72px;
+    flex: none;
+  }
+  .voicings--row .vcard__meta {
+    align-items: flex-start;
+    text-align: left;
+    min-width: 0;
+  }
+  .voicings--row .vcard__tags {
+    white-space: normal;
+  }
 }
