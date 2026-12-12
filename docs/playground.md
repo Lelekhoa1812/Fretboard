@@ -194,3 +194,21 @@ the lesson checks. The plan is in `docs/ux-plan/` (CAP-11 to CAP-13). What it ch
   teaches (`check_scope`), and its check asks only about those.
 - **Wording.** Bowed strings say "position" in the touch hint, the note grid says "Tap" on a touch
   screen, and a one-minute day reads "1 minute".
+
+## The fifth round: one instrument everywhere
+
+A fifth walkthrough (December 2026) followed up the three items the fourth round left, then looked
+for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-17 in `docs/ux-plan/`):
+
+- **Milestones a player can reach.** Bass and bowed strings get "In tune" (each open string held in
+  tune on the tuner) in place of having the microphone name ten chords; guitar, ukulele and piano
+  keep the chord milestone. The plan example suggests something the instrument practises.
+- **A first step in an empty project.** Write and record says how to begin (record, write on the
+  grid, or open a starter piece), counts "1 note", and offers Clear only when there is something to
+  clear.
+- **Write and record follows the instrument.** A new or empty project starts on the instrument chosen
+  at the top of the page and follows it when it changes; a project with notes is left alone. Starter
+  pieces open as Learn a piece gives them: the part for that instrument, with the piano part the app
+  plays.
+- **Fingers 1 to 4.** A lesson step on a stringed instrument that names "finger 5" is sent back to
+  the coach to fix (`badFinger` in `lib/agent/tools.ts`); a pianist's fifth finger is left alone.

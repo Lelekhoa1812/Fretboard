@@ -4780,6 +4780,22 @@ tspan.acc {
   height: 32px;
 }
 
+.pg__start {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.pg__start strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .pg__count {
   font-family: var(--font-num);
   font-size: var(--text-xs);

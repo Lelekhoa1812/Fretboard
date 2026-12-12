@@ -2,6 +2,8 @@
 
 import { useSyncExternalStore } from 'react';
 import { getMastery, masterySummary } from './mastery';
+import { INSTRUMENT_BY_ID, getTuning } from '../theory/instruments';
+import { parseNote, pc } from '../theory/notes';
 
 /**
  * Practice history kept on this device. Everything shown in the Practice tab
@@ -206,7 +208,13 @@ export interface Milestone {
   progress?: [number, number];
 }
 
-export function milestones(p: ProgressData): Milestone[] {
+/** Instruments whose chords the microphone can name: the rest (bass, bowed strings) play one or two notes at a time. */
+export function namesChords(instrument: string): boolean {
+  const inst = INSTRUMENT_BY_ID.get(instrument as never);
+  return !!inst && (inst.family === 'keyboard' || instrument === 'guitar' || instrument === 'ukulele');
+}
+
+export function milestones(p: ProgressData, instrument = 'guitar'): Milestone[] {
   const ev = p.events;
   const roots = new Set(
     ev.flatMap((e) => ((e.type === 'explore' || e.type === 'play') && e.rootPc !== undefined ? [e.rootPc] : [])),
@@ -228,7 +236,20 @@ export function milestones(p: ProgressData): Milestone[] {
   return [
     m('views', 'Round the instrument', 'Use chords, scales, keys and notes', views.size, 4),
     m('roots', 'Every key', 'Explore something on all twelve roots', roots.size, 12),
-    m('heard', 'Heard and named', 'Let the microphone name 10 chords you played', heard, 10),
+    namesChords(instrument)
+      ? m('heard', 'Heard and named', 'Let the microphone name 10 chords you played', heard, 10)
+      : (() => {
+          // Every open string held in tune on the tuner (a 'tuned' event names the note it heard).
+          const open = new Set(getTuning(instrument, 'standard').strings.map((x) => x % 12));
+          const tuned = new Set(
+            ev.flatMap((e) => {
+              if (e.type !== 'tuned') return [];
+              const n = parseNote(e.note);
+              return n && open.has(pc(n)) ? [pc(n)] : [];
+            }),
+          );
+          return m('tuned', 'In tune', `Hold each of your ${open.size} open strings in tune on the tuner`, tuned.size, open.size);
+        })(),
     m('coach', 'In conversation', 'Ask the coach 10 questions', asked, 10),
     m('streak3', 'Three days running', 'Practise three days in a row', s, 3),
     m('streak7', 'A full week', 'Practise seven days in a row', s, 7),

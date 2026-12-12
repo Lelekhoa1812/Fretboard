@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
 import { loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { createPlayer, type Player } from '@/lib/playground/player';
-import { PIECES } from '@/lib/playground/pieces';
+import { PIECES, pieceFor, pieceOn } from '@/lib/playground/pieces';
 import { readMidi, writeMidi } from '@/lib/playground/midi';
 import {
   barBeats,
@@ -54,7 +54,8 @@ const LENGTHS: [number, string][] = [
 function initialScore(instrument: string, tuning: string): Score {
   try {
     const raw = JSON.parse(localStorage.getItem(CURRENT_KEY) ?? 'null');
-    if (isScore(raw)) return raw;
+    // An empty draft holds nothing worth keeping, so it starts again on the app's instrument.
+    if (isScore(raw) && raw.notes.length > 0) return raw;
   } catch {
     /* nothing saved */
   }
@@ -107,6 +108,16 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
     setSaved(loadScores());
     setReady(true);
   }, []);
+  // A project with no notes yet follows the instrument chosen at the top of the page.
+  useEffect(() => {
+    if (!ready) return;
+    if (score.notes.length > 0 || score.tracks.length !== 1 || score.tracks[0].instrument === state.instrument) return;
+    const b = blankFor(state.instrument, state.tuning);
+    setScoreState({ ...b, title: score.title });
+    setTrackId(b.tracks[0].id);
+    // Only a change of instrument should start this, not every edit to the score.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, state.instrument, state.tuning]);
   useEffect(() => {
     if (!ready) return;
     const id = setTimeout(() => {
@@ -321,8 +332,12 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
               value=""
               onChange={(e) => {
                 const v = e.target.value;
-                if (v === 'new') openScore(emptyScore(track.voice, track.instrument, track.tuning));
-                else if (v.startsWith('p:')) openScore(PIECES.find((p) => p.id === v.slice(2))!.score);
+                if (v === 'new') openScore(blankFor(state.instrument, state.tuning));
+                else if (v.startsWith('p:')) {
+                  // The starter piece as Learn a piece gives it: the part for the app's instrument, the rest for the app to play.
+                  const on = pieceOn(PIECES.find((p) => p.id === v.slice(2))!, state.instrument);
+                  openScore(pieceFor({ ...on.score, title: on.title }, state.instrument));
+                }
                 else if (v.startsWith('s:')) openScore(saved[Number(v.slice(2))]);
               }}
             >
@@ -342,7 +357,7 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
               <optgroup label="Starter pieces">
                 {PIECES.map((p) => (
                   <option key={p.id} value={`p:${p.id}`}>
-                    {p.title}
+                    {pieceOn(p, state.instrument).title}
                   </option>
                 ))}
               </optgroup>
@@ -378,6 +393,12 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
           </label>
         </div>
       </div>
+
+      {score.notes.length === 0 && !recording && (
+        <p className="pg__start">
+          Nothing here yet. Press <strong>Record on {track.name}</strong> and play the {(INSTRUMENT_BY_ID.get(track.instrument as never)?.name ?? 'instrument').toLowerCase()} at the bottom of the page, {fine ? 'click' : 'tap'} the grid to write notes, or choose a starter piece under Open.
+        </p>
+      )}
 
       <div className="pg__transport" role="group" aria-label="Playback">
         <button className="btn btn--primary pg__play" onClick={play} disabled={recording || loading}>
@@ -451,10 +472,21 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
             <label className="field--check pg__check">
               <input type="checkbox" checked={!t.muted} onChange={(e) => updateTrack(t.id, { muted: !e.target.checked })} /> On
             </label>
-            <span className="pg__count">{score.notes.filter((n) => n.track === t.id).length} notes</span>
-            <button className="link" onClick={() => setScore((s) => ({ ...s, notes: s.notes.filter((n) => n.track !== t.id) }))}>
-              Clear
-            </button>
+            {(() => {
+              const count = score.notes.filter((n) => n.track === t.id).length;
+              return (
+                <>
+                  <span className="pg__count">
+                    {count} {count === 1 ? 'note' : 'notes'}
+                  </span>
+                  {count > 0 && (
+                    <button className="link" onClick={() => setScore((s) => ({ ...s, notes: s.notes.filter((n) => n.track !== t.id) }))}>
+                      Clear
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {score.tracks.length > 1 && (
               <button className="link" onClick={() => removeTrack(t.id)}>
                 Remove

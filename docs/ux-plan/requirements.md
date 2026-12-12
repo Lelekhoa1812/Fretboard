@@ -46,3 +46,17 @@ The system shall:
 - say "Tap" rather than "Click" on a touch screen;
 - write "1 minute", not "1 minutes".
 
+### CAP-14: Practice goals suit the instrument
+The system shall:
+- offer milestones the instrument can reach (a tuning milestone for bass and bowed strings instead of having chords named);
+- give a plan example that the instrument practises.
+
+### CAP-15: An empty Write and record project says how to start
+The system shall tell a learner with an empty project the ways to begin (record, write on the grid, open a starter piece), and shall not offer to clear an empty track.
+
+### CAP-16: The coach numbers fretting fingers 1 to 4
+The system shall describe fretting fingers only as 1 (index) to 4 (little) in lesson steps, never treating a fret number as a finger.
+
+### CAP-17: Write and record follows the chosen instrument
+The system shall start a new or empty project, and open a starter piece, on the instrument chosen at the top of the page, leaving a project that already has notes unchanged.
+

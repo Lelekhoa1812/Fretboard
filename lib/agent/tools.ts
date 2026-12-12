@@ -71,6 +71,12 @@ const chordFacts = (c: Chord) => ({
  * Each string by name, lowest first ("low E open, A 2, ..., G 1, ..."), so an explanation names
  * the right string: models counting along "0-2-2-1-0-0" put the 1 on the B string.
  */
+/** The first "finger 5" (or "5th finger", "finger 6"…) in a step: a fretting hand has fingers 1 to 4. */
+export function badFinger(text: string): string | null {
+  const m = text.match(/\bfingers?\s+(?:\d\s*(?:,|and|or)\s*)*([5-9]|\d{2,})\b|\b([5-9])(?:st|nd|rd|th)\s+finger\b/i);
+  return m ? m[0] : null;
+}
+
 export function stringNames(t: Tuning): string[] {
   const names = t.strings.map((m) => noteId(noteFromPc(mod12(m), 'sharps')));
   return names.map((n, i) => {
@@ -821,6 +827,9 @@ export function buildTools(initial: Workspace) {
           if (st.show?.root && !parseNote(st.show.root)) problems.push(`step ${i + 1}: "${st.show.root}" is not a note`);
           for (const n of st.show?.notes ?? []) if (!parseNote(n)) problems.push(`step ${i + 1}: "${n}" is not a note`);
           for (const c of st.chords ?? []) if (!parseChordSymbol(c)) problems.push(`step ${i + 1}: chord "${c}" is unreadable`);
+          // Only a pianist has a fifth finger to play with; on strings, finger 5 is a fret number misread as a finger.
+          const wrong = ws.instrument === 'piano' ? null : badFinger(st.text);
+          if (wrong) problems.push(`step ${i + 1}: "${wrong}" is not a finger. Fretting fingers are 1 (index) to 4 (little); write "fret 5" for the place on the string, or the finger that plays it`);
         }
         if (problems.length) return { error: `Fix and call again: ${problems.join('; ')}. ${chordSymbolDoc}` };
         // The card reads the lesson from the call's input; echoing it back would double it in the history.

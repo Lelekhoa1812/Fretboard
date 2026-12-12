@@ -26,6 +26,7 @@ import { unitsFor } from '@/lib/lessons/curriculum';
 import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
+import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { LEVELS } from '../coach/LevelPicker';
 
 
@@ -35,7 +36,8 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
   const s = streak(p);
   const week = minutesInLastDays(p, 7);
   const today = p.minutes[dayKey()] ?? 0;
-  const ms = useMemo(() => milestones(p), [p]);
+  const { state } = useWorkbench();
+  const ms = useMemo(() => milestones(p, state.instrument), [p, state.instrument]);
 
   return (
     <section className="practice" aria-label="Practice">
@@ -182,6 +184,15 @@ function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string,
   );
 }
 
+/** An example plan request that suits the instrument. */
+export function planExample(instrument: string): string {
+  const family = INSTRUMENT_BY_ID.get(instrument as never)?.family;
+  if (family === 'keyboard') return 'a week of 20-minute sessions on scales hands together';
+  if (family === 'bowed') return 'a week of 20-minute sessions on bowing and the D major scale';
+  if (instrument.startsWith('bass')) return 'a week of 20-minute sessions on root and fifth bass lines';
+  return 'a week of 20-minute sessions on my first open chords';
+}
+
 function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
   const { revealNeck } = useShell();
   const { state, dispatch } = useWorkbench();
@@ -190,7 +201,7 @@ function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
     return (
       <section className="plan plan--empty" aria-labelledby="plan-h">
         <h3 id="plan-h" className="section-h">Plan</h3>
-        <p className="practice__note">No plan yet. Ask the coach for one, for example “a week of 20-minute sessions on triad inversions”, and it will appear here as a checklist.</p>
+        <p className="practice__note">No plan yet. Ask the coach for one, for example “{planExample(state.instrument)}”, and it will appear here as a checklist.</p>
         <button className="btn btn--secondary btn--sm" onClick={onAskCoach}>
           Ask the coach for a plan
         </button>

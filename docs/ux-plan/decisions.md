@@ -8,4 +8,5 @@
 - 2026-12-12: Round 4. The tuner's reference notes and check scoping are built this round. The Learn bar regrouping (S-ctrl-1) stays in draft: at both sizes the bar already reads Play, the practice mode, then speed and loop, and on a phone it wraps in that order; revisit if a part picker crowds it.
 - 2026-12-12: Round 4. A starter exercise may carry a one-line version for string instruments that play one note at a time (not bass, which plays the roots, and not keyboards). The four-chord exercise becomes broken chords there, because holding the top note taught no chords at all.
 - 2026-12-12: Round 4. A check is scoped by fields the coach fills on the lesson step (check_scope: strings and highest fret), not by reading the step's words.
+- 2026-12-12: Round 5. Chord naming by microphone is a milestone only for guitar, ukulele and piano; bass and bowed strings get a tuning milestone counted from the tuner's in-tune events on open strings.
 

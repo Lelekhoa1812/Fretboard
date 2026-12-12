@@ -147,5 +147,7 @@ export const PIECES: Piece[] = DEFS.map((d) => ({
 export function pieceFor(score: Score, instrument: string): Score {
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   const s = arrangeFor(score, instrument).score;
-  return inst && inst.family !== 'keyboard' ? { ...s, title: `${score.title} (${inst.name.toLowerCase()})` } : s;
+  // "Bass (4-string)" reads as "4-string bass", so the title never nests brackets.
+  const name = inst?.name.replace(/^(.+) \((.+)\)$/, '$2 $1').toLowerCase();
+  return inst && inst.family !== 'keyboard' ? { ...s, title: `${score.title} (${name})` } : s;
 }
