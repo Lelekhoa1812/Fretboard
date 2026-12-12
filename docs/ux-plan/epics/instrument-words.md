@@ -1,0 +1,8 @@
+# Epic: Words for the instrument in hand
+Covers: CAP-18
+Initiative: I-1
+
+## Story S-iwords-1: Chord listener, coach starters, path and fingering cards
+Status: built
+Verify: on violin, Listen > Chords starts "Bow two strings together"; on bass it calls the name a hint; on piano it says "on the keys". The coach's Notes-view starters say "the G string" on violin, "the C string" on cello and "the low E string" on guitar, and nothing about strings on piano. The learning path on piano and violin has no capo, barre, fret, neck or "octave shape". Violin chord cards say "position 5", not "fret 5".
+Depends on: none

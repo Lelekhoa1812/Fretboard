@@ -28,6 +28,16 @@ interface Heard {
 const QUALITIES = LISTEN_QUALITIES.map((id) => getQuality(id)!);
 const semis = (t: string) => parseInterval(t).semitones;
 
+/** How to give the chord listener something to name, for the instrument in hand. */
+export function chordsIntro(family: string | undefined, instrument: string): string {
+  if (family === 'keyboard') return 'Play a chord and hold it. Fretboard names it and can show it on the keys for you.';
+  if (family === 'bowed')
+    return 'Bow two strings together and hold them. Fretboard names a chord those notes belong to; two notes can belong to more than one chord, so take the name as a hint.';
+  if (/^bass/.test(instrument))
+    return 'Play two or three strings together and let them ring. Fretboard names the chord they make; two notes can belong to more than one chord, so take the name as a hint.';
+  return 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.';
+}
+
 export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined) => void }) {
   const { revealNeck } = useShell();
   const { state, dispatch } = useWorkbench();
@@ -226,7 +236,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
               ? strung
                 ? `Tap a string to hear its note and tune to it by ear, or use the microphone to see how far off each string is, against ${tuning.name} tuning.`
                 : 'Play one note at a time. The tuner shows the nearest note and how far off it is.'
-              : 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.'}{' '}
+              : chordsIntro(inst?.family, state.instrument)}{' '}
             Audio stays on this device.
           </p>
           <button className="btn btn--primary" onClick={start} disabled={mic === 'asking'}>

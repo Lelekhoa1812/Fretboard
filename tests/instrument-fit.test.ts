@@ -57,3 +57,38 @@ describe('starter pieces opened in Write and record', () => {
     expect(s.tracks[0].instrument).toBe('guitar');
   });
 });
+
+describe('the chord listener explains itself for the instrument', () => {
+  it('does not ask a violinist or bassist to strum', async () => {
+    const { chordsIntro } = await import('@/components/listen/ListenPanel');
+    expect(chordsIntro('fretted', 'guitar')).toMatch(/^Strum/);
+    expect(chordsIntro('bowed', 'violin')).toMatch(/^Bow two strings/);
+    expect(chordsIntro('fretted', 'bass4')).toMatch(/hint/);
+    expect(chordsIntro('keyboard', 'piano')).toMatch(/on the keys/);
+  });
+});
+
+describe('coach starters on the Notes view', () => {
+  it('name the lowest string of the instrument in hand', async () => {
+    const { notesStarters } = await import('@/components/coach/CoachPanel');
+    expect(notesStarters('guitar', 'standard')).toContain('Teach me the notes on the low E string');
+    expect(notesStarters('bass4', 'standard')).toContain('Teach me the notes on the low E string');
+    expect(notesStarters('violin', 'standard')).toEqual(['Which note am I playing?', 'Show me every C on the neck', 'Teach me the notes on the G string']);
+    expect(notesStarters('cello', 'standard')).toContain('Teach me the notes on the C string');
+    expect(notesStarters('ukulele', 'standard')).toContain('Teach me the notes on the G string');
+    expect(notesStarters('piano', 'standard').join()).not.toMatch(/neck|string/);
+  });
+});
+
+describe('the learning path speaks the instrument', () => {
+  it('keeps frets, strings and capos out of piano and bowed goals', async () => {
+    const { unitsFor, LEVELS } = await import('@/lib/lessons/curriculum');
+    for (const inst of ['piano', 'violin', 'cello'])
+      for (const lv of LEVELS)
+        for (const u of unitsFor(lv, inst)) {
+          const text = `${u.title} ${u.goals.join(' ')}`;
+          expect(text, `${inst} ${u.id}`).not.toMatch(/\b(capo|barre|fret|frets|neck|box|6th and 5th strings|octave shape)\b/i);
+        }
+    expect(unitsFor('intermediate', 'guitar').find((u) => u.id === 'i4-sevenths')!.goals[1]).toMatch(/6th and 5th strings/);
+  });
+});

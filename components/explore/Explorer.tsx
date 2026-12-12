@@ -285,11 +285,19 @@ function Pickers({ display }: { display: Display }) {
 function Voicings({ display }: { display: Display }) {
   const { state, dispatch } = useWorkbench();
   const voicings = display.voicings ?? [];
-  if (!voicings.length) return <p className="empty">No playable voicing within {state.frets} frets. Add frets in Settings or try another quality.</p>;
+  // The Hand position menu already calls a bowed instrument's places "positions"; the cards say the same.
+  const bowed = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed';
+  const place = bowed ? 'position' : 'fret';
+  if (!voicings.length)
+    return (
+      <p className="empty">
+        No playable voicing within {state.frets} {place}s. Add {place}s in Settings or try another quality.
+      </p>
+    );
   return (
     <section className="voicings" aria-labelledby="voicings-h">
       <h2 id="voicings-h" className="section-h">Fingerings</h2>
-      {INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed' && (
+      {bowed && (
         <p className="voicings__note">A bow sounds two neighbouring strings at once, so play these as double stops (two strings at a time) or as broken chords, one string after another.</p>
       )}
       <ul className="voicings__list">
@@ -308,7 +316,7 @@ function Voicings({ display }: { display: Display }) {
               <ChordBox voicing={v} strings={v.frets.length} />
               <span className="vcard__meta">
                 <span className="vcard__frets">{v.id.replace(/-/g, ' ')}</span>
-                <span className="vcard__tags">{v.tags.length ? v.tags.join(' · ') : v.baseFret > 1 ? `fret ${v.baseFret}` : 'open position'}</span>
+                <span className="vcard__tags">{v.tags.length ? v.tags.join(' · ') : v.baseFret > 1 ? `${place} ${v.baseFret}` : 'open position'}</span>
               </span>
             </button>
           </li>

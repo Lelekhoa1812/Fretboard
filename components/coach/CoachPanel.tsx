@@ -268,6 +268,16 @@ function useStarters(state: WorkbenchState) {
   }, [state, mastery]);
 }
 
+/** Starter questions for the Notes view, in the words of the instrument in hand. */
+export function notesStarters(instrument: string, tuning: string): string[] {
+  if (instrument === 'piano') return ['What chord am I playing?', 'Show me every C on the keys', 'Teach me the names of the white keys'];
+  const strings = getTuning(instrument, tuning).strings;
+  const low = noteLabel(noteFromPc(mod12(strings[0]), 'sharps'));
+  const where = strings.length > 4 || /^(guitar|bass)/.test(instrument) ? `the low ${low} string` : `the ${low} string`;
+  const first = instrument === 'violin' || instrument === 'viola' || instrument === 'cello' ? 'Which note am I playing?' : 'What chord am I holding?';
+  return [first, 'Show me every C on the neck', `Teach me the notes on ${where}`];
+}
+
 function base(state: WorkbenchState) {
   return (() => {
     const d = computeDisplay(state);
@@ -278,7 +288,7 @@ function base(state: WorkbenchState) {
       return [`How do I play ${name} cleanly?`, `Which songs use ${name}?`, `Give me an easy progression with ${name}`, 'Make me a 20-minute practice plan for this week'];
     if (state.view === 'scales' || state.view === 'keys')
       return [`Which chords sound best under ${key}?`, `Show me ${key} in one hand position`, `Write a progression in ${key} I can solo over`, 'Make me a 20-minute practice plan for this week'];
-    return ['What chord am I holding?', 'Show me every C on the neck', 'Teach me the notes on the low E string', 'Make me a 20-minute practice plan for this week'];
+    return [...notesStarters(state.instrument, state.tuning), 'Make me a 20-minute practice plan for this week'];
   })();
 }
 

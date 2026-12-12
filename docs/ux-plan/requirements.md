@@ -60,3 +60,6 @@ The system shall describe fretting fingers only as 1 (index) to 4 (little) in le
 ### CAP-17: Write and record follows the chosen instrument
 The system shall start a new or empty project, and open a starter piece, on the instrument chosen at the top of the page, leaving a project that already has notes unchanged.
 
+### CAP-18: Every panel speaks the instrument in hand
+The system shall word the chord listener, the coach's starter questions, the learning path and the chord fingering cards for the chosen instrument, with no frets, capos or strumming for a piano or a bowed instrument.
+

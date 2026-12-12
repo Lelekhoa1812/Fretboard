@@ -17,6 +17,8 @@ export interface Unit {
   quiz?: QuizTopic;
   /** Instruments the unit suits; absent means all. Bowed is violin, viola and cello. */
   for?: Family[];
+  /** The same unit in words for piano and bowed strings, where the goals above speak of frets and shapes. */
+  unfretted?: { title?: string; goals: string[] };
 }
 
 type Family = 'guitar' | 'bass' | 'ukulele' | 'bowed' | 'piano';
@@ -38,16 +40,16 @@ export const UNITS: Unit[] = [
   { id: 'b2-roots', level: 'beginner', title: 'Roots and the root–fifth shape', goals: ['Play the root of each chord on the beat', 'Use the root–fifth shape', 'Lock in with a drum loop'], groove: 'quarters', for: ['bass'] },
   { id: 'b3-strumming', level: 'beginner', title: 'Strumming in time', goals: ['Keep the hand moving down-up', 'Play the folk strum D-DU-UDU', 'Count "1 & 2 &" aloud'], groove: 'folk-strum', for: ['guitar', 'ukulele'] },
   { id: 'b4-first-song', level: 'beginner', title: 'Your first progression', goals: ['Loop I–V–vi–IV in G', 'Change on beat 1 without stopping', 'Play it at 70 bpm'], groove: 'folk-strum' },
-  { id: 'b5-intervals', level: 'beginner', title: 'Hearing and naming intervals', goals: ['Know half and whole steps on one string', 'Name major and minor thirds', 'Spot the octave shape'], quiz: 'intervals' },
+  { id: 'b5-intervals', level: 'beginner', title: 'Hearing and naming intervals', goals: ['Know half and whole steps on one string', 'Name major and minor thirds', 'Spot the octave shape'], quiz: 'intervals', unfretted: { goals: ['Know half and whole steps by sound and on your instrument', 'Name major and minor thirds', 'Find the same note an octave up'] } },
   { id: 'b6-minor-pentatonic', level: 'beginner', title: 'Minor pentatonic box 1', goals: ['Play box 1 in A at fret 5', 'Find the root notes inside it', 'Improvise with four notes over Am'], quiz: 'scale_degrees', for: FRETTED },
 
   // Intermediate: barre chords, keys, scales across the neck, more rhythm.
   { id: 'i1-barre', level: 'intermediate', title: 'Barre chords (E and A shapes)', goals: ['Play major and minor barre chords on the 6th and 5th strings', 'Find any chord by its root', 'Relieve tension in the barre'], quiz: 'find_on_string', for: ['guitar'] },
   { id: 'i1-shifting', level: 'intermediate', title: 'Shifting to third position', goals: ['Slide the hand up on one finger, lightly', 'Play a two-octave scale with one shift', 'Land shifts in tune, checked with the tuner'], for: ['bowed'] },
   { id: 'i1-scales-hands', level: 'intermediate', title: 'Scales with both hands', goals: ['Play C, G and F major with the right fingering', 'Pass the thumb under without a bump', 'Play them hands together slowly'], quiz: 'scale_degrees', for: ['piano'] },
-  { id: 'i2-keys', level: 'intermediate', title: 'Chords in a key', goals: ['Build the seven chords of a major key', 'Use Roman numerals', 'Transpose a progression with a capo or barre chords'], quiz: 'key_chords' },
-  { id: 'i3-major-scale', level: 'intermediate', title: 'Major scale across the neck', goals: ['Play the major scale in two positions', 'Name the degrees', 'Connect it to the relative minor'], quiz: 'scale_degrees' },
-  { id: 'i4-sevenths', level: 'intermediate', title: 'Seventh chords', goals: ['Spell maj7, m7 and 7', 'Play them with roots on the 6th and 5th strings', 'Hear the difference between maj7 and 7'], quiz: 'chord_spelling' },
+  { id: 'i2-keys', level: 'intermediate', title: 'Chords in a key', goals: ['Build the seven chords of a major key', 'Use Roman numerals', 'Transpose a progression with a capo or barre chords'], quiz: 'key_chords', unfretted: { goals: ['Build the seven chords of a major key', 'Use Roman numerals', 'Transpose a progression to another key'] } },
+  { id: 'i3-major-scale', level: 'intermediate', title: 'Major scale across the neck', goals: ['Play the major scale in two positions', 'Name the degrees', 'Connect it to the relative minor'], quiz: 'scale_degrees', unfretted: { title: 'The major scale in every key', goals: ['Play the major scale in three keys', 'Name the degrees', 'Connect it to the relative minor'] } },
+  { id: 'i4-sevenths', level: 'intermediate', title: 'Seventh chords', goals: ['Spell maj7, m7 and 7', 'Play them with roots on the 6th and 5th strings', 'Hear the difference between maj7 and 7'], quiz: 'chord_spelling', unfretted: { goals: ['Spell maj7, m7 and 7', 'Play each from any root, one note at a time or together', 'Hear the difference between maj7 and 7'] } },
   { id: 'i5-blues', level: 'intermediate', title: '12-bar blues and the shuffle', goals: ['Play the 12-bar form in A and E', 'Keep a shuffle feel', 'Solo with the minor pentatonic over it'], groove: 'blues-shuffle', for: [...FRETTED, 'piano'] },
   { id: 'i6-rhythm-styles', level: 'intermediate', title: 'Rhythm across styles', goals: ['Play boom-chick, waltz and reggae skank', 'Switch grooves without losing time', 'Use palm muting'], groove: 'boom-chick', for: ['guitar', 'ukulele'] },
   { id: 'i7-pentatonic-neck', level: 'intermediate', title: 'Pentatonic across the neck', goals: ['Link the five pentatonic boxes', 'Slide between positions', 'Phrase with bends and vibrato'], quiz: 'neck_notes', for: FRETTED },
@@ -67,7 +69,7 @@ export const UNITS: Unit[] = [
   { id: 'e1-reharm', level: 'expert', title: 'Reharmonisation', goals: ['Use secondary dominants and tritone substitutes', 'Borrow chords from the parallel minor', 'Reharmonise a simple melody'] },
   { id: 'e2-melodic-minor', level: 'expert', title: 'Melodic minor and altered sounds', goals: ['Play the altered scale over V7alt', 'Use Lydian dominant over non-resolving 7ths', 'Resolve tensions to chord tones'] },
   { id: 'e3-voice-leading', level: 'expert', title: 'Voice leading and drop voicings', goals: ['Play drop-2 voicings on the middle strings', 'Move each voice by the smallest step', 'Comp a standard with smooth inner lines'], for: ['guitar'] },
-  { id: 'e4-symmetric', level: 'expert', title: 'Diminished and whole-tone colour', goals: ['Use the half–whole diminished scale over 7♭9', 'Play whole-tone lines over augmented sounds', 'See the symmetric shapes on the neck'] },
+  { id: 'e4-symmetric', level: 'expert', title: 'Diminished and whole-tone colour', goals: ['Use the half–whole diminished scale over 7♭9', 'Play whole-tone lines over augmented sounds', 'See the symmetric shapes on the neck'], unfretted: { goals: ['Use the half–whole diminished scale over 7♭9', 'Play whole-tone lines over augmented sounds', 'Hear how each pattern repeats a few semitones up'] } },
   { id: 'e5-odd-meters', level: 'expert', title: 'Odd meters and polyrhythm', goals: ['Feel 5/4 and 7/8 as groupings of 2s and 3s', 'Play 3 against 2', 'Keep a riff steady across bar lines'] },
   { id: 'e6-arranging', level: 'expert', title: 'Chord-melody arranging', goals: ['Put a melody on top of chord voicings', 'Fill gaps with bass movement', 'Arrange a whole tune for solo instrument'] },
 ];
@@ -77,7 +79,10 @@ const family = (instrument: string): Family =>
 
 export function unitsFor(level: Level, instrument = 'guitar'): Unit[] {
   const f = family(instrument);
-  return UNITS.filter((u) => u.level === level && (!u.for || u.for.includes(f)));
+  const fretted = FRETTED.includes(f);
+  return UNITS.filter((u) => u.level === level && (!u.for || u.for.includes(f))).map((u) =>
+    !fretted && u.unfretted ? { ...u, title: u.unfretted.title ?? u.title, goals: u.unfretted.goals } : u,
+  );
 }
 
 export function nextLevel(level: Level): Level | null {

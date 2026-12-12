@@ -212,3 +212,8 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
   plays.
 - **Fingers 1 to 4.** A lesson step on a stringed instrument that names "finger 5" is sent back to
   the coach to fix (`badFinger` in `lib/agent/tools.ts`); a pianist's fifth finger is left alone.
+- **Words for the instrument in hand.** The chord listener asks a violinist to bow two strings and
+  a bassist to play two or three, and says two notes give only a hint; piano is told "on the keys".
+  The coach's Notes-view starters name the instrument's own lowest string (or the white keys). The
+  learning path gives piano and bowed strings their own words for the shared units (no capo, barre
+  or "across the neck"), and violin and cello fingering cards say "position 5" rather than "fret 5".
