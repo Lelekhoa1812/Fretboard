@@ -584,3 +584,18 @@ describe('a pasted tab must be the user\'s', () => {
     expect(tabFromUser('A|-7-7-7-3-|', 'play me something')).toBe(false);
   });
 });
+
+describe('a guitar tab on a bass', () => {
+  it('plays the guitar tab\'s low notes an octave down, near the nut, not up at fret 7 to 12', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const ws = { instrument: 'bass4' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+    const ascii = ['e|-----------------|', 'B|-----------------|', 'G|-----------------|', 'D|-----------------|', 'A|-----------------|', 'E|-0---3---5---3---|'].join('\n');
+    const out = await (buildTools(ws).show_tab as any).execute({ title: 'Riff', level: 'beginner', bpm: 90, kind: 'pasted', source: 'user-supplied', pasted: ascii }, { toolCallId: 't', messages: [{ role: 'user', content: `Learn this:\n${ascii}` }] });
+    expect(out.error).toBeUndefined();
+    const notes = out.tab.events.flatMap((e: any) => e.notes);
+    expect(notes[0].midi).toBe(28);
+    expect(notes[0].fret).toBe(0);
+    expect(out.tab.maxFret).toBeLessThanOrEqual(5);
+    expect(out.notes.join(' ')).toMatch(/an octave lower than the guitar plays them/);
+  });
+});

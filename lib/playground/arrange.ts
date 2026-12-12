@@ -195,7 +195,10 @@ export function skyline(notes: PNote[], lowest = false, picked?: Set<PNote>): PN
     const cur = byStart.get(k);
     if (!cur || (lowest ? n.midi < cur.midi : n.midi > cur.midi)) byStart.set(k, n);
   }
-  const line = [...byStart.values()].sort((a, b) => a.start - b.start);
+  // A note that starts while a higher (for a bass line, lower) note from earlier is still sounding is an inner voice, not the tune:
+  // keeping it would cut the held note short and add a note the melody does not have.
+  const heldOver = (n: PNote) => notes.some((m) => m.start < n.start - 1 / 32 && m.start + m.dur - n.start > 0.25 && (lowest ? m.midi < n.midi : m.midi > n.midi));
+  const line = [...byStart.values()].filter((n) => !heldOver(n)).sort((a, b) => a.start - b.start);
   for (const n of line) picked?.add(n);
   return line.map((n, i) => {
     const next = line[i + 1];

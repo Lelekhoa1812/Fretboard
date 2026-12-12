@@ -114,3 +114,16 @@ describe('arranging a piece for the learner', () => {
     expect(opening('violin')[0]).toMatchObject({ midi: 76, fret: 0 });
   });
 });
+
+describe('the tune of a piece with inner voices', () => {
+  const n = (midi: number, start: number, dur: number) => ({ midi, start, dur, track: 0 }) as never;
+  it('drops an inner-voice note that starts while a higher note is held, and keeps the held note whole', () => {
+    // Soprano C5 for a beat, with the alto's A4 starting halfway: the tune is C5 then B4, not C5 A4 B4.
+    const line = skyline([n(72, 5, 1), n(69, 5.5, 0.5), n(71, 6, 1)]);
+    expect(line.map((x: { midi: number; dur: number }) => [x.midi, x.dur])).toEqual([[72, 1], [71, 1]]);
+  });
+  it('still follows a melody that moves under nothing held, and a bass line under a held low note', () => {
+    expect(skyline([n(72, 0, 1), n(69, 1, 1), n(67, 2, 1)]).map((x: { midi: number }) => x.midi)).toEqual([72, 69, 67]);
+    expect(skyline([n(40, 0, 2), n(47, 1, 1), n(43, 2, 1)], true).map((x: { midi: number }) => x.midi)).toEqual([40, 43]);
+  });
+});

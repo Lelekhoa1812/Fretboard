@@ -1564,12 +1564,15 @@ const guitarTabs = tabs.length
             const own = currentTuning();
             const low = ws.instrument === 'bass4' || ws.instrument === 'bass5';
             const lift = ready?.capo ?? 0;
+            // A bass sounds an octave below the guitar it plays with: a guitar tab's bass notes go down an octave when the lowest of them still fits the bass, so the line sits near the nut instead of up at fret 7 to 12.
+            const lowest = Math.min(...tab.events.flatMap((e) => e.notes.map((n) => n.midi + lift)));
+            const drop = low && lowest - 12 >= Math.min(...own.strings) ? 12 : 0;
             const line: MelodyNote[] = [];
             let at = 0;
             for (const e of [...tab.events].sort((a, b) => a.at - b.at)) {
               if (e.at < at - 1e-6 || !e.notes.length) continue;
               if (e.at > at + 1e-6) line.push({ pitch: 'rest', beats: e.at - at });
-              const m = (low ? Math.min(...e.notes.map((n) => n.midi)) : Math.max(...e.notes.map((n) => n.midi))) + lift;
+              const m = (low ? Math.min(...e.notes.map((n) => n.midi)) : Math.max(...e.notes.map((n) => n.midi))) + lift - drop;
               line.push({ pitch: `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][mod12(m)]}${Math.floor(m / 12) - 1}`, beats: e.dur });
               at = e.at + e.dur;
             }
@@ -1578,7 +1581,7 @@ const guitarTabs = tabs.length
               tab = placed;
               t = own;
               ready = ready ? { ...ready, capo: 0, tuning: undefined } : null;
-              notes.push(low ? 'The bass notes of a guitar tab, placed on the bass.' : `The melody (top line) of a guitar tab, placed on the ${INSTRUMENTS.find((i) => i.id === ws.instrument)?.name.toLowerCase() ?? 'instrument'}.`);
+              notes.push(low ? `The bass notes of a guitar tab, placed on the bass${drop ? ', an octave lower than the guitar plays them, which is where a bass sits' : ''}.` : `The melody (top line) of a guitar tab, placed on the ${INSTRUMENTS.find((i) => i.id === ws.instrument)?.name.toLowerCase() ?? 'instrument'}.`);
             }
           }
           if (ready?.capo) {
