@@ -327,10 +327,20 @@ export function buildTools(initial: Workspace) {
       const stops: string[] = [];
       for (let fret = from; fret <= to; fret++) {
         const d = pcs.find((x) => x.pc === (open + fret) % 12);
-        if (d) stops.push(`${d.label} ${fret === 0 ? 'open' : `fret ${fret}`}`);
+        if (!d) continue;
+        // One finger per fret: in open position fret n takes finger n; higher up, the lowest fret shown takes finger 1.
+        const finger = fret === 0 ? 0 : from === 0 ? fret : fret - from + 1;
+        stops.push(`${d.label} ${fret === 0 ? 'open' : `fret ${fret}${finger >= 1 && finger <= 4 ? ` finger ${finger}` : ''}`}`);
       }
       return `${OPEN_NAMES[open % 12]} string (string ${t.strings.length - i}): ${stops.join(', ') || 'none'}`;
     });
+  };
+  /** A re-entrant tuning (a ukulele's high G) is listed in playing order but is not lowest-to-highest in pitch. */
+  const reentrantNote = () => {
+    const t = currentTuning().strings;
+    if (t.length < 2 || t[0] <= t[1]) return undefined;
+    const low = t.indexOf(Math.min(...t));
+    return `Re-entrant tuning: the ${OPEN_NAMES[t[0] % 12]} string is tuned high, so the ${OPEN_NAMES[t[low] % 12]} string is the lowest-pitched. Do not call the first string listed the lowest.`;
   };
   const firstPosition = (pcs: { pc: number; label: string }[]) =>
     bowedStops(pcs)?.map((s) => `${s.string}: ${s.stops.map((x) => `${x.label} ${x.finger}`).join(', ')}`);
@@ -1663,6 +1673,7 @@ const guitarTabs = tabs.length
             firstPosition: firstPosition(sc.degrees),
             // Name strings, frets and notes from here: the scale within the frets shown.
             byString: frettedByString(sc.degrees, input.fromFret ?? 0, input.toFret ?? Math.max(4, (input.fromFret ?? 0) + 4)),
+            stringOrder: reentrantNote(),
             facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
           };
         }

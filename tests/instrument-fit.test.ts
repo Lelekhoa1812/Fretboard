@@ -154,8 +154,18 @@ describe('a fretted scale by string', () => {
     const { workspaceSchema } = await import('../lib/agent/context');
     const tools = buildTools(workspaceSchema.parse({ instrument: 'ukulele', tuning: 'standard' }));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'A', scale: 'pentatonicMinor', fromFret: 0, toFret: 3 }, { toolCallId: 't', messages: [] })) as { byString?: string[] };
-    expect(r.byString).toEqual(['G string (string 4): G open, A fret 2', 'C string (string 3): C open, D fret 2', 'E string (string 2): E open, G fret 3', 'A string (string 1): A open, C fret 3']);
+    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'A', scale: 'pentatonicMinor', fromFret: 0, toFret: 3 }, { toolCallId: 't', messages: [] })) as { byString?: string[]; stringOrder?: string };
+    expect(r.stringOrder).toMatch(/G string is tuned high, so the C string is the lowest-pitched/);
+    expect(r.byString).toEqual(['G string (string 4): G open, A fret 2 finger 2', 'C string (string 3): C open, D fret 2 finger 2', 'E string (string 2): E open, G fret 3 finger 3', 'A string (string 1): A open, C fret 3 finger 3']);
+  });
+  it('counts fingers from the lowest fret shown higher up the neck', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'A', scale: 'pentatonicMinor', fromFret: 5, toFret: 8 }, { toolCallId: 't', messages: [] })) as { byString?: string[] };
+    expect(r.byString?.[0]).toBe('E string (string 6): A fret 5 finger 1, C fret 8 finger 4');
+    expect((r as { stringOrder?: string }).stringOrder).toBeUndefined();
   });
   it('gives no list on piano', async () => {
     const { buildTools } = await import('../lib/agent/tools');
