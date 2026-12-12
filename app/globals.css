@@ -1127,6 +1127,27 @@ button:disabled {
   gap: var(--s-2);
 }
 
+/* On a phone the shapes sit above the neck as one row to swipe, so the neck stays a thumb away. */
+.voicings--row .voicings__list {
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  grid-auto-columns: 140px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  padding-bottom: var(--s-2);
+}
+
+.voicings--row .voicings__list > li {
+  scroll-snap-align: start;
+}
+
+.voicings__more {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
 .vcard {
   width: 100%;
   display: flex;

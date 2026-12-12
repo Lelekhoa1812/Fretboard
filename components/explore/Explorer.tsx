@@ -42,6 +42,7 @@ export function Explorer() {
   const { state, dispatch } = useWorkbench();
   const display = useMemo(() => computeDisplay(state), [state]);
   const orientation = useOrientation();
+  const fingeringsFirst = orientation === 'vertical' && state.view === 'chords' && !!display.voicings;
 
   // Light activity logging for the practice log: one event per distinct focus.
   useEffect(() => {
@@ -71,6 +72,9 @@ export function Explorer() {
 
       <Pickers display={display} />
 
+      {/* On a phone the neck runs down the page, so the shapes to hold come first rather than two screens below it. */}
+      {fingeringsFirst && <Voicings display={display} row />}
+
       {display.keys ? (
         <PianoKeys display={display} />
       ) : (
@@ -89,7 +93,7 @@ export function Explorer() {
       )}
 
       {state.view === 'chords' && display.keys && display.chord && <Inversions display={display} />}
-      {state.view === 'chords' && display.voicings && <Voicings display={display} />}
+      {state.view === 'chords' && display.voicings && !fingeringsFirst && <Voicings display={display} />}
       {state.view === 'keys' && <KeyTable />}
       {state.view === 'notes' && <NotesTools display={display} />}
       <ProgressionBar />
@@ -282,7 +286,7 @@ function Pickers({ display }: { display: Display }) {
   );
 }
 
-function Voicings({ display }: { display: Display }) {
+function Voicings({ display, row = false }: { display: Display; row?: boolean }) {
   const { state, dispatch } = useWorkbench();
   const voicings = display.voicings ?? [];
   // The Hand position menu already calls a bowed instrument's places "positions"; the cards say the same.
@@ -295,8 +299,10 @@ function Voicings({ display }: { display: Display }) {
       </p>
     );
   return (
-    <section className="voicings" aria-labelledby="voicings-h">
-      <h2 id="voicings-h" className="section-h">Fingerings</h2>
+    <section className={row ? 'voicings voicings--row' : 'voicings'} aria-labelledby="voicings-h">
+      <h2 id="voicings-h" className="section-h">
+        Fingerings{row && voicings.length > 2 && <span className="voicings__more"> · {voicings.length}, swipe for more</span>}
+      </h2>
       {bowed && (
         <p className="voicings__note">A bow sounds two neighbouring strings at once, so play these as double stops (two strings at a time) or as broken chords, one string after another.</p>
       )}

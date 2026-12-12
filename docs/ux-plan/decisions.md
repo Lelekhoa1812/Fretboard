@@ -10,3 +10,4 @@
 - 2026-12-12: Round 4. A check is scoped by fields the coach fills on the lesson step (check_scope: strings and highest fret), not by reading the step's words.
 - 2026-12-12: Round 5. Chord naming by microphone is a milestone only for guitar, ukulele and piano; bass and bowed strings get a tuning milestone counted from the tuner's in-tune events on open strings.
 - 2026-12-12: Round 5. The Playground's instrument row shows on Play only; on Learn a piece and Write and record the top bar's instrument menu is the one control, so the shelf starts with the pieces.
+- 2026-12-12: On phones (under 720px, where the neck runs down the page) the chord fingerings show above the neck as one sideways-swiping row; desktop keeps them below in columns. Chosen by the user over leaving the layout.

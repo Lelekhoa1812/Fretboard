@@ -225,3 +225,6 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
 - **Recording where the instrument is.** On a phone, Record brings the instrument into view, with a
   Stop recording button beside its heading, so a learner plays and stops in one place; the
   "Recorded" message then offers Play it back, from where the take began.
+- **Chord shapes before the neck on a phone.** On Fretboard's Chords view, a phone shows the
+  fingerings above the neck as one row to swipe, with a count in the heading; choosing one lights
+  it on the neck just below. Desktop keeps them under the neck in columns.
