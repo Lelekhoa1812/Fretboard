@@ -1,7 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
-import { INSTRUMENTS, getTuning } from '../theory/instruments';
+import { INSTRUMENTS, getTuning, type Tuning } from '../theory/instruments';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
@@ -62,12 +62,26 @@ const chordFacts = (c: Chord) => ({
   bass: c.bass ? noteId(c.bass) : undefined,
 });
 
-export const voicingSummary = (v: Voicing) => ({
+/**
+ * Each string by name, lowest first ("low E open, A 2, ..., G 1, ..."), so an explanation names
+ * the right string: models counting along "0-2-2-1-0-0" put the 1 on the B string.
+ */
+export function stringNames(t: Tuning): string[] {
+  const names = t.strings.map((m) => noteId(noteFromPc(mod12(m), 'sharps')));
+  return names.map((n, i) => {
+    if (names.filter((x) => x === n).length < 2) return n;
+    const same = t.strings.filter((_, j) => names[j] === n);
+    return t.strings[i] === Math.min(...same) ? `low ${n}` : t.strings[i] === Math.max(...same) ? `high ${n}` : n;
+  });
+}
+
+export const voicingSummary = (v: Voicing, t?: Tuning) => ({
   id: v.id,
   baseFret: v.baseFret,
   bassInterval: v.bassInterval,
   tags: v.tags,
   notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
+  ...(t ? { byString: stringNames(t).map((name, i) => `${name} ${v.frets[i] === null ? 'muted' : v.frets[i] === 0 ? 'open' : `fret ${v.frets[i]}`}`).join(', ') } : {}),
 });
 
 /** The text of the latest user message in a tool call's context. */
@@ -188,6 +202,48 @@ function userNamed(artist: string | undefined, messages: unknown): boolean {
 }
 
 /**
+ * The artists players mean by a title, most played first. Songsterr's tab views lead, but a famous
+ * original can sit under a cover there (Cohen's "Hallelujah" has 7% of Buckley's views on Songsterr
+ * and 16% of the votes on Ultimate Guitar), so an artist with a real share on either site counts.
+ * The web results decide only when neither site has two artists.
+ */
+export function songVersions(
+  title: string,
+  tabVersions: Array<{ title: string; artist: string; views: number }>,
+  ugList: Array<{ artist: string; votes: number }>,
+  fromWeb: Map<string, number> = new Map(),
+): Array<{ title: string; artist: string; popularity: number }> {
+  const key = (a: string) => a.toLowerCase().replace(/^the\s+/, '').trim();
+  const ugVotes = new Map<string, { artist: string; votes: number }>();
+  for (const u of ugList) {
+    const k = key(u.artist);
+    const e = ugVotes.get(k) ?? { artist: u.artist, votes: 0 };
+    e.votes += u.votes;
+    ugVotes.set(k, e);
+  }
+  const ugTop = Math.max(0, ...[...ugVotes.values()].map((e) => e.votes));
+  const ugReal = new Set([...ugVotes].filter(([, e]) => ugTop > 0 && e.votes >= ugTop * 0.1).map(([k]) => k));
+  const out: Array<{ title: string; artist: string; popularity: number }> = [];
+  const seen = new Set<string>();
+  const top = tabVersions[0]?.views ?? 0;
+  for (const v of tabVersions) {
+    if (v.views >= top * 0.08 || ugReal.has(key(v.artist))) {
+      out.push({ title: v.title, artist: v.artist, popularity: v.views });
+      seen.add(key(v.artist));
+    }
+  }
+  // UG artists Songsterr does not list come after, ordered by votes.
+  for (const [k, e] of [...ugVotes].sort((a, b) => b[1].votes - a[1].votes)) {
+    if (ugReal.has(k) && !seen.has(k)) {
+      out.push({ title, artist: e.artist, popularity: e.votes });
+      seen.add(k);
+    }
+  }
+  if (out.length >= 2) return out;
+  return [...fromWeb.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ title, artist: a, popularity: n }));
+}
+
+/**
  * When find_song offered versions and the model's question leaves every option
  * untagged, the most played version gets the Recommended tag.
  */
@@ -246,7 +302,7 @@ export function buildTools(initial: Workspace) {
         symbols.map((symbol) => {
           const c = chordOrError(symbol);
           if ('error' in c) return { symbol, ...c };
-          return { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map(voicingSummary) };
+          return { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())) };
         }),
     }),
 
@@ -350,12 +406,13 @@ export function buildTools(initial: Workspace) {
       execute: async ({ symbol, instrument, fromFret, toFret }) => {
         const c = chordOrError(symbol);
         if ('error' in c) return c;
-        const tuning = instrument ? getTuning(instrument, 'standard') : currentTuning();
+        // The user's own tuning unless another instrument is named: drop D voicings for a drop D player.
+        const tuning = instrument && instrument !== ws.instrument ? getTuning(instrument, 'standard') : currentTuning();
         const window: [number, number] | undefined =
           fromFret !== undefined || toFret !== undefined ? [fromFret ?? 0, toFret ?? (fromFret ?? 0) + 4] : undefined;
         const v = findVoicings(c, tuning, { limit: 6, window });
         if (!v.length) return { chord: c.symbol, tuning: tuning.name, voicings: [], note: 'No playable voicing in that range.' };
-        return { chord: c.symbol, tuning: tuning.name, voicings: v.map(voicingSummary) };
+        return { chord: c.symbol, tuning: tuning.name, voicings: v.map((x) => voicingSummary(x, tuning)) };
       },
     }),
 
@@ -758,7 +815,10 @@ export function buildTools(initial: Workspace) {
         // Ultimate Guitar's own search too: players rate every version there, so the best-rated sheet is found
         // even when the general search misses it, and its rating says how far to trust it.
         const ugType = ws.instrument === 'ukulele' ? 'Ukulele Chords' : 'Chords';
+        // Every public version UG lists, kept to count which artists players mean by this title.
+        let ugList: Array<{ artist: string; votes: number }> = [];
         const ugRead: Promise<UgSheet[]> = ugSearch(title, artist, { titles: [title, ...(aka ?? [])], timeoutMs: 6_000 })
+          .then((vs) => ((ugList = vs), vs))
           .then((vs) => Promise.all(vs.filter((v) => v.type === ugType).slice(0, 3).map((v) => ugSheet(v.url, { timeoutMs: 8_000 }))))
           .then((xs) => xs.filter((x): x is UgSheet => !!x))
           .catch(() => []);
@@ -830,9 +890,7 @@ const guitarTabs = tabs.length
             const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
             if (a) fromWeb.set(a, (fromWeb.get(a) ?? 0) + 1);
           }
-          const versions = tabVersions.length >= 2
-            ? tabVersions.filter((v) => v.views >= tabVersions[0].views * 0.08).map((v) => ({ title: v.title, artist: v.artist, popularity: v.views }))
-            : [...fromWeb.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ title, artist: a, popularity: n }));
+          const versions = songVersions(title, tabVersions, ugList, fromWeb);
           if (versions.length >= 2) {
             offeredVersions = versions;
             return {
@@ -1207,7 +1265,7 @@ const guitarTabs = tabs.length
 
     practice_session: tool({
       description:
-        'Run a guided, timed practice session with the user right now, like a teacher sitting beside them: a sequence of timed blocks (warm-up, technique, chords, chord changes, rhythm, scale, ear training, theory) that the card in the chat runs with a countdown, opening the right tool for each block (a groove player, the one-minute changes drill, a scale or chord on the fretboard, an app-graded quiz). Use it when the user wants to practise now ("practise with me", "I have 20 minutes", "give me a routine for today"). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Build it for their level and from the workspace: weak quiz skills, their slowest chord change, the next lesson-path unit. For a plan over several days use save_practice_plan instead. After calling it, write one line and stop.',
+        'Run a guided, timed practice session with the user right now, like a teacher sitting beside them: a sequence of timed blocks (warm-up, technique, chords, chord changes, rhythm, scale, ear training, theory) that the card in the chat runs with a countdown, opening the right tool for each block (a groove player, the one-minute changes drill, a scale or chord on the fretboard, an app-graded quiz). Use it when the user wants to practise now ("practise with me", "I have 20 minutes", "give me a routine for today"). Not for "teach me…" (use start_lesson) and not for a plan over days (use save_practice_plan). Open with a short warmup block, then build it for their level and from the workspace: weak quiz skills, their slowest chord change, the next lesson-path unit. For a plan over several days use save_practice_plan instead. After calling it, write one line and stop.',
       inputSchema: z.object({
         title: z.string().max(80),
         level: z.enum(levelIds),
@@ -1235,6 +1293,8 @@ const guitarTabs = tabs.length
         const problems: string[] = [];
         const total = session.blocks.reduce((a, b) => a + b.minutes, 0);
         if (Math.abs(total - session.minutes) > 2) problems.push(`the blocks add up to ${total} minutes, not ${session.minutes}`);
+        // A teacher's session opens with the hands warming up, before chords or speed work.
+        if (!['warmup', 'technique'].includes(session.blocks[0].kind)) problems.push('start with a warmup block (a few minutes of easy finger or picking exercises) before anything else');
         for (const [i, b] of session.blocks.entries()) {
           const at = `block ${i + 1} (${b.kind})`;
           if (b.chord && !parseChordSymbol(b.chord)) problems.push(`${at}: chord "${b.chord}" is unreadable`);
@@ -1298,7 +1358,7 @@ const guitarTabs = tabs.length
             applied: true,
             display: { kind: 'chord' as const, chord: c.symbol, voicingId: input.voicingId, range: range(input), caption: input.caption },
             facts: chordFacts(c),
-            voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map(voicingSummary),
+            voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())),
           };
         }
         if (input.kind === 'scale') {

@@ -33,7 +33,7 @@ import { answeredQuestion } from '@/lib/agent/ask';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
-import { withoutToolMarkup } from '@/lib/agent/markup';
+import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
 import { currentLesson } from '@/lib/lessons/current';
@@ -922,6 +922,8 @@ function Message({
   }
   const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
   const followups = last && !busy ? followupsOf(message) : [];
+  // Chips a model wrote as JSON text instead of calling offer_followups.
+  if (last && !busy && !followups.length) followups.push(...writtenChips(text).chips);
   // A question card shows its own options; a lead-in that lists them again is cut to its opening.
   const ask = message.parts.find((p) => p.type === 'tool-ask_user') as ToolPart | undefined;
   const askQs = ask ? askQuestions(ask.input) : [];
@@ -931,7 +933,7 @@ function Message({
         if (p.type === 'text') {
           return p.text ? (
             <div key={i} className="prose">
-              <ShapeProse text={askQs.length ? askLead(withoutToolMarkup(p.text), askQs) : withoutToolMarkup(p.text)} onSend={onSend} interactive={last && !busy} />
+              <ShapeProse text={askQs.length ? askLead(writtenChips(withoutToolMarkup(p.text)).text, askQs) : writtenChips(withoutToolMarkup(p.text)).text} onSend={onSend} interactive={last && !busy} />
             </div>
           ) : null;
         }
