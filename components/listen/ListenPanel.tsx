@@ -213,7 +213,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
         <div className="seg seg--quiet" role="tablist" aria-label="Listening mode">
           {(['tuner', 'chords'] as const).map((m) => (
             <button key={m} role="tab" aria-selected={mode === m} className="seg__item" onClick={() => setMode(m)}>
-              {m === 'tuner' ? 'Tuner' : 'Chords'}
+              {m === 'tuner' ? 'Tuner' : 'Chord finder'}
             </button>
           ))}
         </div>

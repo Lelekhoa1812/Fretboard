@@ -1,0 +1,35 @@
+# Learner journey audit, 2026-12-12
+
+Measured in the browser on the preview build of commit 21dee6c, at 375x812 (phone) and 1366x900 (desktop), from a clean visit and from a returning visit. Every number below comes from a browser measurement or a file:line; nothing here is a learner study.
+
+## The journey, stage by stage
+
+| Stage | What the learner sees now | Taps on a phone | What gets in the way |
+| --- | --- | --- | --- |
+| 1. Land (first visit) | Welcome card: "What do you play?", 8 instrument chips, three paths (Play it now, Learn a piece, Learn the basics) and "Just explore the fretboard" | 0 | On desktop the card shares the screen with the Fretboard explorer and the coach's 4 starters and 4 piece cards: 59 controls in view at once |
+| 2. Choose an instrument | Chips on the welcome card; the top bar's menu; Settings | 1 | Three places offer the same choice; Settings repeats Instrument and Tuning |
+| 3. Hear something | Just explore, then Hear it | 2 | The first Fretboard screen has 31 controls above the fold (4 views, 2 label modes, 12 roots, quality, hand position, Hear it, chord tones) |
+| 4. Learn a piece | Learn a piece, a piece, Play | 3 | On desktop the coach lists the same four pieces beside Learn a piece: two "Ode to Joy" buttons in view at once |
+| 5. Write and record | Playground, Write and record, Record | 3 | Fixed earlier: Record brings the instrument into view with Stop beside it, then Play it back |
+| 6. Ask the coach | Coach, a starter | 2 | Coach's empty state repeats the "Play now" piece list (100 words above the fold on a phone) |
+| 7. Tune (Listen) | Listen, a string | 2 | None found |
+| 8. Practice | Five path units, each with a "Teach me" button | 2 | Practice has the most words above the fold (156); the "Teach me" buttons share one accessible name |
+| 9. Come back days later | Lands on Fretboard; Playground remembers its last tab | 3 or more to reach the open piece | Nothing records the main area or the open piece; no "carry on" anywhere |
+
+## Defects found
+
+1. **No way back in.** A reload after opening Ode to Joy lands on Fretboard with the piece closed. Storage keeps the Playground tab but not the main area or the piece.
+2. **The same choice twice in view.** On desktop, the coach's piece cards repeat Learn a piece beside it; the instrument can be picked in three places.
+3. **A crowded first screen on desktop.** The welcome card competes with the explorer and the coach (59 controls).
+4. **Repeated accessible names.** "Teach me" six times on Practice; "Chords" twice when Listen sits beside Playground Play or Write and record. No other duplicates on the screens scanned.
+5. **A long Quality menu** (39 options) — but it is one control, and hearing a chord never needs it, so it is not on the path to a first sound.
+
+## How this was judged
+
+A five-hat panel (facts, risks, benefits, ideas, learners on a bad day) judged four candidate changes in `.goal-loop/panel-journey/`. The ledger and the decision there keep every disagreement; the recommendation is the orchestrator's, and the product owner accepts or rejects it.
+
+## After the changes (same build checks, 2026-12-12)
+
+- First visit, desktop: 27 controls in view (was 59); the welcome card is the only thing to act on. Phone: the card fills the first screen.
+- Coming back: a reload reopens Ode to Joy in Learn a piece with no taps, on desktop and phone. Landing on the Fretboard with the piece open shows "Carry on with Ode to Joy" (one tap).
+- Duplicate accessible names: none across Fretboard and Playground (Play, Learn a piece, Write and record) with Coach, Listen or Practice at 1366x900 (was 'Teach me' x6 and 'Chords' x2).

@@ -142,7 +142,7 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
               <span className="path__goals">{u.goals.join(' · ')}</span>
             </span>
             {onAsk && (
-              <button className="btn btn--secondary btn--sm" onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>
+              <button className="btn btn--secondary btn--sm" aria-label={`${done.has(u.id) ? 'Again' : 'Teach me'}: ${u.title}`} onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>
                 {done.has(u.id) ? 'Again' : 'Teach me'}
               </button>
             )}

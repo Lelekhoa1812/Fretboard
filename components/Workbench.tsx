@@ -19,6 +19,7 @@ import { ListenPanel } from './listen/ListenPanel';
 import { PracticePanel } from './practice/PracticePanel';
 import { IconCalendar, IconClose, IconCoach, IconKeys, IconMoon, IconNeck, IconSettings, IconSun, IconWave } from './icons';
 import { Playground, openPlaygroundTab } from './playground/Playground';
+import { keepMain, openedPiece, readMain } from '@/lib/playground/resume';
 import { Welcome, type Door } from './Welcome';
 import { OPEN_EVENT } from '@/lib/playground/score';
 import { ShellProvider } from './shell';
@@ -103,6 +104,29 @@ function Shell() {
   }, [tab, mainView]);
   const active: Tab = wide ? (tab === 'explore' || tab === 'playground' ? side : tab) : tab;
   const main: 'explore' | 'playground' = wide ? mainView : tab === 'playground' ? 'playground' : 'explore';
+
+  // A returning visit opens where the learner left off: the Fretboard or the Playground (which
+  // reopens its tab and the piece left open). Landing on the Fretboard with a piece still open
+  // offers one way back to it.
+  const [carryOn, setCarryOn] = useState<string | null>(null);
+  const restored = useRef(false);
+  useEffect(() => {
+    const m = readMain();
+    if (m === 'playground') {
+      setMainView('playground');
+      setTab('playground');
+    } else if (m === 'explore') setCarryOn(openedPiece(ws.instrument)?.title ?? null);
+    // Read once, at landing: the instrument then is the one the piece is offered on.
+  }, []);
+  useEffect(() => {
+    // The first pass is the default 'explore', before the stored place has been applied.
+    if (!restored.current) {
+      restored.current = true;
+      return;
+    }
+    keepMain(main);
+    if (main !== 'explore') setCarryOn(null);
+  }, [main]);
   const openPanel = useCallback(
     (t: Side) => {
       setSide(t);
@@ -190,10 +214,25 @@ function Shell() {
     <ShellProvider showNeck={showNeck}>
     <div className="app" data-wide={wide || undefined}>
       <a className="skip" href="#main">Skip to the fretboard</a>
-      <Header onSettings={() => setSettingsOpen(true)} />
+      <Header onSettings={() => setSettingsOpen(true)} calm={welcome} />
       <div className="app__body">
         <main id="main" className="app__main" hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
           {welcome && main === 'explore' && <Welcome onDoor={door} onClose={closeWelcome} />}
+          {!welcome && carryOn && main === 'explore' && (
+            <div className="carryon">
+              <button
+                className="btn btn--primary btn--sm"
+                onClick={() => {
+                  openPlaygroundTab('learn');
+                  setSeenPlayground(true);
+                  if (wide) setMainView('playground');
+                  else setTab('playground');
+                }}
+              >
+                Carry on with {carryOn}
+              </button>
+            </div>
+          )}
           {wide && (
             <div className="maintabs seg" role="tablist" aria-label="Main area">
               {(
@@ -208,7 +247,8 @@ function Shell() {
               ))}
             </div>
           )}
-          <div id="main-explore" role={wide ? 'tabpanel' : undefined} aria-labelledby={wide ? 'main-tab-explore' : undefined} hidden={main !== 'explore'}>
+          {/* Until the welcome is answered it is the one thing to do, so the explorer waits behind it. */}
+          <div id="main-explore" role={wide ? 'tabpanel' : undefined} aria-labelledby={wide ? 'main-tab-explore' : undefined} hidden={main !== 'explore' || welcome}>
             <Explorer />
           </div>
           {/* Mounted on first visit, then kept so a score and its playback survive switching away. */}
@@ -230,7 +270,7 @@ function Shell() {
           )}
           {SIDE_TABS.map(({ id }) => (
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={wide ? `tab-${id}` : `nav-${id}`} className="app__panel" hidden={active !== id}>
-              {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} />}
+              {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} calm={welcome} />}
               {id === 'listen' && <ListenPanel onHeard={onHeard} />}
               {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} />}
             </div>
@@ -265,7 +305,7 @@ function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   );
 }
 
-function Header({ onSettings }: { onSettings: () => void }) {
+function Header({ onSettings, calm }: { onSettings: () => void; calm?: boolean }) {
   const { state, dispatch } = useWorkbench();
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
   // The system preference is only known in the browser, so it is read after mount: the first
@@ -290,7 +330,8 @@ function Header({ onSettings }: { onSettings: () => void }) {
         <span className="brand__name">Fretboard</span>
       </a>
       <div className="topbar__controls">
-        <InstrumentFields compact />
+        {/* The welcome asks for the instrument; the top bar's menu joins once it is answered. */}
+        {!calm && <InstrumentFields compact />}
         <button className="icon-btn topbar__settings" aria-label="Settings" onClick={onSettings}>
           <IconSettings />
         </button>

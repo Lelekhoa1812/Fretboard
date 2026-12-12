@@ -236,3 +236,4 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
   each note's first-position finger from the instrument's own spacing (a cellist's fingers a
   semitone apart), and on bass a progression comes with each chord's root and fifth, string and
   fret. The coach is told to use those, not its memory.
+- Coming back: the app reopens the main area and the piece left open in Learn a piece (a starter piece in the version for the instrument in use). Landing on the Fretboard with a piece still open offers "Carry on with <piece>".

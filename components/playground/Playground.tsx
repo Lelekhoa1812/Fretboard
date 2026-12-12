@@ -7,6 +7,8 @@ import { instrumentPatch, useWorkbench } from '../state';
 import { LearnMode, type Open } from './LearnMode';
 import { PlayMode } from './PlayMode';
 import { Studio } from './Studio';
+import { keepOpen, openedPiece, starterByTitle } from '@/lib/playground/resume';
+import { pieceOn } from '@/lib/playground/pieces';
 
 export type PgTab = 'play' | 'learn' | 'studio';
 /** Opens the Playground on one of its tabs, from elsewhere in the app (the welcome's doors). */
@@ -38,7 +40,12 @@ export function Playground() {
   const instrument: string = state.instrument;
   const current = useRef(state);
   current.current = state;
-  const [learnOpen, setLearnOpen] = useState<Open | null>(null);
+  const [learnOpen, setLearnOpenState] = useState<Open | null>(null);
+  // The open piece is remembered, so a returning visit finds it still open.
+  const setLearnOpen = useCallback((o: Open | null) => {
+    setLearnOpenState(o);
+    keepOpen(o?.original.title ?? null);
+  }, []);
   const [studioIn, setStudioIn] = useState<{ score: Score; n: number } | null>(null);
 
   const setTab = useCallback((t: PgTab) => {
@@ -66,7 +73,7 @@ export function Playground() {
       setLearnOpen({ original: s, movements });
       setTab('learn');
     },
-    [setTab, setInstrument],
+    [setTab, setInstrument, setLearnOpen],
   );
   useEffect(() => {
     try {
@@ -79,6 +86,11 @@ export function Playground() {
     }
     const got = takeIncoming();
     if (got) receive(got);
+    else {
+      // Nothing sent: reopen the piece left open last time, as this instrument plays it.
+      const again = openedPiece(current.current.instrument);
+      if (again) setLearnOpenState({ original: again });
+    }
     const on = (e: Event) => {
       const got = readIncoming((e as CustomEvent).detail);
       clearIncoming();
@@ -95,6 +107,18 @@ export function Playground() {
       window.removeEventListener(PG_TAB_EVENT, onTab);
     };
   }, [receive]);
+
+  // A starter piece follows the instrument: changing it in the top bar gives that instrument's version.
+  useEffect(() => {
+    setLearnOpenState((o) => {
+      const starter = o && !o.movements ? starterByTitle(o.original.title) : undefined;
+      if (!o || !starter) return o;
+      const score = pieceOn(starter, instrument).score;
+      if (score.title === o.original.title && score.notes.length === o.original.notes.length) return o;
+      keepOpen(score.title);
+      return { original: score };
+    });
+  }, [instrument]);
 
   // The chosen instrument stays in sight in the row of instruments (it scrolls on a phone).
   const row = useRef<HTMLDivElement>(null);

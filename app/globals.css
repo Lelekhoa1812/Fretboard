@@ -5228,6 +5228,12 @@ tspan.acc {
 }
 
 /* ---- Welcome: the first visit's front door ---- */
+/* A returning learner's one way back to the piece they left open. */
+.carryon {
+  max-width: 1180px;
+  margin: 0 auto var(--s-3);
+}
+
 .welcome {
   max-width: 1180px;
   margin: 0 auto var(--s-5);

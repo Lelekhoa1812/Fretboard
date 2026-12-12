@@ -37,8 +37,6 @@ import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { INSTRUMENT_BY_ID, surfaceName } from '@/lib/theory/instruments';
-import { PIECES as PG_PIECES, pieceOn } from '@/lib/playground/pieces';
-import { openInPlayground } from '@/lib/playground/score';
 import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
 import { RhythmPlayer, type Rhythm } from './RhythmPlayer';
@@ -304,7 +302,7 @@ function whenLabel(t: number): string {
 /** The last prefill acted on: kept outside the panel, which unmounts when another tab is shown. */
 let prefillHandled = 0;
 
-export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { text: string; n: number; send?: boolean } }) {
+export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; prefill?: { text: string; n: number; send?: boolean }; calm?: boolean }) {
   const { state, dispatch } = useWorkbench();
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -666,41 +664,32 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
             <p className="coach__intro">
               Ask anything about your instrument. The coach sees what you have open, shows chords and scales on the {state.instrument === 'piano' ? 'keys' : 'neck'}, teaches a song or a piece, quizzes you and plans your practice. It can be wrong, so check anything important against the {state.instrument === 'piano' ? 'keys' : 'neck'}.
             </p>
-            <ul className="starters">
-              {starters.map((s) => (
-                <li key={s}>
-                  <button className="starter" onClick={() => send(s)}>
-                    {s}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <h3 className="pieces__title" id="play-now-title">
-              {state.instrument === 'piano' ? 'Play now with falling notes' : `Play now on ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'}`}
-            </h3>
-            <ul className="pieces pieces--now" aria-labelledby="play-now-title">
-              {PG_PIECES.map((p) => ({ p, ...pieceOn(p, state.instrument) })).map(({ p, title, score }) => (
-                <li key={p.id}>
-                  <button className="piece" onClick={() => openInPlayground(score, state.instrument)}>
-                    <span className="piece__name">{title}</span>
-                    <span className="piece__by">{p.by}</span>
-                    <span className="piece__style">{p.level} · opens in the Playground</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <h3 className="pieces__title" id="pieces-title">Learn a piece with the coach</h3>
-            <ul className="pieces" aria-labelledby="pieces-title">
-              {PIECES.map((p) => (
-                <li key={p.title}>
-                  <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level, state.instrument, INSTRUMENT_BY_ID.get(state.instrument)?.name))}>
-                    <span className="piece__name">{p.title}</span>
-                    <span className="piece__by">{p.by}</span>
-                    <span className="piece__style">{state.instrument === 'guitar' ? p.style : `Arranged for ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'} by the coach`}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {/* On a first visit the welcome card is the one thing to do; starters and pieces join once it is answered. */}
+            {!calm && (
+              <>
+                <ul className="starters">
+                  {starters.map((s) => (
+                    <li key={s}>
+                      <button className="starter" onClick={() => send(s)}>
+                        {s}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <h3 className="pieces__title" id="pieces-title">Learn a piece with the coach</h3>
+                <ul className="pieces" aria-labelledby="pieces-title">
+                  {PIECES.map((p) => (
+                    <li key={p.title}>
+                      <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level, state.instrument, INSTRUMENT_BY_ID.get(state.instrument)?.name))}>
+                        <span className="piece__name">{p.title}</span>
+                        <span className="piece__by">{p.by}</span>
+                        <span className="piece__style">{state.instrument === 'guitar' ? p.style : `Arranged for ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'} by the coach`}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         ) : (
           <AnswerContext.Provider value={answer}>

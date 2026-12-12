@@ -66,3 +66,8 @@ The system shall word the chord listener, the coach's starter questions, the lea
 ### CAP-19: One control for each choice, said once
 The system shall offer each choice in one obvious place on a screen (the instrument in the top bar, with the Playground's row on Play only), show every control's full name on a 320px phone, and explain each section once, without repeating what a heading or control already says.
 
+### CAP-20: A learner picks up where they left off
+The system shall reopen the main area and the piece a learner last had open, and when they land on the Fretboard with a piece still open, offer one control to carry on with it.
+
+### CAP-21: A first visit asks one thing at a time
+The system shall show the welcome as the only thing to act on until it is answered, and offer each choice once on any screen, with a unique accessible name for every control.
