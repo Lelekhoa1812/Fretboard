@@ -1,0 +1,18 @@
+# Epic: Coach cards that fit the instrument in hand
+Covers: CAP-06, CAP-18
+Initiative: I-1
+
+## Story S-coach-5: Song and tab cards fit the instrument they are shown on
+Status: built
+Verify: on bass, ask the coach for a tab of a song (for example "find me a tab for Seven Nation Army and teach me the bass line"). The tab card shows no picking letters (p, i, m, a) and no chord diagrams, its practice steps are "Two bars slowly" and "Whole piece", and an octave note says "to fit your instrument". Any note the coach names agrees with its string and fret, and it names only the card's own controls (never "Wait for me"). On ukulele, a picking pattern such as Ballad arpeggio shows a key under the grid ("T thumb on the root · p fingers pluck · t thumb on the next string"); a strum of arrows shows none (tests/rhythm-key.test.ts, tests/tab.test.ts).
+Depends on: none
+
+## Story S-coach-6: A tab the coach shows as "yours" is one the user really gave
+Status: built
+Verify: on bass, ask for a song's tab and bass line. The card is a credited tab from Songsterr (or a link the user gave), never "Your tab" holding a riff the coach wrote itself; show_tab refuses a pasted tab whose fret lines are not in the user's messages and points the coach at the guitarTabs link instead (tests/tab.test.ts, "a pasted tab must be the user's"). The coach refers to "the steps on the card" without listing steps the card lacks.
+Depends on: none
+
+## Story S-coach-7: A song's bass part names only real bass strings and frets
+Status: built
+Verify: on bass, ask the coach to teach a song (for example Let It Be). show_song returns bassPositions for the song's chords and each level's opening notes with string and fret from the card itself, a root at the same pitch prefers the open string (Am: root A on the A string, open), and the answer names no guitar string such as "6th string" (tests/instrument-songs.test.ts and tests/instrument-fit.test.ts).
+Depends on: none
