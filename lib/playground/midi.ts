@@ -151,7 +151,7 @@ export function readMidi(bytes: Uint8Array, title = 'Imported piece'): MidiRead 
         i += l;
         if (i > end) break;
         if (type === 0x2f) break;
-        if (type === 0x03 && l > 0 && !track.name) track.name = new TextDecoder('utf-8').decode(bytes.subarray(at, at + Math.min(l, 60))).replace(/[\x00-\x1f]/g, '').trim() || undefined;
+        if (type === 0x03 && l > 0 && !track.name) track.name = new TextDecoder('utf-8').decode(bytes.subarray(at, at + Math.min(l, 60))).replace(/[\x00-\x1f]/g, '').trim().replace(/\s*:$/, '') || undefined;
         if (type === 0x51 && l === 3) {
           const us = (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
           if (!tempoSet) {

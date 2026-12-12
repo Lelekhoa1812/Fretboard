@@ -77,6 +77,27 @@ send no CORS headers, so the app reads them through `app/api/library`:
 
 A CC BY or CC BY-SA piece names its maintainer and licence with the piece, as the licence asks.
 
+Many library MIDI files never name their instrument, so they read as piano (General MIDI's
+default). A piece the library lists for guitar, violin, viola or cello is treated as written for it,
+so a guitar piece keeps its bass and melody on the guitar rather than being cut to its tune. Guitar
+music is written an octave above where it sounds and some files keep the written pitch (Sor's
+Waltz, Op. 1 No. 2 reaches B5, past the 12th fret); such a guitar piece is moved down an octave
+when that fits more of it between the low E and the 12th fret. A duet ("2 Guitars") is left as it
+is. In a sample of 14 movements by Giuliani, Sor and Tárrega, 98.6% of the notes land on the
+guitar. LilyPond's "guitar:" staff names lose the colon.
+
+### The coach's search
+
+The coach has a `find_piece` tool for the same library, used when someone wants a whole classical
+or traditional piece, repertoire for their instrument or a composer's pieces. It takes one to three
+plain-word searches (spelling variants as separate searches, since whole words match), searches
+the user's instrument first and widens to every instrument when nothing is written for it, and
+returns up to eight pieces, one from each search in turn. Its card lists them with their licence
+and a Learn button that loads the piece (every movement) in the browser and opens it in Learn a
+piece on the current instrument. Copyrighted music is never in the library, and the instructions
+say not to search it for modern songs. Searching and loading share `lib/playground/library-server.ts`
+with the route; reading MIDI into scores is `lib/playground/library-client.ts`.
+
 ### Arranging a piece for the instrument
 
 A piece written for the chosen instrument keeps every part, with strings and frets worked out for

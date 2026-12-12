@@ -42,7 +42,7 @@ export async function runCoach(opts: CoachRunOptions) {
     model,
     // Tools that read the web get their own allowance (each has inner deadlines shorter than this).
     // A step allows for one model failing slowly and the next one answering.
-    timeout: { totalMs: 110_000, stepMs: 95_000, toolMs: 5_000, tools: { find_songMs: 40_000, web_lookupMs: 30_000, show_tabMs: 20_000 } },
+    timeout: { totalMs: 110_000, stepMs: 95_000, toolMs: 5_000, tools: { find_songMs: 40_000, web_lookupMs: 30_000, show_tabMs: 20_000, find_pieceMs: 25_000 } },
     instructions,
     messages: await prepareMessages(opts.messages, workspace, tools, (d) => opts.onEvent?.({ type: 'history', detail: d })),
     tools,

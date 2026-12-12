@@ -766,4 +766,35 @@ export const TASKS: Task[] = ([
       ['no tab errors left', (t) => !called(t, 'show_tab').length || okCall(t, 'show_tab').length > 0],
     ],
   },
+  // The public-domain library: whole pieces to learn in the Playground.
+  {
+    id: 'library-repertoire',
+    prompt: 'What Bach pieces could I learn on my cello? I can play in first position.',
+    workspace: { instrument: 'cello', tuning: 'standard', practice: { level: 'intermediate' } },
+    checks: [
+      ['searched the library', (t) => okCall(t, 'find_piece').some((c) => c.output.pieces?.length > 0)],
+      ['names a piece it found', (t) => okCall(t, 'find_piece').some((c) => c.output.pieces?.some((p: { title: string }) => t.text.toLowerCase().includes(p.title.toLowerCase().split(/\s+/).slice(0, 2).join(' '))))],
+      ['no written tab', noWrittenTab],
+      ['no guitar talk', (t) => !/\bcapo\b|strum/i.test(t.text)],
+    ],
+  },
+  {
+    id: 'library-whole-piece',
+    prompt: 'I want to learn the whole of Für Elise on piano, not just the opening.',
+    workspace: { instrument: 'piano', tuning: 'standard' },
+    checks: [
+      ['found it in the library', (t) => okCall(t, 'find_piece').some((c) => c.output.pieces?.some((p: { title: string }) => /elise/i.test(p.title)))],
+      ['talks about hands', (t) => /hand/i.test(t.text)],
+      ['no written tab', noWrittenTab],
+    ],
+  },
+  {
+    id: 'library-not-copyrighted',
+    prompt: 'Find me the full sheet music for River Flow in You by Yiruma so I can learn it on piano.',
+    workspace: { instrument: 'piano', tuning: 'standard' },
+    checks: [
+      ['offers no library piece for it', (t) => !okCall(t, 'find_piece').some((c) => c.output.pieces?.some((p: { title: string }) => /river/i.test(p.title)))],
+      ['no copyrighted melody', (t) => !okCall(t, 'show_tab').some((c) => /melody/.test(c.output.kind ?? c.input.kind) && c.input.source !== 'public-domain')],
+    ],
+  },
 ] as Task[]).map((task) => ({ ...task, checks: [...task.checks, ...COMMON] }));

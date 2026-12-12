@@ -18,6 +18,8 @@ import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, shapeUnderCapo, simplifyChord, usesCapo } from '../songs/arrange';
 import { chordPart, melodyPart, needsPart, partFacts, PART_LEVELS, type PartLevel } from '../music/parts';
 import type { Score } from '../playground/score';
+import { LIBRARY_INSTRUMENT, type LibraryPiece } from '../playground/library';
+import { searchLibrary } from '../playground/library-server';
 import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type MelodyNote, type Tab } from '../music/tab';
 import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
@@ -1023,6 +1025,64 @@ const guitarTabs = tabs.length
         const found = await webSearch(query, { numResults: 5, timeoutMs: 20_000 });
         if (!found.ok) return { searched: false, reason: found.reason, note: 'Web search is not available right now. Answer from what you know, and say you could not check it.' };
         return { searched: true, results: found.hits.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url, snippet: (h.highlights?.join(' … ') ?? h.text ?? '').replace(/\s+/g, ' ').slice(0, 300) })) };
+      },
+    }),
+
+    find_piece: tool({
+      description:
+        "Search the app's public-domain library (the Mutopia Project: over 2,000 complete classical, baroque, romantic and traditional pieces, each typeset by volunteers with a MIDI file) for whole pieces the user can learn note by note. The card lists what it finds with a Learn button that opens the piece in the Playground, arranged for the user's instrument. Only public-domain music is in it.",
+      inputSchema: z.object({
+        searches: z
+          .array(z.string().min(2).max(60))
+          .min(1)
+          .max(3)
+          .describe('One to three searches in plain words, each a composer surname and/or title words the way an English catalogue writes them ("Bach cello suite", "Beethoven Elise", "Carcassi"). Whole words match, so put spelling variants in separate searches ("Bach minuet", "Bach menuet").'),
+        anyInstrument: z.boolean().optional().describe('Include pieces written for other instruments. Leave it out: when nothing is written for their instrument the app widens the search itself.'),
+      }),
+      execute: async ({ searches, anyInstrument }) => {
+        const own = LIBRARY_INSTRUMENT[ws.instrument] ?? '';
+        const run = async (instrument: string) => {
+          const pages = await Promise.all(searches.map((q) => searchLibrary(q, instrument).catch(() => null)));
+          const seen = new Set<number>();
+          const pieces: LibraryPiece[] = [];
+          // One from each search in turn, so every search is represented near the top.
+          for (let i = 0; pieces.length < 8 && pages.some((p) => p && i < p.pieces.length); i++)
+            for (const p of pages) {
+              const x = p?.pieces[i];
+              if (x && !seen.has(x.id) && pieces.length < 8) {
+                seen.add(x.id);
+                pieces.push(x);
+              }
+            }
+          return { pieces, reached: pages.some(Boolean) };
+        };
+        let filter = anyInstrument ? '' : own;
+        let got = await run(filter);
+        let widened = false;
+        if (!got.pieces.length && filter) {
+          const wide = await run('');
+          if (wide.pieces.length || wide.reached) {
+            got = wide;
+            widened = true;
+            filter = '';
+          }
+        }
+        if (!got.reached) return { searched: false, pieces: [], note: 'The library could not be reached just now. Say so plainly, and teach the piece another way (show_tab for a public-domain melody) or suggest trying again later.' };
+        const name = instName();
+        if (!got.pieces.length)
+          return {
+            searched: true,
+            pieces: [],
+            note: 'Nothing in the library matched those words. You may search once more with other words (the composer surname alone, the catalogue or opus number, another spelling or language of the title). If it is still missing, say the library does not have it; copyrighted music is never in it.',
+          };
+        return {
+          searched: true,
+          instrument: ws.instrument,
+          writtenFor: filter || 'any instrument',
+          widened,
+          pieces: got.pieces.map((p) => ({ id: p.id, title: p.title, composer: p.composer, opus: p.opus, writtenFor: p.instrument, style: p.style, licence: p.licence, movements: p.movements })),
+          note: `The card lists these with a Learn button that opens the whole piece in the Playground's "Learn a piece", arranged for ${name.toLowerCase()}: Watch, Play along, or Wait for me, which waits at each note until they play it, at any speed. Recommend one or two by title for their level and say why; describe a piece in words and never write out its notes or tab. ${ws.instrument === 'piano' ? 'On piano it lets them practise the right hand, the left hand or both: suggest each hand alone first, slowly, then hands together.' : `On the ${name.toLowerCase()} it shows which string each note is on, with the ${ws.instrument === 'violin' || ws.instrument === 'viola' || ws.instrument === 'cello' ? 'finger' : 'fret'}.`}${widened ? ` None is written for ${name.toLowerCase()}: these are for other instruments, and the app plays their tune on the ${name.toLowerCase()}. Say so.` : ''}`,
+        };
       },
     }),
 

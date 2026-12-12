@@ -60,7 +60,7 @@ export function leakGuard(secret: string, onLeak?: () => void, n = 8, needed = 3
 }
 
 /** Tools that put something on the fretboard or in a card the user can see. */
-const SHOWS = new Set(['show_on_fretboard', 'show_chord_options', 'show_progression', 'show_rhythm', 'barre_shape', 'set_instrument', 'start_lesson', 'show_song', 'show_tab', 'practice_session', 'chord_changes', 'create_quiz']);
+const SHOWS = new Set(['show_on_fretboard', 'show_chord_options', 'show_progression', 'show_rhythm', 'barre_shape', 'set_instrument', 'start_lesson', 'show_song', 'show_tab', 'practice_session', 'chord_changes', 'create_quiz', 'find_piece']);
 
 const CLAIMS_DISPLAY = /\b(?:on|onto) (?:your|the) (?:fretboard|neck)\b|\bI(?:['’]ve| have) (?:put|loaded|placed|set up|shown)\b/i;
 

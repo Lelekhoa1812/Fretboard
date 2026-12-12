@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
-import { INCOMING_KEY, OPEN_EVENT, readIncoming, type Score } from '@/lib/playground/score';
+import { OPEN_EVENT, clearIncoming, readIncoming, takeIncoming, type Incoming, type Score } from '@/lib/playground/score';
 import { useWorkbench } from '../state';
 import { LearnMode, type Open } from './LearnMode';
 import { PlayMode } from './PlayMode';
@@ -47,11 +47,11 @@ export function Playground() {
 
   // A piece sent from a coach card or a piece button opens in Learn, on its instrument.
   const receive = useCallback(
-    (s: Score, wanted?: string) => {
+    ({ score: s, instrument: wanted, movements }: Incoming) => {
       const own = s.tracks.map((t) => t.instrument).filter((id) => INSTRUMENT_BY_ID.has(id as never));
       if (wanted && INSTRUMENT_BY_ID.has(wanted as never)) setInstrument(wanted);
       else setInstrumentState((cur) => (own.includes(cur) || !own.length ? cur : own[0]));
-      setLearnOpen({ original: s });
+      setLearnOpen({ original: s, movements });
       setTab('learn');
     },
     [setTab, setInstrument],
@@ -62,23 +62,15 @@ export function Playground() {
       if (t && TABS.some(([id]) => id === t)) setTabState(t);
       const i = localStorage.getItem(INST_KEY);
       if (i && INSTRUMENT_BY_ID.has(i as never)) setInstrumentState(i);
-      const raw = sessionStorage.getItem(INCOMING_KEY);
-      if (raw) {
-        sessionStorage.removeItem(INCOMING_KEY);
-        const got = readIncoming(JSON.parse(raw));
-        if (got) receive(got.score, got.instrument);
-      }
     } catch {
       /* nothing kept */
     }
+    const got = takeIncoming();
+    if (got) receive(got);
     const on = (e: Event) => {
       const got = readIncoming((e as CustomEvent).detail);
-      try {
-        sessionStorage.removeItem(INCOMING_KEY);
-      } catch {
-        /* nothing */
-      }
-      if (got) receive(got.score, got.instrument);
+      clearIncoming();
+      if (got) receive(got);
     };
     window.addEventListener(OPEN_EVENT, on);
     return () => window.removeEventListener(OPEN_EVENT, on);

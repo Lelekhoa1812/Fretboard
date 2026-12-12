@@ -26,6 +26,7 @@ import { SessionCard, type Session } from './SessionCard';
 import { PlacementCard } from './PlacementCard';
 import { TabCard, type TabInput, type TabOutput } from './TabCard';
 import { PartCard, type PartCardProps } from './PartCard';
+import { LibraryCard, type LibraryHit } from './LibraryCard';
 import { FIX_MESSAGE, REASON_LABEL, REASONS, type Reason } from '@/lib/coach/feedback';
 import { SongCard, type SongInput, type SourceCheck } from './SongCard';
 import { LevelPicker } from './LevelPicker';
@@ -220,6 +221,10 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return null;
     case 'find_song':
       return out ? (out.needsChoice ? `Found ${out.versions?.length ?? 'several'} songs called ${input?.title ?? 'that'}` : out.found ? `Read the chords for ${input?.title ?? 'the song'} from ${out.source?.site ?? 'the web'}${out.confidence === 'high' ? ', checked against other sources' : ''}` : out.searched ? `Searched for ${input?.title ?? 'the song'}; no readable chord sheet` : 'Web search is not available') : `Looking up ${input?.title ?? 'the song'}`;
+    case 'find_piece': {
+      const what = (input?.searches as string[] | undefined)?.join(', ') ?? 'pieces';
+      return out ? (out.searched ? `Searched the public-domain library for ${what}; nothing matched` : 'The public-domain library could not be reached') : `Searching the public-domain library for ${what}`;
+    }
     case 'web_lookup':
       return out ? (out.searched ? `Searched the web: ${input?.query ?? ''}` : 'Web search is not available') : `Searching the web: ${input?.query ?? ''}`;
     case 'show_song':
@@ -1112,6 +1117,9 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   }
   if (name === 'show_tab' && done && part.output?.applied && part.input) {
     return <TabCard input={part.input as unknown as TabInput} output={part.output as unknown as TabOutput} onSend={onSend} interactive={last} />;
+  }
+  if (name === 'find_piece' && done && Array.isArray(part.output?.pieces) && part.output.pieces.length) {
+    return <LibraryCard pieces={part.output.pieces as LibraryHit[]} widened={part.output.widened === true} />;
   }
   if (name === 'placement_check' && done && part.output?.placement) {
     return <PlacementCard placement={part.output.placement as Placement} onSend={onSend} interactive={last} />;

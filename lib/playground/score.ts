@@ -272,25 +272,59 @@ export const INCOMING_KEY = 'fretboard.playground.incoming';
 export interface Incoming {
   score: Score;
   instrument?: string;
+  /** A suite's or sonata's movements, score being the first. */
+  movements?: Array<{ name: string; score: Score }>;
 }
 
+/** Kept here when session storage is full, for the Playground on this page to take. */
+let held: Incoming | null = null;
+
 /** Put a piece in the Playground to learn, and switch to it. */
-export function openInPlayground(score: Score, instrument?: string) {
-  const detail: Incoming = { score, instrument };
+export function openInPlayground(score: Score, instrument?: string, movements?: Incoming['movements']) {
+  const detail: Incoming = { score, instrument, ...(movements?.length ? { movements } : {}) };
+  held = null;
   try {
     sessionStorage.setItem(INCOMING_KEY, JSON.stringify(detail));
   } catch {
-    /* storage full: the event still carries it */
+    held = detail;
   }
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail }));
+}
+
+/** Takes what was sent before the Playground opened, once. */
+export function takeIncoming(): Incoming | null {
+  let got: Incoming | null = null;
+  try {
+    const raw = sessionStorage.getItem(INCOMING_KEY);
+    if (raw) {
+      sessionStorage.removeItem(INCOMING_KEY);
+      got = readIncoming(JSON.parse(raw));
+    }
+  } catch {
+    /* unreadable: fall back to what this page kept */
+  }
+  got ??= held;
+  held = null;
+  return got;
+}
+
+/** Marks what was sent as received, so it does not open again when the Playground next mounts. */
+export function clearIncoming() {
+  held = null;
+  try {
+    sessionStorage.removeItem(INCOMING_KEY);
+  } catch {
+    /* nothing kept */
+  }
 }
 
 /** Reads what was sent: the current shape, or a bare score from before it carried an instrument. */
 export function readIncoming(x: unknown): Incoming | null {
   if (isScore(x)) return { score: x };
   const o = x as Partial<Incoming> | null;
-  if (o && isScore(o.score)) return { score: o.score, instrument: typeof o.instrument === 'string' ? o.instrument : undefined };
-  return null;
+  if (!o || !isScore(o.score)) return null;
+  const movements = Array.isArray(o.movements) ? o.movements.filter((m) => m && typeof m.name === 'string' && isScore(m.score)).slice(0, 40) : [];
+  return { score: o.score, instrument: typeof o.instrument === 'string' ? o.instrument : undefined, ...(movements.length > 1 ? { movements } : {}) };
 }
 
 /** The keys a score needs, padded to whole octaves, never fewer than three. */

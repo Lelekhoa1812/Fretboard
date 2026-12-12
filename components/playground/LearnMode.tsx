@@ -11,6 +11,7 @@ import { arrangeFor } from '@/lib/playground/arrange';
 import { readMidi } from '@/lib/playground/midi';
 import { isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
 import type { LibraryPiece } from '@/lib/playground/library';
+import { loadLibraryScores } from '@/lib/playground/library-client';
 import { whiteCount } from '@/lib/theory/piano';
 import { useWorkbench } from '../state';
 import { useShell } from '../shell';
@@ -53,7 +54,6 @@ function saveMine(list: Mine[]): boolean {
   return false;
 }
 const mineNotesFor = (s: Score, tracks: Set<number>) => s.notes.filter((n) => tracks.has(n.track));
-const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 export interface Open {
   original: Score;
@@ -143,20 +143,9 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
   const load = async (p: LibraryPiece) => {
     setBusy(`p${p.id}`);
     try {
-      const res = await fetch(`/api/library?id=${p.id}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'That piece could not be loaded.');
-      const credit = /public domain/i.test(data.licence) ? `Public domain, typeset by ${data.maintainer ?? 'a volunteer'} for the Mutopia Project` : `Typeset by ${data.maintainer ?? 'a volunteer'} for the Mutopia Project, ${data.licence}`;
-      const movements: Array<{ name: string; score: Score }> = [];
-      for (const [i, f] of (data.files as Array<{ name: string; data: string }>).entries()) {
-        const title = data.files.length > 1 ? `${data.title}, movement ${i + 1}` : data.title;
-        const r = readMidi(b64(f.data), title);
-        if ('error' in r) continue;
-        movements.push({ name: data.files.length > 1 ? `Movement ${i + 1}` : f.name, score: { ...r.score, info: { composer: data.composer, credit, url: data.url } } });
-      }
-      if (!movements.length) throw new Error('That piece has no MIDI this app can read.');
-      onRemember(movements[0].score);
-      onOpen({ original: movements[0].score, movements: movements.length > 1 ? movements : undefined });
+      const got = await loadLibraryScores(p.id, p.instrument);
+      onRemember(got.original);
+      onOpen(got);
     } catch (e) {
       toast((e as Error).message);
     } finally {

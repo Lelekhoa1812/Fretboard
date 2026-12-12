@@ -5322,6 +5322,63 @@ tspan.acc {
   border-bottom: 1px solid var(--rule);
 }
 
+/* Coach card: pieces found in the public-domain library */
+.libcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.libcard__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.libcard__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.libcard__what {
+  min-width: 0;
+}
+
+.libcard__title {
+  display: block;
+  font-weight: 650;
+  font-size: var(--text-sm);
+}
+
+.libcard__meta,
+.libcard__foot {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.libcard__foot {
+  margin: 0;
+}
+
+.libcard__error {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--signal);
+}
+
+.libcard__row .btn {
+  flex: none;
+}
+
 /* Learn: practising a piece */
 .study {
   display: flex;
