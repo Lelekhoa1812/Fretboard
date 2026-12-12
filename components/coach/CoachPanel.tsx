@@ -664,7 +664,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask anything about your instrument. The coach sees what you have open, shows chords and scales on the neck, teaches a song or a piece, quizzes you and plans your practice. It can be wrong, so check anything important against the neck.
+              Ask anything about your instrument. The coach sees what you have open, shows chords and scales on the {state.instrument === 'piano' ? 'keys' : 'neck'}, teaches a song or a piece, quizzes you and plans your practice. It can be wrong, so check anything important against the {state.instrument === 'piano' ? 'keys' : 'neck'}.
             </p>
             <ul className="starters">
               {starters.map((s) => (
@@ -819,15 +819,15 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
         {voice.supported && (
           <button
             type="button"
-            className="icon-btn"
-            aria-label="Talk with the coach hands-free"
+            className="btn btn--ghost btn--sm composer__talk"
             title="Talk with the coach hands-free"
             onClick={() => {
               dictation.stop();
               void voice.start();
             }}
           >
-            <IconTalk />
+            {/* Beside the dictation microphone, a second sound icon alone could not say what it does. */}
+            <IconTalk aria-hidden width={16} height={16} /> Talk
           </button>
         )}
         {busy ? (

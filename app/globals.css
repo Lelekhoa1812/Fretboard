@@ -722,9 +722,10 @@ button:disabled {
   }
 }
 
+/* The longest name, "Bass (5-string)", needs 134px; anything narrower cuts it. */
 @media (max-width: 359px) {
   .instfields--compact .select {
-    max-width: 130px;
+    max-width: 140px;
   }
 }
 
@@ -1711,6 +1712,14 @@ button:disabled {
   margin-left: auto;
 }
 
+/* As tall as the icon buttons beside it; the word says what the second sound icon is for. */
+.composer__talk {
+  min-height: 40px;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  color: var(--ink-2);
+}
+
 .composer__input {
   min-width: 0;
   min-height: 44px;
@@ -2181,6 +2190,13 @@ button:disabled {
   margin-top: var(--s-5);
   padding-top: var(--s-4);
   border-top: 1px solid var(--rule);
+}
+
+/* Straight under the title, a rule would only separate the panel from its own first section. */
+.panel-head + .level {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .plan .btn {

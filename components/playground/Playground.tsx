@@ -118,8 +118,8 @@ export function Playground() {
         ))}
       </div>
 
-      {/* A piece open in Learn was arranged for one instrument: its row would only push the neck off a phone screen. The top bar still changes it. */}
-      {tab !== 'studio' && !(tab === 'learn' && learnOpen) && (
+      {/* Trying instruments is what Play is for, so only Play has the row; elsewhere the top bar's instrument menu is the one control. */}
+      {tab === 'play' && (
         <div ref={row} className="pg__insts" role="radiogroup" aria-label="Instrument">
           {INSTRUMENTS.map((x) => (
             <button key={x.id} role="radio" aria-checked={x.id === instrument} className="pg__inst" onClick={() => setInstrument(x.id)}>

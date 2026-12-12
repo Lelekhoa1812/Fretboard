@@ -217,3 +217,8 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
   The coach's Notes-view starters name the instrument's own lowest string (or the white keys). The
   learning path gives piano and bowed strings their own words for the shared units (no capo, barre
   or "across the neck"), and violin and cello fingering cards say "position 5" rather than "fret 5".
+- **One control for each choice.** The Playground's row of instruments shows on Play only, where
+  trying instruments is the point; elsewhere the top bar's menu is the one control, and it shows
+  "Bass (5-string)" in full on a 320px phone. Practice starts with the level straight under its
+  title and says the beginner path is shown until a level is picked, once. The coach's hands-free
+  button reads "Talk" beside the dictation microphone, and on piano the coach says "keys", not "neck".

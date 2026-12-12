@@ -63,3 +63,6 @@ The system shall start a new or empty project, and open a starter piece, on the 
 ### CAP-18: Every panel speaks the instrument in hand
 The system shall word the chord listener, the coach's starter questions, the learning path and the chord fingering cards for the chosen instrument, with no frets, capos or strumming for a piano or a bowed instrument.
 
+### CAP-19: One control for each choice, said once
+The system shall offer each choice in one obvious place on a screen (the instrument in the top bar, with the Playground's row on Play only), show every control's full name on a 320px phone, and explain each section once, without repeating what a heading or control already says.
+

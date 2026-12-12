@@ -47,7 +47,7 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
 
       <section className="level" aria-labelledby="level-h">
         <h3 id="level-h" className="section-h">Your level</h3>
-        <p className="practice__note">The coach pitches explanations to this. Leave it unset and it judges from how you write.</p>
+        <p className="practice__note">The coach pitches its answers to this; left unset, it judges from how you write.</p>
         <div className="seg" role="radiogroup" aria-label="Your level">
           {LEVELS.map((l) => (
             <button key={l.id} role="radio" aria-checked={p.level === l.id} className="seg__item" onClick={() => setLevel(p.level === l.id ? null : l.id)}>
@@ -128,7 +128,7 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
         Learning path · {level[0].toUpperCase() + level.slice(1)}
       </h3>
       <p className="practice__note">
-        {p.level ? 'Lessons for your level, in order.' : 'Set your level above to see its path. Showing the beginner path.'} The coach teaches each one as a lesson you step through.
+        {p.level ? 'In order.' : 'The beginner path, until you pick a level.'} Teach me opens each as a short lesson you step through with the coach.
       </p>
       <ol className="path__units">
         {units.map((u) => (
