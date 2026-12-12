@@ -178,7 +178,7 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
   };
 
   // ---- Recording: a bar of clicks, then what is played lands on the chosen track. ----
-  const rec = useRef<{ open: Map<number, { start: number; pos?: NoteEvent['pos'] }>; notes: PNote[]; track: number } | null>(null);
+  const rec = useRef<{ open: Map<number, { start: number; pos?: NoteEvent['pos'] }>; notes: PNote[]; track: number; from: number } | null>(null);
   const onNote = useCallback((e: NoteEvent) => {
     const r = rec.current;
     if (!r) return;
@@ -207,19 +207,27 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
       if (taken.length) {
         const add = snap ? quantise(taken) : taken;
         setScore((s) => ({ ...s, notes: [...s.notes, ...add] }));
-        toast(`Recorded ${add.length} note${add.length === 1 ? '' : 's'} on ${track.name}`);
+        // On a phone the transport is far above the instrument: the toast offers the playback there and then.
+        const from = r?.from ?? 0;
+        toast(`Recorded ${add.length} note${add.length === 1 ? '' : 's'} on ${track.name}`, {
+          label: 'Play it back',
+          run: () => {
+            player.current?.play(from);
+            setPlaying(true);
+          },
+        });
       } else toast('Nothing was recorded');
       return;
     }
     await loadVoices(score);
-    rec.current = { open: new Map(), notes: [], track: track.id };
+    const from = Math.max(0, Math.min(p.beat(), end));
+    rec.current = { open: new Map(), notes: [], track: track.id, from };
     setRecording(true);
     // On a phone the instrument is far below the transport: bring it up to play on.
     if (!window.matchMedia('(min-width: 1024px)').matches) {
       const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       requestAnimationFrame(() => playheadRef.current?.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' }));
     }
-    const from = Math.max(0, Math.min(p.beat(), end));
     // A bar of count-in: the clock starts a bar early and records from the beat it started at.
     p.setOpenEnded(true);
     p.play(from - bar);

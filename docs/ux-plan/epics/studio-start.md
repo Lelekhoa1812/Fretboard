@@ -14,6 +14,5 @@ Depends on: S-studio-1
 
 ## Story S-studio-3: Recording on a phone happens where the instrument is
 Status: built
-Verify: at 375x812 press Record on Track 1 in Write and record; the page brings "Play track 1 on the guitar" and the strings into view with a Stop recording button beside the heading; play two notes, press that Stop, and the track reads "2 notes".
+Verify: at 375x812 press Record on Track 1 in Write and record; the page brings "Play track 1 on the guitar" and the strings into view with a Stop recording button beside the heading; play two notes, press that Stop, and the track reads "2 notes"; the message "Recorded 2 notes on Track 1" offers Play it back, which plays the take from where it started.
 Depends on: S-studio-1
-
