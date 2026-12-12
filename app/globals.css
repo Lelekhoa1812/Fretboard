@@ -3048,7 +3048,8 @@ tspan.acc {
 .rhythm__count {
   font-family: var(--font-num);
   font-size: 0.625rem;
-  color: var(--ink-3);
+  /* Off-beat counts sit on the card's tinted strip: --ink-3 falls under 4.5:1 there in the light theme. */
+  color: var(--ink-2);
 }
 
 .rhythm__step--beat .rhythm__count {

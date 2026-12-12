@@ -38,3 +38,8 @@ Depends on: none
 Status: built
 Verify: at 768x1024 on a first visit, the welcome is centred in the space between the top bar and the bottom navigation rather than at the top of an empty screen; on Practice there is a 24px gap between the level picker and "Learning path". In dark theme at 768x1024 and 1024x768, a WCAG AA contrast scan of Fretboard (all four views), Playground (all three tabs and an open piece), Coach (with a lesson card), Listen, Practice and Settings finds no text below AA.
 Depends on: none
+
+## Story S-journey-8: Phone, light and dark, every surface is readable and fits
+Status: built
+Verify: at 375 by 812 in light and dark theme, every section, the Playground's Play, Learn a piece and Write and record tabs, an open piece, the Settings sheet, the first-visit welcome and a coach song card pass AA contrast with no page overflow (wide rows scroll in their own strip). The welcome's play hint reads "Tap, click or type the notes", not "computer keys", and the song card's off-beat counts use --ink-2.
+Depends on: none

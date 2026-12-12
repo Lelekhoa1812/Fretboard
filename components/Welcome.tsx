@@ -6,7 +6,7 @@ import { instrumentPatch, useWorkbench } from './state';
 export type Door = 'play' | 'learn' | 'basics';
 
 const DOORS: [Door, string, string][] = [
-  ['play', 'Play it now', 'On screen, or with your computer keys'],
+  ['play', 'Play it now', 'Tap, click or type the notes'],
   ['learn', 'Learn a piece', 'Note by note: the music waits for you'],
   ['basics', 'Learn the basics', 'Short lessons for your level'],
 ];
