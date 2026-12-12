@@ -43,6 +43,8 @@ describe('songs and pieces follow the instrument', () => {
     expect(r.bassPositions).toContain('F: root F on the E string, fret 1; fifth C on the A string, fret 3');
     expect(r.bassPositions.join(' ')).not.toMatch(/B string|6th|fifth string/);
     expect((await exec(buildTools(wsFor('piano')).show_song, SONG)).bassPositions).toBeUndefined();
+    // The opening facts are the card's own notes: B♭ then E♭, each with its bass string and fret.
+    expect(r.facts.beginner.opening).toMatch(/^first notes in order: B♭ \((E|A) string, (fret \d+|open)\), E♭ /);
   });
 
   it('show_tab on piano turns a public-domain melody into two hands', async () => {

@@ -362,7 +362,7 @@ export function melodyPart(
 }
 
 /** Plain facts about a part for the coach to teach from: what each track plays, in words. */
-export function partFacts(s: Score, instrument: string): { tracks: string[]; range: string; positions?: string; fingers?: string } {
+export function partFacts(s: Score, instrument: string): { tracks: string[]; range: string; positions?: string; fingers?: string; opening?: string } {
   const name = (m: number) => `${['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]}${Math.floor(m / 12) - 1}`;
   const tracks = s.tracks.map((t) => {
     const ns = s.notes.filter((n) => n.track === t.id);
@@ -386,6 +386,10 @@ export function partFacts(s: Score, instrument: string): { tracks: string[]; ran
       range,
       positions: `strings used: ${used.join(', ') || 'none'}; ${maxFret <= 7 ? 'all in first position' : `up to ${maxFret} semitones above the open string`}`,
       fingers: inst.family === 'bowed' ? `fingers used: ${fingers.map((f) => (f === 0 ? 'open strings' : String(f))).join(', ')}` : undefined,
+      // The card's own first notes, in the order played: what the coach names when it walks through the part.
+      opening: inst.family === 'fretted'
+        ? `first notes in order: ${[...all].sort((a, b) => a.start - b.start).slice(0, 8).filter((n) => n.string !== undefined).map((n) => `${name(n.midi).replace(/-?\d+$/, '')} (${strings[n.string!]} string, ${n.fret ? `fret ${n.fret}` : 'open'})`).join(', ')}`
+        : undefined,
     };
   }
   return { tracks, range };
