@@ -5881,3 +5881,17 @@ tspan.acc {
     white-space: normal;
   }
 }
+
+/* Desktop first visit: the welcome is the one thing on the page, so it sits in the middle of the
+   main area at a reading width rather than across the top of an empty space. */
+@media (min-width: 1024px) {
+  .app__main--welcome {
+    display: grid;
+    align-content: center;
+  }
+  .app__main--welcome .welcome {
+    width: 100%;
+    max-width: 760px;
+    margin-bottom: 10vh;
+  }
+}

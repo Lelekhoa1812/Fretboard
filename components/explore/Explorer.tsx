@@ -293,7 +293,7 @@ function Voicings({ display, row = false }: { display: Display; row?: boolean })
         Fingerings{row && voicings.length > 2 && <span className="voicings__more"> · {voicings.length}, swipe for more</span>}
       </h2>
       {bowed && (
-        <p className="voicings__note">A bow sounds two neighbouring strings at once, so play these as double stops (two strings at a time) or as broken chords, one string after another.</p>
+        <p className="voicings__note">Bow two neighbouring strings at a time, or one string after another.</p>
       )}
       <ul className="voicings__list">
         {voicings.map((v) => (

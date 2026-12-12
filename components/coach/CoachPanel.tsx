@@ -282,8 +282,12 @@ function base(state: WorkbenchState) {
     const name = d.symbol ?? d.title;
     // "C major (Ionian)" reads awkwardly in a question; keep the plain key name.
     const key = d.title.replace(/\s*\(.*\)$/, '');
+    // A chord means a shape to fret cleanly on guitar, ukulele or piano, two strings at a time with a
+    // bow, and its notes one by one on bass.
+    const bowed = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed';
+    const howTo = bowed ? `How do I play ${name} as double stops?` : state.instrument.startsWith('bass') ? `How do I outline ${name} on bass?` : `How do I play ${name} cleanly?`;
     if (state.view === 'chords')
-      return [`How do I play ${name} cleanly?`, `Which songs use ${name}?`, `Give me an easy progression with ${name}`, 'Make me a 20-minute practice plan for this week'];
+      return [howTo, `Which songs use ${name}?`, `Give me an easy progression with ${name}`, 'Make me a 20-minute practice plan for this week'];
     if (state.view === 'scales' || state.view === 'keys')
       return [`Which chords sound best under ${key}?`, `Show me ${key} in one hand position`, `Write a progression in ${key} I can solo over`, 'Make me a 20-minute practice plan for this week'];
     return [...notesStarters(state.instrument, state.tuning), 'Make me a 20-minute practice plan for this week'];

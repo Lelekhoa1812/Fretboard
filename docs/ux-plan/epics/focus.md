@@ -26,3 +26,13 @@ Depends on: none
 Status: built
 Verify: start a lesson in the coach, move to step 2 and reload. The Fretboard shows "Carry on with {lesson}, step 2 of 3", which opens the coach at step 2 with focus on the step title, on a phone and on desktop. Practice shows Carry on on that lesson's row instead of Teach me. After Finish lesson and a reload, there is no Carry on, and the card opens on its last step with What's next?
 Depends on: none
+
+## Story S-focus-6: The desktop welcome sits in the middle of the page
+Status: built
+Verify: on a first visit at 1366x900 and 1024x768, the welcome card is centred in the main area at a reading width, with no Fretboard/Playground tabs under it. After any choice, the tabs return.
+Depends on: none
+
+## Story S-focus-7: Each instrument's chord screen fits a phone and its coach
+Status: built
+Verify: at 375x812 on Chords, the neck starts by about 620px on every instrument (guitar, bass and ukulele 570, violin and cello 617). The bowed note is one short sentence. The coach's first chord starter reads "How do I play C cleanly?" on guitar, "How do I play C as double stops?" on violin and cello, and "How do I outline C on bass?" on bass.
+Depends on: none

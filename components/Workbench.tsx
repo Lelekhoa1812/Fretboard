@@ -249,7 +249,7 @@ function Shell() {
       <a className="skip" href="#main">Skip to the fretboard</a>
       <Header onSettings={() => setSettingsOpen(true)} calm={welcome} />
       <div className="app__body">
-        <main id="main" className="app__main" hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
+        <main id="main" className={welcome ? 'app__main app__main--welcome' : 'app__main'} hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
           {welcome && main === 'explore' && <Welcome onDoor={door} onClose={exploreNow} />}
           {!welcome && carryOn && main === 'explore' && (
             <div className="carryon">
@@ -272,7 +272,8 @@ function Shell() {
               </button>
             </div>
           )}
-          {wide && (
+          {/* While the welcome waits for an answer there is nothing to switch between. */}
+          {wide && !welcome && (
             <div className="maintabs seg" role="tablist" aria-label="Main area">
               {(
                 [
