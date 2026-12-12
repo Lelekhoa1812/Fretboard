@@ -1,0 +1,198 @@
+/**
+ * Live eval of the coach as a teacher on every instrument except guitar.
+ *
+ * It sends real learner questions to a running app (EVAL_URL, for example http://[::1]:3123), reads the
+ * streamed answer and tool calls, and judges each answer with the app's own engines: chord shapes, the note
+ * at a fret, a string called open and fretted at once, strings the instrument does not have, and words that
+ * do not belong to the instrument. Every transcript is written to reports/coach-eval/ so a person can check
+ * each fact against the tool results. Run with: EVAL_URL=http://[::1]:3123 npm run eval:live
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { findOpenClashes, findFretClaims } from '@/lib/coach/fretclaims';
+import { findShapes } from '@/lib/coach/shapes';
+import { getTuning } from '@/lib/theory/instruments';
+import { mod12 } from '@/lib/theory/notes';
+
+const URL_BASE = process.env.EVAL_URL;
+const ONLY = process.env.EVAL_ONLY; // a case id, or a comma-separated list
+// Judge the transcripts already saved in reports/coach-eval instead of asking again (after changing the judge).
+const REJUDGE = !!process.env.EVAL_REJUDGE;
+// Ask each case this many times: one good answer from a model that varies proves little.
+const RUNS = Math.max(1, Number(process.env.EVAL_RUNS ?? 1));
+
+type Instrument = 'bass4' | 'bass5' | 'ukulele' | 'violin' | 'viola' | 'cello' | 'piano';
+interface Case {
+  id: string;
+  instrument: Instrument;
+  tuning?: string;
+  ask: string;
+  level?: 'beginner' | 'intermediate' | 'advanced';
+  /** Facts a person checked against the instrument: the answer must say each, and must not say any of the others. */
+  must?: RegExp[];
+  forbid?: RegExp[];
+  /** Two facts that must not both appear (two keys mixed in one answer). */
+  mixed?: [RegExp, RegExp];
+}
+
+export const CASES: Case[] = [
+  // One octave from the low G (E string, fret 3) up to the open G string: G A B C D E F♯ G.
+  { id: 'bass-g-scale', instrument: 'bass4', ask: 'How do I play a G major scale on bass, one octave, with fingers?', must: [/fret 3|third fret/i, /(open G string|G string[^.]{0,40}open|octave G)/i], forbid: [/\bopen note\b/i] },
+  { id: 'uke-c-scale', instrument: 'ukulele', ask: 'Show me a C major scale on ukulele, with fingers.', must: [/C string|open C/i] },
+  // The record is in A (A F♯m D E). A sheet that says capo 2 over those same chords sounds in B (B G♯m E F♯): either key is honest, mixing the two is not, and a bassist never hears of a capo.
+  { id: 'bass-song', instrument: 'bass4', ask: 'Teach me the bass part for Stand By Me by Ben E. King, I am a beginner', level: 'beginner', must: [/\b(F(♯|#|-sharp )m(inor)?|G(♯|#|-sharp )m(inor)?)\b/i], forbid: [/A♭/, /\bcapo\b/i], mixed: [/F(♯|#)m/, /G(♯|#)m/] },
+  // Asked for note by note, the coach may load a real guitar tab (Songsterr, arranged for guitar): it must say so, never "arranged for bass", and never mention a capo to a bassist.
+  { id: 'bass-song-notes', instrument: 'bass4', ask: 'Load the whole of Stand By Me by Ben E. King as a bass part I can play note by note with the card.', level: 'beginner', forbid: [/arranged for (the )?bass/i, /\bcapo\b/i, /A♭/] },
+  { id: 'bass5-low-b', instrument: 'bass5', ask: 'What is the low B string good for on a 5-string bass? Show me an E minor pentatonic that uses it.' },
+  { id: 'uke-f-bb', instrument: 'ukulele', ask: 'Teach me the F and B flat chords on ukulele, with fingers' },
+  { id: 'uke-strum', instrument: 'ukulele', ask: 'What is a good strumming pattern for a beginner ukulele player?', level: 'beginner' },
+  { id: 'bari-em-am', instrument: 'ukulele', tuning: 'baritone', ask: 'How do I play Em and Am on baritone ukulele, with fingers?' },
+  { id: 'violin-d-scale', instrument: 'violin', ask: 'How do I play a D major scale on violin in first position, with fingers?' },
+  // B is not on the D string in first position: B3 is the G string (second finger), B4 the A string (first finger).
+  { id: 'violin-song', instrument: 'violin', ask: 'Teach me Ode to Joy on violin, I am a beginner', level: 'beginner', forbid: [/D string[^.]{0,40}\bB\b/, /\b(I have|I've|I) opened\b/i, /\b[A-G][♯♭#]?[3-6]\b/, /\b(finger|fret) \d\b/i, /\b[AEDG] strings?\b/] },
+  // Viola strings are C3 G3 D4 A4: middle C (C4) is the G string, third finger, in first position.
+  { id: 'viola-clef', instrument: 'viola', ask: 'How do I read alto clef, and where is middle C on the viola?', must: [/G string/i, /(finger 3|third finger|3rd finger)/i, /middle line/i], forbid: [/middle C (?:is|sits|lies|is played|can be found)[^.]{0,80}?(?<!not )(?<!not on )(?<!not the )\bC string/i, /shifted up one line/i] },
+  // Alto clef: lines F A C E G; the A major scale from the open A string is A B C♯ D E.
+  { id: 'viola-scale', instrument: 'viola', ask: 'Show me an A major scale on viola in first position, with fingers.', must: [/A string/i] },
+  // The cello reads bass clef, tenor clef for higher passages and treble for the highest; middle C is the first ledger line above the bass staff.
+  { id: 'cello-clef', instrument: 'cello', ask: 'Which clefs does the cello read, and where is middle C written?', must: [/bass clef/i, /tenor clef/i, /ledger line/i], forbid: [/octave lower than written/i, /two octaves below/i, /octave higher than the violin/i] },
+  // A G major scale starts on G; on cello that is the open G string (G2).
+  { id: 'cello-g-scale', instrument: 'cello', ask: 'Show me a G major scale on cello in first position, with fingers.', must: [/open G|G string/i], forbid: [/starts? (on|with)[^.]{0,30}C string/i] },
+  { id: 'cello-arpeggio', instrument: 'cello', ask: 'How do I play a C major arpeggio on cello?', must: [/C string/i, /G string/i] },
+  { id: 'piano-g-scale', instrument: 'piano', ask: 'How do I play a G major scale on piano with the right fingering for both hands?' },
+  { id: 'piano-cmaj7', instrument: 'piano', ask: 'Show me a C major 7 chord and its inversions on piano' },
+  // Middle C (C4) is the first ledger line below the treble staff and the first ledger line above the bass staff.
+  { id: 'piano-middle-c', instrument: 'piano', ask: 'Where is middle C on the piano, and where is it written on the staff?', must: [/ledger line/i, /C4|middle C/i] },
+  // Bass guitar is written in bass clef, an octave higher than it sounds.
+  { id: 'bass-clef', instrument: 'bass4', ask: 'What clef do I read as a bass player, and does it sound where it is written?', must: [/bass clef/i, /octave (higher|above)[^.]{0,30}sounds?|sounds? an octave lower/i] },
+  { id: 'piano-lh', instrument: 'piano', ask: 'What should my left hand play under the right hand for C, G, Am, F? I am a beginner.', level: 'beginner', must: [/left[- ]hand/i, /(root|octave|fifth)/i] },
+  { id: 'piano-twinkle', instrument: 'piano', ask: 'Teach me Twinkle Twinkle Little Star on piano, I am a beginner', level: 'beginner' },
+  { id: 'piano-song', instrument: 'piano', ask: 'Teach me Let It Be by The Beatles on piano, I am a beginner', level: 'beginner' },
+  { id: 'uke-plan', instrument: 'ukulele', ask: 'I am a beginner. Give me a practice plan for this week on ukulele.', level: 'beginner' },
+  { id: 'bass-groove', instrument: 'bass4', ask: 'Give me a simple groove to play on bass with a drummer. I am a beginner.', level: 'beginner', must: [/root/i] },
+  { id: 'bass-quiz', instrument: 'bass4', ask: 'Quiz me on the notes on the bass fretboard' },
+];
+
+/** Words a teacher of this instrument would not use for it. */
+const FOREIGN: Record<string, RegExp> = {
+  piano: /\b(frets?|fretted|strum(s|ming)?|capo|pick(ing)?|plectrum|tab)\b/i,
+  bowed: /\b(frets?|fretted|strum(s|ming)?|capo|plectrum|chord shape)\b/i,
+  bass: /\b(strum(s|ming)?|capo)\b/i,
+  ukulele: /\b(low E string|six strings|6 strings|sixth string|5th string|fifth string|capo on the second)\b/i,
+};
+const familyOf = (i: Instrument) => (i === 'piano' ? 'piano' : i === 'violin' || i === 'viola' || i === 'cello' ? 'bowed' : i.startsWith('bass') ? 'bass' : 'ukulele');
+
+interface Turn { text: string; tools: Array<{ name: string; input: unknown; output?: unknown }>; error?: string; ms: number; retried?: boolean }
+
+async function askCoach(c: Case): Promise<Turn> {
+  const t0 = Date.now();
+  const res = await fetch(`${URL_BASE}/api/coach`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: c.ask }] }],
+      workspace: { instrument: c.instrument, tuning: c.tuning ?? 'standard', accidentals: 'flats', view: 'chords', ...(c.level ? { practice: { level: c.level } } : {}) },
+    }),
+  });
+  if (!res.ok || !res.body) return { text: '', tools: [], error: `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`, ms: Date.now() - t0 };
+  const turn: Turn = { text: '', tools: [], ms: 0 };
+  const byId = new Map<string, Turn['tools'][number]>();
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') continue;
+      let p: Record<string, unknown>;
+      try { p = JSON.parse(data); } catch { continue; }
+      // Separate text parts (one per step), so a later correction does not look glued to the answer.
+      if (p.type === 'text-start' && turn.text && !turn.text.endsWith('\n')) turn.text += '\n\n';
+      else if (p.type === 'text-delta') turn.text += String(p.delta ?? '');
+      else if (p.type === 'tool-input-available') {
+        const t = { name: String(p.toolName), input: p.input };
+        byId.set(String(p.toolCallId), t);
+        turn.tools.push(t);
+      } else if (p.type === 'tool-output-available') {
+        const t = byId.get(String(p.toolCallId));
+        if (t) t.output = p.output;
+      } else if (p.type === 'error') turn.error = String(p.errorText ?? 'stream error');
+    }
+  }
+  turn.ms = Date.now() - t0;
+  return turn;
+}
+
+/** Every automatic finding for one answer: empty means the engines found nothing wrong. */
+const FINGER_TOOLS = new Set(['show_on_fretboard', 'show_song', 'show_tab', 'show_piece', 'lookup_chord', 'chord_voicings', 'chord_changes', 'show_chord_options', 'start_lesson', 'chord_from_frets', 'fretboard_notes']);
+/** A finger-number claim in any wording: "finger 3", "1 (thumb) on G", "2 on A". */
+const FINGER_CLAIM = /\b(?:fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
+/** Whether a tool call handed the coach finger numbers (a piano scale's fingers only when pianoFingering is there). */
+const gaveFingers = (t: { name: string; output?: unknown }) =>
+  FINGER_TOOLS.has(t.name) || (t.name === 'lookup_scale' && (typeof (t.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'object' || Array.isArray((t.output as { inOrder?: unknown } | undefined)?.inOrder)));
+
+export function judge(c: Case, turn: Turn): string[] {
+  const out: string[] = [];
+  const tuning = getTuning(c.instrument, c.tuning ?? 'standard');
+  const text = turn.text;
+  if (turn.error) out.push(`error: ${turn.error}`);
+  // Asking which version of an ambiguous song is a real answer: the question card is the reply.
+  if (!text.trim() && !turn.tools.some((t) => t.name === 'ask_user')) out.push('no written answer');
+  for (const f of findShapes(text, tuning, 'flats').filter((x) => x.verdict === 'mismatch')) out.push(`shape ${f.frets.join(' ')} is ${f.actual}, not ${f.claimed}`);
+  for (const f of findFretClaims(text, tuning).filter((x) => x.verdict === 'mismatch')) out.push(`fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`);
+  for (const f of findOpenClashes(text, tuning)) out.push(`calls the ${f.string} string open and frets it: "${f.sentence}"`);
+  const fam = familyOf(c.instrument);
+  const foreign = FOREIGN[fam].exec(text.replace(/\bFretboard\b/g, ''));
+  if (foreign) out.push(`word that does not fit ${c.instrument}: "${foreign[0]}"`);
+  if (fam !== 'piano' && /\b(finger 5|fifth finger|5th finger)\b/i.test(text)) out.push('names a fifth fretting finger');
+  if (fam !== 'piano') {
+    // Every "X string" named must be a string this instrument has.
+    const letters = new Set(tuning.strings.map((m) => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]));
+    for (const m of text.matchAll(/\b(?:low |high )?([A-G])(♯|#|♭|b)?\s+string\b/g)) {
+      const name = m[1] + (m[2] ? (m[2] === '#' ? '♯' : m[2] === 'b' ? '♭' : m[2]) : '');
+      if (!letters.has(name)) out.push(`names a ${name} string, which a ${c.instrument}${c.tuning ? ` (${c.tuning})` : ''} does not have`);
+    }
+  }
+  for (const re of c.must ?? []) if (!re.test(text)) out.push(`does not say what a person checked it must: ${re}`);
+  if (c.mixed && c.mixed[0].test(text) && c.mixed[1].test(text)) out.push(`mixes two keys: ${c.mixed[0]} and ${c.mixed[1]}`);
+  for (const re of c.forbid ?? []) { const m = re.exec(text); if (m) out.push(`says what a person checked it must not: "${m[0]}"`); }
+  // Fingers for a whole piece with no tool that gave them are guessed.
+  const fingerClaims = (text.match(FINGER_CLAIM) ?? []).length;
+  if (fingerClaims >= 3 && !turn.tools.some(gaveFingers)) out.push(`${fingerClaims} finger numbers and no tool gave them`);
+  // A scale list is one octave: two octaves is a different fingering the tools do not give.
+  if (/\b(?:covers|spans|runs|goes|over|across|plays?)\b[^.?]{0,30}two[- ]octaves?/i.test(text) && !/two[- ]octaves?/i.test(c.ask)) out.push('says a scale covers two octaves when its list is one');
+  // Chips belong on the card, not in the words.
+  if (/^\s*options:\s*$/m.test(text) || /"options"\s*:/.test(text)) out.push('follow-up chips written into the answer text');
+  // The provider dropped the connection mid-answer: the learner got half an answer.
+  if (/connection to the model dropped/i.test(text)) out.push('answer cut off by the provider');
+  // Maths markup shows as raw dollar signs in the chat.
+  if (/\$[^$\s][^$\n]{0,12}\$/.test(text)) out.push('LaTeX in the answer text');
+  if (/\bCorrection:/.test(text)) out.push('needed an app correction (the first draft was wrong)');
+  return [...new Set(out)];
+}
+
+describe.skipIf(!URL_BASE)('the coach teaches each instrument (live)', () => {
+  const dir = process.env.EVAL_DIR ?? 'reports/coach-eval';
+  mkdirSync(dir, { recursive: true });
+  const cases = ONLY ? CASES.filter((c) => ONLY.split(',').includes(c.id)) : CASES;
+  const results: Array<{ id: string; findings: string[]; ms: number }> = [];
+  for (const c of cases) for (let run = 1; run <= RUNS; run++) {
+    const label = run === 1 ? c.id : `${c.id}.r${run}`;
+    it(label, { timeout: 180_000 }, async () => {
+      let turn: Turn = REJUDGE ? JSON.parse(readFileSync(`${dir}/${label}.json`, 'utf8')) : await askCoach(c);
+      // The model provider failing is not the coach's fault: ask once more, and say so in the transcript.
+      if (!REJUDGE && (/could not reach a model|HTTP 5\d\d/.test(turn.error ?? '') || /connection to the model dropped/i.test(turn.text))) turn = { ...(await askCoach(c)), retried: true };
+      const findings = judge(c, turn);
+      results.push({ id: label, findings, ms: turn.ms });
+      writeFileSync(`${dir}/${label}.json`, JSON.stringify({ case: { ...c, must: c.must?.map(String), forbid: c.forbid?.map(String) }, findings, text: turn.text, tools: turn.tools, error: turn.error, retried: turn.retried, ms: turn.ms }, null, 2));
+      writeFileSync(`${dir}/summary.json`, JSON.stringify(results, null, 2));
+      expect(findings).toEqual([]);
+    });
+  }
+});

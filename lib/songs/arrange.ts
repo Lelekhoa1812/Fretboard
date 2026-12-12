@@ -2,6 +2,7 @@ import { chordOnPc, parseChordSymbol, QUALITY_BY_ID, type Chord } from '../theor
 import { mod12, noteId, pc, type AccidentalPreference } from '../theory/notes';
 import { findVoicings, hasOpenShape } from '../theory/voicings';
 import { getTuning } from '../theory/instruments';
+import { sameHarmony } from './harmony';
 
 /**
  * One song, four arrangements: what a teacher would hand a beginner, an
@@ -57,6 +58,21 @@ export function shapeUnderCapo(symbol: string, capo: number, pref: AccidentalPre
   return moved.symbol + (bass ? '/' + noteId(bass) : '');
 }
 
+/** A sheet's chords are shapes under its capo, so as they sound each is that many semitones higher. */
+export function soundingChordsOf(chords: string[], capo: number): string[] {
+  return capo > 0 ? chords.map((c) => shapeUnderCapo(c, -capo)) : chords;
+}
+
+/**
+ * A headerless block whose chords the rest of the song mostly never plays is the page's chord legend (or a
+ * tuning line read as chords), not music: starting a learner's part on it would open on notes the song lacks.
+ */
+export function isChordLegend(block: { chords: string[] }, all: Array<{ name: string; chords: string[] }>): boolean {
+  const others = new Set(all.filter((o) => o !== block && o.name !== 'Song').flatMap((o) => o.chords));
+  const mine = [...new Set(block.chords)];
+  return others.size > 0 && mine.filter((c) => others.has(c)).length < mine.length / 2;
+}
+
 /** The capo (0–7) that turns the most chords into open shapes; the lowest wins a tie. */
 /**
  * Whether a chord has an easy open-position shape on the instrument: the method-book shapes on
@@ -103,4 +119,23 @@ export function arrange(sections: Array<{ name: string; chords: string[] }>, lev
   const changed = sections.some((s, i) => s.chords.some((x, j) => parseChordSymbol(x)?.symbol !== parseChordSymbol(simplified[i].chords[j])?.symbol));
   if (changed) notes.push(level === 'beginner' ? 'Some chords are simplified to the basic major or minor chord; it still fits the song.' : 'Extended chords are played as the seventh chords they extend.');
   return { level, capo, sections: played, chords, open, notes };
+}
+
+/**
+ * A sheet's stated capo is dropped when the other sheets show its chords already sound as written: their
+ * sounding chords (their shapes moved up by their own capo) match this sheet's shapes unmoved, and do not match
+ * them moved by its capo. Such a sheet writes the chords the record plays and keeps a capo line from another
+ * version, which would put a bass or piano part a tone or more out of key.
+ */
+export function creditableCapo(own: { chords: string[]; capo: number | undefined }, others: Array<{ chords: string[]; capo: number | undefined }>): number | undefined {
+  if (!own.capo) return own.capo;
+  const sounding = others.filter((o) => o.chords.length >= 3).map((o) => soundingChordsOf(o.chords, o.capo ?? 0));
+  if (sounding.length < 2) return own.capo;
+  const same = (a: string[], b: string[]) => {
+    const h = sameHarmony(a, b);
+    return h.agree && h.shift === 0;
+  };
+  const asWritten = sounding.filter((s) => same(own.chords, s)).length;
+  const withCapo = sounding.filter((s) => same(soundingChordsOf(own.chords, own.capo!), s)).length;
+  return asWritten >= 2 && asWritten > withCapo ? undefined : own.capo;
 }

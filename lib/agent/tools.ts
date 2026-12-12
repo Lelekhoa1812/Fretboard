@@ -2,6 +2,8 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
 import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
+import { pianoMajorFingering } from '../theory/piano-scales';
+import { parsePitch, READS, staffFacts } from '../theory/staff';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
@@ -16,7 +18,7 @@ import { keyOfChords, keyOfNotes, keysMatch, sameHarmony, soundingKey } from '..
 import { ugSearch, ugSheet, type UgSheet, type UgStrum } from '../songs/ultimate';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
-import { arrange, bestCapo, shapeUnderCapo, simplifyChord, usesCapo } from '../songs/arrange';
+import { arrange, bestCapo, creditableCapo, isChordLegend, shapeUnderCapo, simplifyChord, soundingChordsOf, usesCapo } from '../songs/arrange';
 import { chordPart, melodyPart, needsPart, partFacts, PART_LEVELS, type PartLevel } from '../music/parts';
 import type { Score } from '../playground/score';
 import { LIBRARY_INSTRUMENT, type LibraryPiece } from '../playground/library';
@@ -97,6 +99,9 @@ export function pianoVoicings(c: Chord): Array<{ name: string; keys: string }> {
   return tones.slice(0, 4).map((_, i) => ({ name: labels[i], keys: pianoChord(tones, pc(c.root), i).map(name).join(' ') }));
 }
 
+/** Keys written with sharps, major and minor. */
+const SHARP_KEY = /^(?:[GDAEB]|F[#♯]|C[#♯])$|^(?:[EBA]|F[#♯]|C[#♯]|G[#♯]|D[#♯]|A[#♯])m$/;
+
 export const voicingSummary = (v: Voicing, t?: Tuning) => ({
   id: v.id,
   baseFret: v.baseFret,
@@ -104,7 +109,8 @@ export const voicingSummary = (v: Voicing, t?: Tuning) => ({
   tags: v.tags,
   notes: v.notes.map((n) => `${n.label}(${n.interval})`).join(' '),
   // Each fretted stop carries its note, so a shape cannot be retold as another ("a barre at fret 5").
-  ...(t ? { byString: stringNames(t).map((name, i) => { const f = v.frets[i]; return `${name} ${f === null ? 'muted' : f === 0 ? 'open' : `fret ${f} (${v.notes.find((n) => n.string === i)?.label ?? noteId(noteFromPc(mod12(t.strings[i] + f), 'sharps'))})`}`; }).join(', ') } : {}),
+  // and the finger that holds it (1 index, 2 middle, 3 ring, 4 little), so the coach never assigns fingers itself.
+  ...(t ? { byString: stringNames(t).map((name, i) => { const f = v.frets[i]; const fg = v.fingers[i]; return `${name} ${f === null ? 'muted' : f === 0 ? 'open' : `fret ${f} (${v.notes.find((n) => n.string === i)?.label ?? noteId(noteFromPc(mod12(t.strings[i] + f), 'sharps'))}${fg && fg >= 1 && fg <= 4 ? `, ${['', 'index', 'middle', 'ring', 'little'][fg]} finger` : ''})`}`; }).join(', ') } : {}),
 });
 
 /** The text of the latest user message in a tool call's context. */
@@ -321,12 +327,12 @@ export function buildTools(initial: Workspace) {
     const extra: Record<number, string> = ws.instrument === 'cello' ? { 1: '1 stretched back' } : { 1: 'low 1', 3: 'low 2', 6: 'high 3' };
     const top = Math.max(...inst.tapes.map((t) => t.fret));
     return currentTuning().strings.map((open) => {
-      const stops: { label: string; finger: string; pc: number }[] = [];
+      const stops: { label: string; finger: string; pc: number; midi: number }[] = [];
       for (let fret = 0; fret <= top; fret++) {
         const d = pcs.find((x) => x.pc === (open + fret) % 12);
         if (!d) continue;
         const finger = fret === 0 ? 'open' : inst.tapes!.find((t) => t.fret === fret)?.finger.toString() ?? extra[fret];
-        if (finger) stops.push({ label: d.label, finger, pc: d.pc });
+        if (finger) stops.push({ label: d.label, finger, pc: d.pc, midi: open + fret });
       }
       return { string: `${OPEN_NAMES[open % 12]} string`, stops };
     });
@@ -382,6 +388,33 @@ export function buildTools(initial: Workspace) {
       return `${OPEN_NAMES[open % 12]} string (string ${t.strings.length - i}): ${stops.join(', ') || 'none'}`;
     });
   };
+  /**
+   * A scale in open position, lowest tonic first, every note once in pitch order with its string, fret and finger
+   * (one finger per fret over frets 1 to 4). It stops where the notes leave first position.
+   */
+  const frettedInOrder = (pcs: { pc: number; label: string }[], tonicPc: number) => {
+    const inst = INSTRUMENT_BY_ID.get(ws.instrument);
+    if (!inst || inst.family === 'bowed' || ws.instrument === 'piano') return undefined;
+    const best = new Map<number, { label: string; midi: number; pc: number; fret: number; string: string; i: number }>();
+    currentTuning().strings.forEach((open, i) => {
+      for (let fret = 0; fret <= 4; fret++) {
+        const d = pcs.find((x) => x.pc === (open + fret) % 12);
+        if (!d) continue;
+        const cur = best.get(open + fret);
+        // The same pitch on two strings: the open string, else the lower fret, else the lower string.
+        if (!cur || fret < cur.fret || (fret === cur.fret && open < currentTuning().strings[cur.i])) best.set(open + fret, { label: d.label, midi: open + fret, pc: d.pc, fret, string: `${OPEN_NAMES[open % 12]} string`, i });
+      }
+    });
+    const all = [...best.values()].sort((a, b) => a.midi - b.midi);
+    const tonic = all.find((x) => x.pc === tonicPc);
+    if (!tonic) return undefined;
+    return all
+      .filter((x) => x.midi >= tonic.midi && x.midi <= tonic.midi + 12)
+      .map((x) => `${octaveOf(x.label, x.midi)} (${x.string}, ${x.fret === 0 ? 'open' : `fret ${x.fret}, finger ${x.fret}`})`);
+  };
+  /** Says whether an ordered scale list reaches the octave, so a short list is never padded from memory. */
+  const spanOf = (list: string[] | undefined, degrees: number) =>
+    !list ? undefined : list.length >= degrees + 1 ? `one octave, tonic to tonic, ${list.length} notes: a two-octave scale is a different, longer fingering, so do not make one up` : `stops at ${list.at(-1)!.split(' ')[0]} (${list.length} of ${degrees + 1} notes): the rest of the octave needs a higher position, so do not invent fingers for it`;
   /** A re-entrant tuning (a ukulele's high G) is listed in playing order but is not lowest-to-highest in pitch. */
   const reentrantNote = () => {
     const t = currentTuning().strings;
@@ -389,8 +422,49 @@ export function buildTools(initial: Workspace) {
     const low = t.indexOf(Math.min(...t));
     return `Re-entrant tuning: the ${OPEN_NAMES[t[0] % 12]} string is tuned high, so the ${OPEN_NAMES[t[low] % 12]} string is the lowest-pitched. Do not call the first string listed the lowest.`;
   };
+  // Each stop with its octave (C4 is middle C), so "middle C" or "the low G" is found here, not counted from memory.
+  const octaveOf = (label: string, midi: number) => `${label}${Math.floor((midi - (/^B♯/.test(label) ? 12 : 0) + (/^C♭/.test(label) ? 12 : 0)) / 12) - 1}`;
   const firstPosition = (pcs: { pc: number; label: string }[]) =>
-    bowedStops(pcs)?.map((s) => `${s.string}: ${s.stops.map((x) => `${x.label} ${x.finger}`).join(', ')}`);
+    bowedStops(pcs)?.map((s) => `${s.string}: ${s.stops.map((x) => `${octaveOf(x.label, x.midi)} ${x.finger}${x.midi === 60 ? ' (middle C)' : ''}`).join(', ')}`);
+  /** Open first, then the lower finger numbers, then the shifted fingers (low 1, high 3). */
+  const fingerRank = (f: string) => (f === 'open' ? 0 : /^\d$/.test(f) ? Number(f) : 9);
+  /** The lowest place a scale's tonic sits in first position. */
+  const lowestTonic = (tonicPc: number, pcs: { pc: number; label: string }[]) =>
+    bowedStops(pcs)?.flatMap((s) => s.stops.map((x) => ({ ...x, string: s.string }))).filter((x) => x.pc === tonicPc).sort((a, b) => a.midi - b.midi || fingerRank(a.finger) - fingerRank(b.finger))[0];
+  /** Where a scale starts in first position: its lowest tonic, string and finger. */
+  const startOn = (tonicPc: number, pcs: { pc: number; label: string }[]) => {
+    const t = lowestTonic(tonicPc, pcs);
+    return t ? `start the scale on ${octaveOf(t.label, t.midi)}: ${t.string}, ${t.finger === 'open' ? 'open' : `finger ${t.finger}`}; notes below it in the list are lower notes of the key, not the start` : undefined;
+  };
+  /** A finger as a teacher says it: "finger 2", "high finger 3" (a note a half step above its usual place), or open. */
+  const fingerText = (f: string) => (f === 'open' ? 'open' : /^(low|high) (\d)$/.test(f) ? f.replace(/^(low|high) (\d)$/, '$1 finger $2') : `finger ${f}`);
+  /** The wanted notes in pitch order, each with octave, string and finger: a scale or arpeggio taught note by note, nothing skipped or reordered. */
+  const inOrder = (pcs: { pc: number; label: string }[], from?: number, upTo?: number) => {
+    const per = bowedStops(pcs);
+    if (!per) return undefined;
+    const rank = fingerRank;
+    const best = new Map<number, { label: string; finger: string; midi: number; string: string }>();
+    for (const st of per) for (const x of st.stops) {
+      const cur = best.get(x.midi);
+      // The same pitch on two strings: the open string, else the lower finger number.
+      if (!cur || rank(x.finger) < rank(cur.finger)) best.set(x.midi, { ...x, string: st.string });
+    }
+    return [...best.values()]
+      .filter((x) => (from === undefined || x.midi >= from) && (upTo === undefined || x.midi <= upTo))
+      .sort((a, b) => a.midi - b.midi)
+      .map((x) => `${octaveOf(x.label, x.midi)} (${x.string}, ${fingerText(x.finger)}${x.midi === 60 ? ', middle C' : ''})`);
+  };
+  /** What "low 1", "low 2", "high 3" and "stretched back" mean, said once wherever an ordered bowed list uses them. */
+  const fingerKey = (list: string[] | undefined) => {
+    const t = list?.join(' ') ?? '';
+    const parts = [/low finger 1/.test(t) && 'low finger 1 = the first finger a semitone lower than usual, close to the nut', /low finger 2/.test(t) && 'low finger 2 = the second finger a semitone lower than usual, close to the first', /high finger 3/.test(t) && 'high finger 3 = the third finger a semitone higher than usual, close to the fourth', /1 stretched back/.test(t) && 'finger 1 stretched back = the first finger reaching a semitone back toward the nut'].filter(Boolean);
+    return parts.length ? parts.join('; ') : undefined;
+  };
+  /** A scale from its start to the octave in pitch order, on any string instrument: bowed from first position, fretted in open position. */
+  const scaleList = (degrees: { pc: number; label: string }[]) => {
+    const t = lowestTonic(degrees[0].pc, degrees);
+    return t ? inOrder(degrees, t.midi, t.midi + 12) : frettedInOrder(degrees, degrees[0].pc);
+  };
   /** Two different chord notes on neighbouring strings, each from the first-position list, so a bowed chord is taught as real double stops. */
   const doubleStops = (pcs: { pc: number; label: string }[]) => {
     const per = bowedStops(pcs);
@@ -406,9 +480,9 @@ export function buildTools(initial: Workspace) {
   const partTeaching = () => {
     const id = ws.instrument;
     if (id === 'piano')
-      return 'Teach it as a piano teacher: what the right hand plays (which chords or melody, which inversion, where the thumb sits) and what the left hand plays (roots, root and fifth, broken octaves), hands separately first, then together slowly; name keys with octaves (C4 is middle C) and fingers by number (1 thumb, 2 index, 3 middle, 4 ring, 5 little); name the keys, inversion or fingers of a chord only from the opening facts for their level, copied word for word, and never call the chords root position unless those facts say so. There is no strumming, groove, picking or capo on piano: never mention them. The card shows falling notes onto a keyboard, plays at any speed, and opens in the Playground, where "Wait for me" stops at each note until they play it.';
+      return 'Teach it as a piano teacher: what the right hand plays (which chords or melody, which inversion, where the thumb sits) and what the left hand plays (roots, root and fifth, broken octaves), hands separately first, then together slowly; name keys with octaves (C4 is middle C) and fingers by number (1 thumb, 2 index, 3 middle, 4 ring, 5 little); the fingers for each hand of a scale come only from the pianoFingering that lookup_scale returns, word for word; name the keys, inversion or fingers of a chord only from the opening facts for their level, copied word for word, and never call the chords root position unless those facts say so. There is no strumming, groove, picking or capo on piano: never mention them. The card shows falling notes onto a keyboard, plays at any speed, and opens in the Playground, where "Wait for me" stops at each note until they play it.';
     if (id === 'bass4' || id === 'bass5')
-      return `Teach it as a bass teacher: the root of each chord on the downbeat, locking in with the drums, where the fifth and octave sit under the hand, and the approach notes that lead into the next chord at the higher levels; name strings and frets only from the result's bassPositions or the level's opening facts, copied word for word ("root A on the A string, open": the note comes first, then its string; never swap them) (a bass has ${ws.instrument === 'bass5' ? 'five strings, B E A D G' : 'four strings, E A D G'}; never count strings like a guitar's), and fingers 1 to 4 for the fretting hand, alternating i and m to pluck. Call it the bass part on the card, not a tab. Never talk about strumming, a capo or chord shapes.`;
+      return `Teach it as a bass teacher: the root of each chord on the downbeat, locking in with the drums, where the fifth and octave sit under the hand, and the approach notes that lead into the next chord at the higher levels; name strings and frets only from the result's bassPositions or the level's opening facts, copied word for word ("root A on the A string, open": the note comes first, then its string; never swap them) (a bass has ${ws.instrument === 'bass5' ? 'five strings, B E A D G' : 'four strings, E A D G'}; never count strings like a guitar's), and fingers 1 to 4 for the fretting hand, alternating the index and middle fingers of the plucking hand (write the words, never single letters). Call it the bass part on the card, not a tab. Never talk about strumming, a capo or chord shapes.`;
     return `Teach it as a ${instName().toLowerCase()} teacher: which string and finger each note uses (finger 1 to 4, 0 for an open string; from the card's facts), long full bows with a down-bow on the downbeat, keeping the bow straight and the sound even, and for double stops two neighbouring strings at the same pressure. The app plays the chords on piano so they hear the harmony. Never talk about strumming, picking patterns, frets or a capo.`;
   };
   /** Every level's part of a run of chords, simplified the way each level plays it. */
@@ -430,6 +504,10 @@ export function buildTools(initial: Workspace) {
   let songCheck: { reliability: string; confidence: 'high' | 'medium' | 'low'; agree: number; of: number; tab?: { verdict: 'matches'; line: string } } | null = null;
   // The sections find_song read, so a whole-song card does not need the model to copy them.
   let foundSections: Array<{ name: string; chords: string[]; repeats: number }> | null = null;
+  // The capo those sections are written for: their chords are shapes, so the song sounds that many semitones higher.
+  /** Library searches already run in this answer, so a repeated one is not paid for again. */
+  const askedPieces = new Set<string>();
+  let foundCapo = 0;
   // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
   // because the address came from the app, not from the model.
   let foundTabs: FoundTab[] = [];
@@ -454,6 +532,8 @@ export function buildTools(initial: Workspace) {
         symbols.map((symbol) => {
           const c = chordOrError(symbol);
           if ('error' in c) return { symbol, ...c };
+          // On a bowed string the notes in order with octave, string and finger come with the chord, whichever tool the coach reaches for first.
+          if (bowedStops(c.tones)) return { ...chordFacts(c), firstPosition: firstPosition(c.tones), inOrder: inOrder(c.tones), fingerKey: fingerKey(inOrder(c.tones)), doubleStops: doubleStops(c.tones) };
           return hasStrings(ws.instrument) ? { ...chordFacts(c), voicings: findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())) } : { ...chordFacts(c), pianoKeys: pianoVoicings(c) };
         }),
     }),
@@ -468,7 +548,16 @@ export function buildTools(initial: Workspace) {
         const r = rootOrError(root);
         if ('error' in r) return r;
         const s = buildScale(r, SCALE_BY_ID.get(scale)!);
-        return { name: s.label, notes: s.degrees.map((d) => ({ note: d.id, degree: d.interval })), relatedKeys: relatedKeys(s) };
+        // On piano the standard fingers for each hand come from here, never from memory.
+        const piano = ws.instrument === 'piano' && scale === 'major' ? pianoMajorFingering(pc(r), s.degrees.map((d) => d.label)) : null;
+        return {
+          name: s.label,
+          notes: s.degrees.map((d) => ({ note: d.id, degree: d.interval })),
+          relatedKeys: relatedKeys(s),
+          // On a bowed string the scale in order with octave, string and finger comes with it, whichever tool the coach reaches for first.
+          ...(bowedStops(s.degrees) ? { startOn: startOn(s.degrees[0].pc, s.degrees), inOrder: scaleList(s.degrees), inOrderSpan: spanOf(scaleList(s.degrees), s.degrees.length), fingerKey: fingerKey(scaleList(s.degrees)) } : {}),
+          ...(piano ? { pianoFingering: piano } : ws.instrument === 'piano' ? { pianoFingering: 'none stored for this scale: give no finger numbers for it; say fingering depends on the scale and suggest a teacher or a method book' } : {}),
+        };
       },
     }),
 
@@ -582,6 +671,17 @@ export function buildTools(initial: Workspace) {
         const n = t.strings.length;
         if (!n) return { error: 'The piano has no strings or frets: name the keys instead (C4 is middle C).' };
         if (string && string > n) return { error: `${t.name} has ${n} strings.` };
+        if (INSTRUMENT_BY_ID.get(ws.instrument)?.family === 'bowed') {
+          // No frets here: the fingers and octaves come from first position, and every string is shown because one pitch can sit on two.
+          const all = Array.from({ length: 12 }, (_, p) => ({ pc: p, label: noteLabel(noteFromPc(p, ws.accidentals)) }));
+          const [lo, hi] = fromFret <= toFret ? [fromFret, toFret] : [toFret, fromFret];
+          return {
+            tuning: t.name,
+            note: 'Bowed strings have no frets. firstPosition lists every note a finger can stop in first position, with its octave (C4 is middle C) and the finger that plays it: use those finger numbers. bySemitone counts semitones above the open string and is NOT a finger number; use it only for higher positions or for naming notes.',
+            firstPosition: firstPosition(all),
+            bySemitone: t.strings.map((open, i) => ({ string: `${OPEN_NAMES[mod12(open)]} string`, notes: Array.from({ length: hi - lo + 1 }, (_, k) => { const m = open + lo + k; return `${lo + k}:${octaveOf(noteLabel(noteFromPc(mod12(m), ws.accidentals)), m)}`; }).join(' ') })).reverse(),
+          };
+        }
         const [a, b] = fromFret <= toFret ? [fromFret, toFret] : [toFret, fromFret];
         const indices = string ? [n - string] : t.strings.map((_, i) => n - 1 - i);
         return {
@@ -592,6 +692,35 @@ export function buildTools(initial: Workspace) {
             frets: Array.from({ length: b - a + 1 }, (_, k) => `${a + k}:${noteId(noteFromPc(mod12(t.strings[i] + a + k), ws.accidentals))}`).join(' '),
           })),
         };
+      },
+    }),
+
+    read_staff: tool({
+      description:
+        "Where notes are written on a staff, from the app's own staff arithmetic: the names of the lines and spaces of a clef (treble, bass, alto or tenor), where middle C is written, which clefs the user's instrument reads, and, for one note given with its octave (C4 is middle C), where it is written on the staff and where to play it on the user's instrument (string and finger, string and fret, or the key). Use it for any question about reading notes, a clef, ledger lines or where a note is written or played; never recall staff positions from memory.",
+      inputSchema: z.object({
+        clef: z.enum(['treble', 'bass', 'alto', 'tenor']).optional().describe("Omit for the clef the user's instrument usually reads"),
+        note: z.string().min(2).max(5).optional().describe('One note with its octave, e.g. "C4" (middle C), "A♯3" or "Bb2"'),
+      }),
+      execute: async ({ clef, note }) => {
+        const reads = READS[ws.instrument] ?? READS.guitar;
+        const pitch = note ? parsePitch(note) : null;
+        if (note && !pitch) return { error: `Could not read "${note}": give the letter, any sharp or flat, and the octave, like C4 or B♭3.` };
+        const facts = staffFacts(clef ?? reads.main, pitch ?? undefined);
+        let onYourInstrument: string[] | undefined;
+        if (pitch) {
+          const midi = (pitch.octave + 1) * 12 + ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as Record<string, number>)[pitch.letter] + (pitch.accidental === '♯' ? 1 : pitch.accidental === '♭' ? -1 : 0);
+          const label = `${pitch.letter}${pitch.accidental}`;
+          if (ws.instrument === 'piano') onYourInstrument = [`the ${label}${pitch.octave} key${midi === 60 ? ' (middle C)' : ''}`];
+          else if (INSTRUMENT_BY_ID.get(ws.instrument)?.family === 'bowed') {
+            const stops = (bowedStops([{ pc: mod12(midi), label }]) ?? []).flatMap((st) => st.stops.filter((x) => x.midi === midi).map((x) => `${st.string}, ${fingerText(x.finger)}`));
+            onYourInstrument = stops.length ? stops : [`not in first position on the ${instName().toLowerCase()}: it needs a higher position, so give no finger for it`];
+          } else {
+            const spots = currentTuning().strings.map((open) => ({ open, fret: midi - open })).filter((x) => x.fret >= 0 && x.fret <= 12).sort((a, b) => a.fret - b.fret).map((x) => `${OPEN_NAMES[mod12(x.open)]} string, ${x.fret === 0 ? 'open' : `fret ${x.fret}`}`);
+            onYourInstrument = spots.length ? spots : [`not within the first 12 frets of the ${instName().toLowerCase()}`];
+          }
+        }
+        return { ...facts, yourInstrumentReads: reads.text, ...(onYourInstrument ? { onYourInstrument } : {}) };
       },
     }),
 
@@ -642,8 +771,8 @@ export function buildTools(initial: Workspace) {
       },
     }),
 
-    // No execute: the call is the final act of an answer, so the agent loop stops here
-    // instead of spending another model round, and the browser renders the options as chips.
+    // The browser renders the options as chips. The coach's stop rule ends the answer here once words have
+    // been written; when the chips came with no answer yet, one more round writes it.
     offer_followups: tool({
       description:
         'Offer up to three short follow-up actions as tappable chips under your answer. Call it last, after your written answer, when a natural next step exists. Skip it when the answer is complete or you asked the user a question.',
@@ -658,9 +787,10 @@ export function buildTools(initial: Workspace) {
           .min(1)
           .max(3),
       }),
+      execute: async () => ({ shown: true }),
     }),
 
-    // No execute, like offer_followups: the browser shows the questions as a card and,
+    // No execute: the browser shows the questions as a card and,
     // once the user answers, sends their choices back as this call's result.
     ask_user: tool({
       description:
@@ -1091,8 +1221,12 @@ const guitarTabs = tabs.length
         const rated = best.rating && best.rating.votes >= 20 ? `rated ${best.rating.stars.toFixed(1)} by ${best.rating.votes.toLocaleString('en-AU')} players` : null;
         songCheck = { reliability: rated ?? siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
         // A capo is borrowed only from a sheet with the same chords as written: a capo on a sheet in other shapes is not this sheet's.
-        const capoOf = best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined && sameHarmony(x.sheet.chords, best.sheet.chords).shift === 0 && sameHarmony(x.sheet.chords, best.sheet.chords).agree)?.sheet.capo;
+        const capoStated = best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined && sameHarmony(x.sheet.chords, best.sheet.chords).shift === 0 && sameHarmony(x.sheet.chords, best.sheet.chords).agree)?.sheet.capo;
+        // A capo the other sheets contradict (they sound these chords with no capo) is not credited.
+        const capoOf = creditableCapo({ chords: best.sheet.chords, capo: capoStated }, ranked.slice(1).map((x) => ({ chords: x.item.chords, capo: x.item.sheet.capo })));
+        const capoDropped = capoStated && !capoOf ? capoStated : undefined;
         const tabKey = crossCheckKey({ ...best.sheet, capo: capoOf }, await tabProbe);
+        foundCapo = capoOf ?? 0;
         const strums = ugByUrl.get(best.url)?.strums ?? [];
         sheetStrums = strums.length ? { url: best.url, strums } : null;
         if (tabKey) songCheck.tab = { verdict: tabKey.verdict, line: tabKey.line };
@@ -1106,10 +1240,11 @@ const guitarTabs = tabs.length
           key: soundingKey(best.sheet.sections.flatMap((x) => x.chords).length >= 2 ? best.sheet.sections.flatMap((x) => x.chords) : best.sheet.chords, capoOf, best.sheet.key) ?? null,
           // A capo is borrowed only from a sheet with the same chords as written: a capo on a sheet in other shapes is not this sheet's.
           capo: capoOf ?? null,
+          ...(capoDropped ? { capoNote: `This sheet states a capo on fret ${capoDropped}, but the other sheets play these same chords with no capo, so the chords are the sounding ones and no capo is applied: do not mention a capo for this song unless the user asks.` } : {}),
           bpm: best.sheet.bpm ?? sources.find((x) => x.sheet.bpm)?.sheet.bpm ?? null,
           tuning: best.sheet.tuning ?? null,
           // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
-          sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && new Set(x.chords).size < 2 && all.length > 1)).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
+          sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && all.length > 1 && (new Set(x.chords).size < 2 || isChordLegend(x, all)))).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
           chords: best.sheet.chords,
           agreement: `${top.agree} of ${sources.length - 1} other sources agree on these chords`,
           ...(tabKey ? { checkedAgainstTab: tabKey.line } : {}),
@@ -1152,6 +1287,9 @@ const guitarTabs = tabs.length
         anyInstrument: z.boolean().optional().describe('Include pieces written for other instruments. Leave it out: when nothing is written for their instrument the app widens the search itself.'),
       }),
       execute: async ({ searches, anyInstrument }) => {
+        const asked = JSON.stringify([searches.map((q) => q.trim().toLowerCase()).sort(), !!anyInstrument]);
+        if (askedPieces.has(asked)) return { searched: true, repeated: true, note: 'You already ran exactly this search and its card is in the chat. Do not search again: write your answer now from that result.' };
+        askedPieces.add(asked);
         const own = LIBRARY_INSTRUMENT[ws.instrument] ?? '';
         const run = async (instrument: string) => {
           const pages = await Promise.all(searches.map((q) => searchLibrary(q, instrument).catch(() => null)));
@@ -1193,7 +1331,7 @@ const guitarTabs = tabs.length
           writtenFor: filter || 'any instrument',
           widened,
           pieces: got.pieces.map((p) => ({ id: p.id, title: p.title, composer: p.composer, opus: p.opus, writtenFor: p.instrument, style: p.style, licence: p.licence, movements: p.movements })),
-          note: `The card lists these with a Learn button that opens the whole piece in the Playground's "Learn a piece", arranged for ${name.toLowerCase()}: Watch, Play along, or Wait for me, which waits at each note until they play it, at any speed. Recommend one or two by title for their level and say why; describe a piece in words and never write out its notes or tab. ${ws.instrument === 'piano' ? 'On piano it lets them practise the right hand, the left hand or both: suggest each hand alone first, slowly, then hands together.' : `On the ${name.toLowerCase()} it shows which string each note is on, with the ${ws.instrument === 'violin' || ws.instrument === 'viola' || ws.instrument === 'cello' ? 'finger' : 'fret'}.`}${widened ? ` None is written for ${name.toLowerCase()}: these are for other instruments, and the app plays their tune on the ${name.toLowerCase()}. Say so.` : ''}`,
+          note: `The card lists these with a Learn button that opens the whole piece in the Playground's "Learn a piece", arranged for ${name.toLowerCase()}: Watch, Play along, or Wait for me, which waits at each note until they play it, at any speed. Recommend one or two by title for their level and say why; describe a piece in words and never write out its notes or tab. Nothing is open yet: the learner taps Learn on the card, so never say you opened it or that it is in the Playground now. This result gives no key, notes, strings or fingers, so say none of them about a piece (once it is open the card shows them); say only what this result lists (title, composer, what it was written for). ${ws.instrument === 'piano' ? 'On piano it lets them practise the right hand, the left hand or both: suggest each hand alone first, slowly, then hands together.' : `On the ${name.toLowerCase()} it shows which string each note is on, with the ${ws.instrument === 'violin' || ws.instrument === 'viola' || ws.instrument === 'cello' ? 'finger' : 'fret'}.`}${widened ? ` None is written for ${name.toLowerCase()}: these are for other instruments, and the app plays their tune on the ${name.toLowerCase()}. Say so.` : ''}`,
         };
       },
     }),
@@ -1251,13 +1389,15 @@ const guitarTabs = tabs.length
             parts,
             instrument: ws.instrument,
             key,
-            facts: Object.fromEntries(PART_LEVELS.map((lv) => [lv, partFacts(parts[lv], ws.instrument)])),
+            facts: Object.fromEntries(PART_LEVELS.map((lv) => [lv, partFacts(parts[lv], ws.instrument, key && SHARP_KEY.test(key) ? 'sharps' : 'flats')])),
+            // The chords the part plays, as they sound (no capo): the only chord names to use for this part.
+            soundingChords: [...new Set(played.map((x) => x.chord))].slice(0, 16),
             // On bass, where each chord's root and fifth sit: the only strings and frets the coach may name.
             ...(ws.instrument.startsWith('bass') ? { bassPositions: [...new Set(played.map((x) => x.chord))].slice(0, 12).map((c) => { const ch = parseChordSymbol(c); return ch ? describeRootFifth(ch, currentTuning().strings) : null; }).filter(Boolean) } : {}),
             fromMemory,
             check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
             yourLevel: lv,
-            note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
+            note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Name chords only as soundingChords gives them (the part has no capo, so the chords on the source's capo are not what it plays). Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
           };
         }
         // Every change between neighbouring chords at the user's level, with how the fingers move, so the
@@ -1448,7 +1588,8 @@ const guitarTabs = tabs.length
           const parts: Array<{ name: string; chords: Array<{ chord: string; beats?: number }>; repeats?: number }> =
             x.sections?.length ? x.sections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
             // The whole song is the default once find_song has read its sections: never one short phrase of it.
-            : (x.wholeSong || (foundSections?.length ?? 0) > 1) && foundSections?.length ? foundSections.map((p) => ({ name: p.name, chords: p.chords.map((chord) => ({ chord })), repeats: p.repeats }))
+            // The sheet's chords are shapes under its capo: the part is built from the chords as they sound.
+            : (x.wholeSong || (foundSections?.length ?? 0) > 1) && foundSections?.length ? foundSections.map((p) => ({ name: p.name, chords: soundingChordsOf(p.chords, foundCapo).map((chord) => ({ chord })), repeats: p.repeats }))
             : x.chords?.length ? [{ name: x.section ?? 'Phrase', chords: x.chords }]
             : [];
           if (!parts.length) return { error: x.wholeSong ? 'No sections to arrange: call find_song first, or give sections (name and chords, one per bar).' : 'Fingerstyle needs chords (one per bar unless beats says otherwise), or wholeSong after find_song.' };
@@ -1568,13 +1709,17 @@ const guitarTabs = tabs.length
             instrument: ws.instrument,
             level: lvl,
             chords: chordsShown,
+            // On the instruments without a capo, the chords as they sound: the only chord names to use for the part.
+            ...(needsPart(ws.instrument) && chordsShown ? { soundingChords: chordsShown } : {}),
             notes: notes.filter((n) => !/capo|thumb|p i m a|picking/i.test(n)),
-            facts: partFacts(parts[lvl], ws.instrument),
+            facts: partFacts(parts[lvl], ws.instrument, [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats'),
             fromMemory,
             ...(from ? { from } : {}),
-            note: `The card shows this as a ${instName().toLowerCase()} part (worked out by the app; every level is on the card), with ${ws.instrument === 'piano' ? 'falling notes onto a keyboard' : 'each note\'s string and finger on the fingerboard'}, playback at any speed, and a button to open it in the Playground. Your first sentence names the piece and its composer or artist in plain words. Use only the facts given for what each hand or string plays. ${partTeaching()} Do NOT write tab, fret numbers or note lists in your answer: the card shows every note.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This part is built from the chords: say the melody itself is in the licensed sheet music.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` It was arranged from the tab on ${from.site}.` : ''}`,
+            note: `The card shows this as a ${instName().toLowerCase()} part (worked out by the app; every level is on the card), with ${ws.instrument === 'piano' ? 'falling notes onto a keyboard' : 'each note\'s string and finger on the fingerboard'}, playback at any speed, and a button to open it in the Playground. Your first sentence names the piece and its composer or artist in plain words. Use only the facts given for what each hand or string plays. ${partTeaching()} Do NOT write tab, fret numbers or note lists in your answer: the card shows every note.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This part is built from the chords: say the melody itself is in the licensed sheet music.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` It was read from the guitar tab on ${from.site}${from.arranger ? `, which ${from.arranger} arranged for guitar` : ''}: the card plays its notes on the ${instName().toLowerCase()} by moving them into range, so call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement made for the ${instName().toLowerCase()}.` : ''}`,
           };
         }
+        // The fret ceiling is the card's own: a tab placed on another instrument can reach other frets than the guitar page it came from.
+        if (tabCheck) tabCheck = { ...tabCheck, maxFret: tab.maxFret };
         return {
           applied: true,
           kind: x.kind,
@@ -1594,8 +1739,8 @@ const guitarTabs = tabs.length
           // A chords-only card can still offer the real tab the search found, one tap away.
           ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
-          lesson: lessonFacts(tab, names, { picking: ws.instrument === 'guitar' }),
-          note: (tabCheck ? `The app checked this tab: ${tabCheck.label}, ${tabCheck.bars} bars, up to fret ${tabCheck.maxFret}${tabCheck.excerpt ? ', an excerpt rather than the whole piece' : ''}. Say who it is by${from?.arranger ? ' and who arranged it' : ''} in one clause${tabCheck.texture !== 'fingerstyle' && FINGERPICK.test(userSaid(lastUserTurn(opts?.messages))) ? `, and say plainly it is ${tabCheck.label}, not a fingerstyle arrangement` : ''}. ` : '') + `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, ${ws.instrument === 'guitar' ? 'say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play' : 'say how its opening bars go (from its opening facts, which list each note with its string and fret in the order played) and its hardest bar; use only those facts for any note, string or fret'}` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for ${ws.instrument === 'guitar' ? 'what the thumb and fingers play' : 'any note, string or fret (perBar lists each bar\'s notes in the order played)'}`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on. Name only the card's own controls: its numbered practice steps (call them "the steps on the card" and never list or rename them; they differ by instrument), Play, the Tempo slider, Count-in, Click, Speed trainer, Show on neck, tapping a bar number to loop it, and the Easier or As written version; it has no Wait for me or Play along mode (those are in the Playground's Learn a piece).${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, ${offered ? 'a tab the app found for this song (one player\'s arrangement, not the only one)' : 'the page the user linked'}, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}`,
+          lesson: lessonFacts(tab, names, { picking: ws.instrument === 'guitar', spelling: [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats' }),
+          note: (tabCheck ? `The app checked this tab: ${tabCheck.label}, ${tabCheck.bars} bars, up to fret ${tabCheck.maxFret}${tabCheck.excerpt ? ', an excerpt rather than the whole piece' : ''}. Say who it is by${from?.arranger ? ' and who arranged it' : ''} in one clause${tabCheck.texture !== 'fingerstyle' && FINGERPICK.test(userSaid(lastUserTurn(opts?.messages))) ? `, and say plainly it is ${tabCheck.label}, not a fingerstyle arrangement` : ''}. ` : '') + `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, ${ws.instrument === 'guitar' ? 'say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play' : 'say how its opening bars go (from its opening facts, which list each note with its string and fret in the order played) and its hardest bar; use only those facts for any note, string or fret'}` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for ${ws.instrument === 'guitar' ? 'what the thumb and fingers play' : 'any note, string or fret (perBar lists each bar\'s notes in the order played)'}`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on. Name only the card's own controls: its numbered practice steps (call them "the steps on the card" and never list or rename them; they differ by instrument), Play, the Tempo slider, Count-in, Click, Speed trainer, Show on neck, tapping a bar number to loop it, and the Easier or As written version; it has no Wait for me or Play along mode (those are in the Playground's Learn a piece).${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, ${offered ? 'a tab the app found for this song (one player\'s arrangement, not the only one)' : 'the page the user linked'}, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}${from && ws.instrument !== 'guitar' ? ` These are the notes of a guitar tab${from.arranger ? ` (${from.arranger} arranged it for guitar)` : ''}, moved into the ${instName().toLowerCase()}'s range by the app: call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement or a bass line made for the ${instName().toLowerCase()}.` : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.
@@ -1715,6 +1860,9 @@ const guitarTabs = tabs.length
             facts: chordFacts(c),
             // On a bowed string the fingers and double stops come from here, never from memory.
             firstPosition: firstPosition(c.tones),
+            // An arpeggio, lowest note first: teach it in this order, every note.
+            inOrder: inOrder(c.tones),
+            fingerKey: fingerKey(inOrder(c.tones)),
             doubleStops: doubleStops(c.tones),
             voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())),
           };
@@ -1729,6 +1877,11 @@ const guitarTabs = tabs.length
             display: { kind: 'scale' as const, root: noteId(r), scale: input.scale, range: range(input), caption: input.caption },
             shownOn: shownOn(),
             firstPosition: firstPosition(sc.degrees),
+            startOn: startOn(sc.degrees[0].pc, sc.degrees),
+            // The scale from its start to the octave, in order: teach it in this order, every note. If it stops short, the rest needs a higher position.
+            inOrder: scaleList(sc.degrees),
+            inOrderSpan: spanOf(scaleList(sc.degrees), sc.degrees.length),
+            fingerKey: fingerKey(scaleList(sc.degrees)),
             // Name strings, frets and notes from here: the scale within the frets shown.
             byString: frettedByString(sc.degrees, input.fromFret ?? 0, input.toFret ?? Math.max(4, (input.fromFret ?? 0) + 4)),
             stringOrder: reentrantNote(),
@@ -1737,7 +1890,16 @@ const guitarTabs = tabs.length
         }
         const notes = (input.notes ?? []).map(parseNote);
         if (!notes.length || notes.some((n) => !n)) return { error: 'kind=notes needs a list of note names.' };
-        return { applied: true, display: { kind: 'notes' as const, notes: notes.map((n) => noteId(n!)), range: range(input), caption: input.caption }, shownOn: shownOn() };
+        // The same per-string facts as a scale or chord, so an arpeggio or a set of notes is never fingered from memory.
+        const pcsOf = [...new Map(notes.map((n) => [pc(n!), { pc: pc(n!), label: noteLabel(n!) }])).values()];
+        return {
+          applied: true,
+          display: { kind: 'notes' as const, notes: notes.map((n) => noteId(n!)), range: range(input), caption: input.caption },
+          shownOn: shownOn(),
+          firstPosition: firstPosition(pcsOf),
+          inOrder: inOrder(pcsOf),
+          byString: hasStrings(ws.instrument) && INSTRUMENT_BY_ID.get(ws.instrument)?.family !== 'bowed' ? frettedByString(pcsOf, input.fromFret ?? 0, input.toFret ?? Math.max(4, (input.fromFret ?? 0) + 4)) : undefined,
+        };
       },
     }),
 

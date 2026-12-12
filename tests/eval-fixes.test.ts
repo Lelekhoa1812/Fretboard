@@ -22,11 +22,14 @@ describe('fixes from the live eval', () => {
     expect(stringNames(getTuning('ukulele', 'standard'))).toEqual(['G', 'C', 'E', 'A']);
     const [e] = await exec(buildTools(ws).lookup_chord, { symbols: ['E'] });
     const open = e.voicings.find((v: { id: string }) => v.id === '0-2-2-1-0-0');
-    expect(open.byString).toBe('low E open, A fret 2 (B), D fret 2 (E), G fret 1 (G♯), B open, high E open');
+    expect(open.byString).toBe('low E open, A fret 2 (B, middle finger), D fret 2 (E, ring finger), G fret 1 (G♯, index finger), B open, high E open');
     // Drop D: the fourth string is the D string, not a "high D"; each fretted stop names its note.
     expect(stringNames(getTuning('guitar', 'dropD'))).toEqual(['low D', 'A', 'D', 'G', 'B', 'E']);
     const [d5] = await exec(buildTools({ ...ws, tuning: 'dropD' }).lookup_chord, { symbols: ['D5'] });
-    expect(d5.voicings.map((v: { byString: string }) => v.byString)).toContain('low D muted, A fret 5 (D), D fret 7 (A), G fret 7 (D), B muted, E muted');
+    // Each fretted stop also names its finger, so the coach never puts one finger on two frets.
+    const [c] = await exec(buildTools({ ...ws, instrument: 'ukulele', tuning: 'baritone' }).lookup_chord, { symbols: ['C'] });
+    expect(c.voicings[0].byString).toBe('D fret 2 (E, middle finger), G open, B fret 1 (C, index finger), E open');
+    expect(d5.voicings.map((v: { byString: string }) => v.byString)).toContain('low D muted, A fret 5 (D, index finger), D fret 7 (A, ring finger), G fret 7 (D, little finger), B muted, E muted');
   });
 
   it('counts an original as a version when one site ranks a cover far above it', () => {
@@ -58,5 +61,20 @@ describe('fixes from the live eval', () => {
     expect(bad.error).toMatch(/warmup/);
     const good = await exec(tools.practice_session, { title: 'S', level: 'beginner', minutes: 10, blocks: [block('warmup', 2), block('changes', 4, { chords: ['G', 'C'] }), block('rhythm', 4)] });
     expect(good).toHaveProperty('applied', true);
+  });
+});
+
+describe('chips written as a YAML list', () => {
+  it('turns the list into chips and cuts it from the text, also while it streams in', () => {
+    const text = 'The folk strum helps.\n\n   options:\n    - label: "Try an easier strum"\n      message: "Show me a simpler pattern"\n    - label: Pick or fingers?\n      message: Should I use a pick?';
+    expect(writtenChips(text)).toEqual({
+      text: 'The folk strum helps.',
+      chips: [{ label: 'Try an easier strum', message: 'Show me a simpler pattern' }, { label: 'Pick or fingers?', message: 'Should I use a pick?' }],
+    });
+    expect(writtenChips('Done.\n\noptions:').text).toBe('Done.');
+  });
+  it('leaves prose that only mentions options alone', () => {
+    expect(writtenChips('Here are the options:\n- one\n- two').chips).toEqual([]);
+    expect(writtenChips('Two options:\n\noptions:\nuse a pick').text).toBe('Two options:\n\noptions:\nuse a pick');
   });
 });

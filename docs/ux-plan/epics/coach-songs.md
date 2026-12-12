@@ -21,3 +21,8 @@ Depends on: none
 Status: built
 Verify: on piano, ask "Teach me Let It Be by the Beatles on piano, I am a beginner": the coach names C4 E4 G4 in root position (1 3 5), B3 D4 G4 in first inversion (1 2 5), C4 E4 A4 in first inversion (1 2 5) and C4 F4 A4 in second inversion (1 3 5) over C3, G2, A2 and F2, matching the card, and never calls them all root position (tests/instrument-songs.test.ts).
 Depends on: none
+
+## Story S-coach-16: A song part plays the chords as they sound, and starts on music
+Status: built
+Verify: on bass, ask for Stand By Me (the sheet is written with a capo): the part's chords are B, G♯m, E and F♯ (not the capo shapes A, F♯m, D) and its opening notes read "G♯", never "A♭"; a headerless block of chords the rest of the song never plays is left out, so the part does not open on them (tests/instrument-songs.test.ts; live eval case bass-song).
+Depends on: none

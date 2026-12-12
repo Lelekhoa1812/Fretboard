@@ -383,6 +383,7 @@ export function teachable(tab: Tab, strings: number): Tab {
 }
 
 const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const PC_SHARPS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 
 /**
  * What a teacher would say about each bar, as facts: which notes the thumb and
@@ -393,9 +394,10 @@ const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 
  * What the coach may say about a tab, bar by bar. On guitar (picking) the notes are grouped by the
  * thumb and the fingers; on any other instrument they are listed in the order they are played.
  */
-export function lessonFacts(tab: Tab, names: string[], opts: { picking?: boolean } = {}) {
+export function lessonFacts(tab: Tab, names: string[], opts: { picking?: boolean; spelling?: 'sharps' | 'flats' } = {}) {
   const picking = opts.picking ?? true;
-  const where = (n: TabNote) => `${PC_NAMES[mod12(n.midi)]} (${names[n.string]} string, ${n.fret === 0 ? 'open' : `fret ${n.fret}`})`;
+  const PC = opts.spelling === 'sharps' ? PC_SHARPS : PC_NAMES;
+  const where = (n: TabNote) => `${PC[mod12(n.midi)]} (${names[n.string]} string, ${n.fret === 0 ? 'open' : `fret ${n.fret}`})`;
   const perBar = Array.from({ length: tab.bars }, (_, b) => {
     const evs = tab.events.filter((e) => e.bar === b);
     const all = evs.flatMap((e) => e.notes);
@@ -436,7 +438,7 @@ export function lessonFacts(tab: Tab, names: string[], opts: { picking?: boolean
     const inOrder = evs.flatMap((e) => [...e.notes].sort((x, y) => x.midi - y.midi).map(where));
     return {
       fact: picking
-        ? `${head}: thumb ${thumb.join(', ') || 'rests'}; fingers ${fingers.join(', ') || 'rest'}; tune (top notes) ${[...new Set(top.map((n) => PC_NAMES[mod12(n.midi)]))].join(' ')}`
+        ? `${head}: thumb ${thumb.join(', ') || 'rests'}; fingers ${fingers.join(', ') || 'rest'}; tune (top notes) ${[...new Set(top.map((n) => PC[mod12(n.midi)]))].join(' ')}`
         : `${head}: notes in order ${inOrder.slice(0, 16).join(', ') || 'rest'}${inOrder.length > 16 ? ', …' : ''}`,
       score,
       why,

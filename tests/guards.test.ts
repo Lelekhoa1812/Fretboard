@@ -83,6 +83,10 @@ describe('answer review', () => {
     expect(findOpenClashes('For G leave the D string open, but for C put your middle finger on the second fret of the D string.', bari)).toEqual([]);
     expect(reviewAnswer({ text: bad, called: ['chord_voicings'] }, { ...ws, instrument: 'ukulele', tuning: 'baritone' })).toMatch(/calls the D string open and also frets it at fret 2/);
   });
+  it('gives the engine\'s own shape when a shape is wrong, so the correction cannot repeat it', () => {
+    const uke = { ...ws, instrument: 'ukulele' as const, tuning: 'standard' };
+    expect(reviewAnswer({ text: 'Practise the Am shape (x020) until it rings clear.', called: [] }, uke)).toMatch(/the usual Am here is 2-0-0-0/);
+  });
   it('accepts a right shape', () => {
     expect(reviewAnswer({ text: 'Try **C7** (x-3-2-3-1-0).', called: ['chord_voicings'] }, ws)).toBeNull();
   });
@@ -203,5 +207,17 @@ describe('tool calls written as text, and answers with no words', () => {
       { type: 'tool-call', toolCallId: 'a', toolName: 'web_lookup', input: '{}' } as never,
     ]);
     expect(out).toContain(SILENT_NOTE);
+  });
+});
+
+describe('a card written from memory is said to be', () => {
+  const ws = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('asks for one line when the answer does not say so', () => {
+    const note = reviewAnswer({ text: 'Here is Ode to Joy for your violin. Start slowly.', called: ['show_tab'], fromMemory: true }, ws);
+    expect(note).toMatch(/from memory and unchecked/);
+  });
+  it('is satisfied when the answer says so, and when nothing was from memory', () => {
+    expect(reviewAnswer({ text: 'Here is Ode to Joy. The notes are from memory, so check them against a score.', called: ['show_tab'], fromMemory: true }, ws)).toBeNull();
+    expect(reviewAnswer({ text: 'Here is Ode to Joy. Start slowly.', called: ['show_tab'] }, ws)).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 import { findFretClaims, findOpenClashes } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
+import { parseChordSymbol } from '../theory/chords';
+import { commonVoicing } from '../theory/voicings';
 import { getTuning } from '../theory/instruments';
 import type { Workspace } from './context';
 
@@ -83,6 +85,8 @@ export interface StepView {
   text: string;
   /** Names of every tool called so far in this answer, this step included. */
   called: string[];
+  /** A card in this answer was written from memory, not from a checked source. */
+  fromMemory?: boolean;
 }
 
 /**
@@ -100,8 +104,14 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
   const tuning = getTuning(ws.instrument, ws.tuning);
   const wrong = findShapes(text, tuning, ws.accidentals === 'sharps' ? 'sharps' : 'flats').filter((f) => f.verdict === 'mismatch');
   if (wrong.length) {
-    const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}`).join('; ');
-    return `[App check, not from the user] The app's theory engine read the shapes in your answer: ${list}. Get the right shape with chord_voicings, then write one short correction line, starting "Correction:". Do not repeat the rest of your answer.`;
+    // The engine's own shape for each claimed chord goes in the note, so the correction cannot repeat the mistake.
+    const right = (name: string) => {
+      const c = parseChordSymbol(name);
+      const v = c && commonVoicing(c, tuning);
+      return v ? `; the usual ${c!.label} here is ${v.frets.map((x) => (x === null ? 'x' : x)).join('-')}` : '';
+    };
+    const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}${f.claimed ? right(f.claimed) : ''}`).join('; ');
+    return `[App check, not from the user] The app's theory engine read the shapes in your answer (${tuning.strings.length} strings, lowest-listed first): ${list}. Write one short correction line starting "Correction:" that gives the usual shape named here, in the user's language. Do not repeat the rest of your answer.`;
   }
   const frets = findFretClaims(text, tuning).filter((f) => f.verdict === 'mismatch');
   if (frets.length) {
@@ -117,7 +127,10 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
     return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';
   }
   if (!step.called.length && noteNames(text) >= 3) {
-    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval or key_harmony). If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing more.';
+    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony or read_staff). If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing at all: never write that it is correct.';
+  }
+  if (step.fromMemory && !/\b(memory|unchecked|unverified|not checked|haven't checked|have not checked)\b/i.test(text)) {
+    return '[App check, not from the user] The card was written from memory, not from a checked source, and your answer does not say so. Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.';
   }
   return null;
 }

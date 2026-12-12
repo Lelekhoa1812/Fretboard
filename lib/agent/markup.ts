@@ -25,6 +25,8 @@ export interface WrittenChip {
  * from the text (also while it is still streaming in) and its options returned as chips.
  */
 export function writtenChips(text: string): { text: string; chips: WrittenChip[] } {
+  const yaml = yamlChips(text);
+  if (yaml) return yaml;
   if (!/"options"\s*:/.test(text)) return { text, chips: [] };
   const whole = /(?:```(?:json)?\s*)?\{\s*"options"\s*:\s*(\[[\s\S]*?\])\s*\}(?:\s*```)?/;
   const m = whole.exec(text);
@@ -44,4 +46,31 @@ export function writtenChips(text: string): { text: string; chips: WrittenChip[]
   // Still arriving: hide the unfinished block.
   const partial = /(?:```(?:json)?\s*)?\{\s*"options"\s*:[\s\S]*$/.exec(text);
   return partial ? { text: text.slice(0, partial.index).trim(), chips: [] } : { text, chips: [] };
+}
+
+/**
+ * The same chips written as a YAML list ("options:" then "- label: …" and "message: …" lines). Only a block that
+ * really is that list is cut: a line "options:" followed by anything else stays prose.
+ */
+function yamlChips(text: string): { text: string; chips: WrittenChip[] } | null {
+  const head = /(^|\n)[ \t]*options:[ \t]*(\n|$)/.exec(text);
+  if (!head) return null;
+  const from = head.index + head[1].length;
+  const rest = text.slice(head.index + head[0].length);
+  const unquote = (v: string) => v.trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
+  const chips: WrittenChip[] = [];
+  let label: string | null = null;
+  let consumed = 0;
+  let sawItem = false;
+  for (const line of rest.split('\n')) {
+    const item = /^[ \t]*-[ \t]*label:[ \t]*(.*)$/.exec(line);
+    const msg = /^[ \t]*(?:-[ \t]*)?message:[ \t]*(.*)$/.exec(line);
+    if (item) { label = unquote(item[1]); sawItem = true; }
+    else if (msg && label !== null) { chips.push({ label: label.slice(0, 48), message: unquote(msg[1]).slice(0, 200) }); label = null; }
+    else if (line.trim() !== '') break;
+    consumed += line.length + 1;
+  }
+  // Nothing after "options:" yet (still streaming): hide the bare heading too.
+  if (!sawItem && rest.trim() !== '') return null;
+  return { text: text.slice(0, from).trim(), chips: chips.slice(0, 3) };
 }

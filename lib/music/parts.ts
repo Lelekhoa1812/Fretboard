@@ -362,8 +362,10 @@ export function melodyPart(
 }
 
 /** Plain facts about a part for the coach to teach from: what each track plays, in words. */
-export function partFacts(s: Score, instrument: string): { tracks: string[]; range: string; positions?: string; fingers?: string; opening?: string } {
-  const name = (m: number) => `${['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]}${Math.floor(m / 12) - 1}`;
+export function partFacts(s: Score, instrument: string, spelling: 'sharps' | 'flats' = 'flats'): { tracks: string[]; range: string; positions?: string; fingers?: string; opening?: string } {
+  // Notes are spelt as the song's key spells them: G♯ in B major, A♭ in E♭.
+  const names = spelling === 'sharps' ? ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'] : ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const name = (m: number) => `${names[mod12(m)]}${Math.floor(m / 12) - 1}`;
   const tracks = s.tracks.map((t) => {
     const ns = s.notes.filter((n) => n.track === t.id);
     if (!ns.length) return `${t.name}: no notes`;
@@ -389,7 +391,8 @@ export function partFacts(s: Score, instrument: string): { tracks: string[]; ran
       // The card's own first notes, in the order played: what the coach names when it walks through the part.
       opening: inst.family === 'fretted'
         ? `first notes in order: ${[...all].sort((a, b) => a.start - b.start).slice(0, 8).filter((n) => n.string !== undefined).map((n) => `${name(n.midi).replace(/-?\d+$/, '')} (${strings[n.string!]} string, ${n.fret ? `fret ${n.fret}` : 'open'})`).join(', ')}`
-        : undefined,
+        // A bowed part's first notes with octave, string and finger: where the learner starts is read from here, never guessed.
+        : `first notes in order: ${[...all].sort((a, b) => a.start - b.start).slice(0, 8).filter((n) => n.string !== undefined).map((n) => { const f = fingerFor(instrument, n.fret ?? 0); return `${name(n.midi)} (${strings[n.string!]} string, ${f === 0 ? 'open' : `finger ${f}`})`; }).join(', ')}`,
     };
   }
   if (instrument === 'piano') return { tracks, range, opening: pianoOpening(s, name) };

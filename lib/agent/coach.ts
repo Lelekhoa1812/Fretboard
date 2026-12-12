@@ -37,6 +37,7 @@ export async function runCoach(opts: CoachRunOptions) {
   const called: string[] = [];
   let said = '';
   let reviewed = false;
+  let fromMemory = false;
   const instructions = buildInstructions();
   const result = streamText({
     model,
@@ -46,7 +47,8 @@ export async function runCoach(opts: CoachRunOptions) {
     instructions,
     messages: await prepareMessages(opts.messages, workspace, tools, (d) => opts.onEvent?.({ type: 'history', detail: d })),
     tools,
-    stopWhen: isStepCount(MAX_STEPS),
+    // Follow-up chips end the answer once it has words; chips with no answer yet get one more round to write it.
+    stopWhen: [isStepCount(MAX_STEPS), ({ steps }) => !!steps.at(-1)?.toolCalls.some((c) => c.toolName === 'offer_followups') && steps.some((x) => x.text.trim().length > 0)],
     // The last allowed step must write the answer rather than call more tools.
     // Some models still emit a tool call under toolChoice none (a provider error, then no answer), so the
     // last step is also offered no tools at all.
@@ -60,8 +62,15 @@ export async function runCoach(opts: CoachRunOptions) {
     onStepEnd: (step) => {
       called.push(...step.toolCalls.map((c) => c.toolName));
       said += step.text;
+      // A card the app could not check against a source: the answer has to say so.
+      if (step.toolResults?.some((r) => (r.toolName === 'show_tab' || r.toolName === 'show_song') && (r.output as { fromMemory?: unknown } | undefined)?.fromMemory === true)) fromMemory = true;
+      // Chips came with cards but no words: ask for the answer itself, without more chips.
+      if (!said.trim() && step.toolCalls.some((c) => c.toolName === 'offer_followups')) {
+        void steering.queue('[App check, not from the user] You offered follow-ups but wrote no answer, so the user sees only cards. Write the answer now from your tool results, as your instructions describe. Do not call offer_followups or any other tool again.');
+        return;
+      }
       if (reviewed || step.toolCalls.length) return;
-      const note = reviewAnswer({ text: said, called }, workspace);
+      const note = reviewAnswer({ text: said, called, fromMemory }, workspace);
       if (!note) return;
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });

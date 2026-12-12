@@ -138,3 +138,66 @@ describe('a piano part names the chord shapes the card plays', () => {
     );
   });
 });
+
+describe('a part spells its notes as its key does', () => {
+  it('uses sharps in sharp keys and flats in flat keys', async () => {
+    const { chordPart, partFacts } = await import('@/lib/music/parts');
+    const s = chordPart(['B', 'G#m', 'E', 'F#'].map((chord) => ({ chord, beats: 4 })), 'bass4', 'beginner', { title: 't', bpm: 100, meter: [4, 4] });
+    expect(partFacts(s, 'bass4', 'sharps').opening).toMatch(/G♯ \(E string, fret 4\)/);
+    expect(partFacts(s, 'bass4', 'sharps').opening).not.toMatch(/A♭/);
+    expect(partFacts(s, 'bass4', 'flats').opening).toMatch(/A♭ \(E string, fret 4\)/);
+  });
+});
+
+describe('a song found with a capo is taught on a capo-less instrument as it sounds', () => {
+  it('turns the sheet shapes into the chords that sound, a capo higher', async () => {
+    const { soundingChordsOf } = await import('@/lib/songs/arrange');
+    // Stand By Me as one sheet writes it: A F♯m D E with a capo on 2 sounds in B.
+    expect(soundingChordsOf(['A', 'F#m', 'D', 'E'], 2)).toEqual(['B', 'G#m', 'E', 'F#']);
+    expect(soundingChordsOf(['A', 'F#m'], 0)).toEqual(['A', 'F#m']);
+  });
+  it('drops a headerless chord legend but keeps a real intro that the song uses', async () => {
+    const { isChordLegend } = await import('@/lib/songs/arrange');
+    const song = { name: 'Song', chords: ['B', 'G', 'E'] };
+    const verse = { name: 'Verse 1', chords: ['A', 'F#m', 'D', 'E', 'A'] };
+    expect(isChordLegend(song, [song, verse])).toBe(true);
+    const intro = { name: 'Song', chords: ['A', 'D', 'E'] };
+    expect(isChordLegend(intro, [intro, verse])).toBe(false);
+    // With nothing else to compare against, nothing is dropped.
+    expect(isChordLegend(intro, [intro])).toBe(false);
+  });
+  it('has nothing to arrange without a found song', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
+    const { workspaceSchema } = await import('@/lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const none = await (tools as any).show_tab.execute({ title: 'x', kind: 'fingerstyle', source: 'chords-only', level: 'beginner', wholeSong: true }, { toolCallId: 't', messages: [] });
+    expect(none.error).toMatch(/No sections to arrange/);
+  });
+});
+
+describe('a stated capo the other sheets contradict is not credited', () => {
+  it('drops the capo when two other sheets sound these chords with none', async () => {
+    const { creditableCapo } = await import('@/lib/songs/arrange');
+    // Stand By Me: one sheet lists the sounding chords yet carries a capo line; another writes G Em C D with a capo on 2.
+    const own = { chords: ['A', 'F#m', 'D', 'E'], capo: 2 };
+    expect(creditableCapo(own, [{ chords: ['G', 'Em', 'C', 'D'], capo: 2 }, { chords: ['A', 'F#m', 'D', 'E'], capo: undefined }])).toBeUndefined();
+  });
+  it('keeps a capo the other sheets share, and one with too little to compare', async () => {
+    const { creditableCapo } = await import('@/lib/songs/arrange');
+    const own = { chords: ['G', 'Em', 'C', 'D'], capo: 2 };
+    expect(creditableCapo(own, [{ chords: ['G', 'Em', 'C', 'D'], capo: 2 }, { chords: ['G', 'Em', 'C', 'D'], capo: 2 }])).toBe(2);
+    expect(creditableCapo(own, [{ chords: ['A', 'F#m', 'D', 'E'], capo: undefined }, { chords: ['A', 'F#m', 'D', 'E'], capo: undefined }])).toBe(2);
+    expect(creditableCapo(own, [{ chords: ['A', 'F#m', 'D', 'E'], capo: undefined }])).toBe(2);
+    expect(creditableCapo({ chords: ['A', 'D'], capo: undefined }, [])).toBeUndefined();
+  });
+});
+
+describe('a loaded tab teaches from what the card plays', () => {
+  it('spells the lesson notes with sharps when the song is in a sharp key', async () => {
+    const { lessonFacts } = await import('@/lib/music/tab');
+    const tab = { meter: [4, 4] as [number, number], bars: 1, maxFret: 4, events: [{ bar: 0, start: 0, chord: 'A', notes: [{ string: 0, fret: 4, midi: 32, finger: undefined }] }] } as never;
+    expect(JSON.stringify(lessonFacts(tab, ['E', 'A', 'D', 'G'], { picking: false, spelling: 'sharps' }))).toMatch(/G♯ \(E string, fret 4\)/);
+    expect(JSON.stringify(lessonFacts(tab, ['E', 'A', 'D', 'G'], { picking: false }))).toMatch(/A♭ \(E string, fret 4\)/);
+  });
+});
