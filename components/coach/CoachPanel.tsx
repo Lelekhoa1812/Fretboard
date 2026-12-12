@@ -676,18 +676,23 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
                     </li>
                   ))}
                 </ul>
-                <h3 className="pieces__title" id="pieces-title">Learn a piece with the coach</h3>
-                <ul className="pieces" aria-labelledby="pieces-title">
-                  {PIECES.map((p) => (
-                    <li key={p.title}>
-                      <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level, state.instrument, INSTRUMENT_BY_ID.get(state.instrument)?.name))}>
-                        <span className="piece__name">{p.title}</span>
-                        <span className="piece__by">{p.by}</span>
-                        <span className="piece__style">{state.instrument === 'guitar' ? p.style : `Arranged for ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'} by the coach`}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {/* The starters are the first step; the coach's pieces wait behind one line rather than filling its first screen. */}
+                <details className="coach__pieces">
+                  <summary className="pieces__title" id="pieces-title">
+                    Pieces the coach can teach · {PIECES.length}
+                  </summary>
+                  <ul className="pieces" aria-labelledby="pieces-title">
+                    {PIECES.map((p) => (
+                      <li key={p.title}>
+                        <button className="piece" onClick={() => send(pieceMessage(p, getProgress().level, state.instrument, INSTRUMENT_BY_ID.get(state.instrument)?.name))}>
+                          <span className="piece__name">{p.title}</span>
+                          <span className="piece__by">{p.by}</span>
+                          <span className="piece__style">{state.instrument === 'guitar' ? p.style : `Arranged for ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'} by the coach`}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </>
             )}
           </div>

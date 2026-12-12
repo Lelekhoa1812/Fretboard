@@ -55,6 +55,21 @@ function useWide() {
   return wide;
 }
 
+/**
+ * Moves keyboard focus to where a choice led, once it is on screen: the control that was pressed
+ * (a welcome path, Carry on) disappears, and focus left on the page body loses a keyboard or
+ * screen-reader user's place.
+ */
+function focusSoon(selector: string, tries = 10) {
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el && el.offsetParent !== null) {
+      if (!el.matches('button, a[href], input, select, textarea, [tabindex]')) el.setAttribute('tabindex', '-1');
+      el.focus();
+    } else if (tries > 0) focusSoon(selector, tries - 1);
+  });
+}
+
 function Shell() {
   const wide = useWide();
   const [tab, setTab] = useState<Tab>('explore');
@@ -195,14 +210,20 @@ function Shell() {
       /* not kept */
     }
   }, []);
+  const exploreNow = useCallback(() => {
+    closeWelcome();
+    focusSoon('#main-explore [aria-pressed="true"]');
+  }, [closeWelcome]);
   const door = useCallback(
     (d: Door) => {
       closeWelcome();
       if (d === 'basics') {
         openPanel('practice');
+        focusSoon('#panel-practice .panel-title');
         return;
       }
       openPlaygroundTab(d);
+      focusSoon(`#pg-tab-${d}`);
       setSeenPlayground(true);
       if (window.matchMedia('(min-width: 1024px)').matches) setMainView('playground');
       else setTab('playground');
@@ -217,13 +238,14 @@ function Shell() {
       <Header onSettings={() => setSettingsOpen(true)} calm={welcome} />
       <div className="app__body">
         <main id="main" className="app__main" hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
-          {welcome && main === 'explore' && <Welcome onDoor={door} onClose={closeWelcome} />}
+          {welcome && main === 'explore' && <Welcome onDoor={door} onClose={exploreNow} />}
           {!welcome && carryOn && main === 'explore' && (
             <div className="carryon">
               <button
                 className="btn btn--primary btn--sm"
                 onClick={() => {
                   openPlaygroundTab('learn');
+                  focusSoon('#pg-tab-learn');
                   setSeenPlayground(true);
                   if (wide) setMainView('playground');
                   else setTab('playground');

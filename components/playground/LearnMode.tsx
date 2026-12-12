@@ -85,6 +85,25 @@ export function LearnMode({ instrument, open, setOpen }: { instrument: string; o
     [mine, toast],
   );
 
+  // Keyboard and screen-reader users keep their place: opening a piece lands on its title, and going
+  // back lands on the piece just left. The first render is skipped, so a resumed piece takes no focus.
+  const lastTitle = useRef<string | null>(open?.original.title ?? null);
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    const left = lastTitle.current;
+    lastTitle.current = open?.original.title ?? null;
+    requestAnimationFrame(() => {
+      if (open) document.querySelector<HTMLElement>('.study__title h3')?.focus();
+      else
+        ([...document.querySelectorAll<HTMLElement>('.learn__piece')].find((b) => left && b.querySelector('.learn__name')?.textContent?.trim() === left) ??
+          document.querySelector<HTMLElement>('.learn__piece'))?.focus();
+    });
+  }, [open]);
+
   if (open) return <Practice key={`${open.original.title}-${instrument}`} open={open} instrument={instrument} onBack={() => setOpen(null)} onMovement={(s) => setOpen({ ...open, original: s })} />;
   return (
     <Shelf
@@ -488,7 +507,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           ← Pieces
         </button>
         <div className="study__title">
-          <h3>{score.title}</h3>
+          <h3 tabIndex={-1}>{score.title}</h3>
           <p>
             {open.original.info?.composer ?? (keys ? '' : `Arranged for ${inst.name.toLowerCase()}`)}
             {credit && (

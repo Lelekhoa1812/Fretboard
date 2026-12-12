@@ -138,6 +138,7 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
   useEffect(() => player.current?.setSpeed(speed), [speed]);
   useEffect(() => player.current?.setMetronome(metronome || recording), [metronome, recording]);
   const end = scoreEnd(score);
+  const empty = score.notes.length === 0;
   useEffect(() => player.current?.setLoop(loop && end > 0 ? [0, end] : null), [loop, end]);
   const beat = useCallback(() => player.current?.beat() ?? 0, []);
 
@@ -408,55 +409,62 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
         </div>
       </div>
 
-      {score.notes.length === 0 && !recording && (
+      {empty && !recording && (
         <p className="pg__start">
           Nothing here yet. Press <strong>Record on {track.name}</strong> and play the {(INSTRUMENT_BY_ID.get(track.instrument as never)?.name ?? 'instrument').toLowerCase()} at the bottom of the page, {fine ? 'click' : 'tap'} the grid to write notes, or choose a starter piece under Open.
         </p>
       )}
 
       <div className="pg__transport" role="group" aria-label="Playback">
-        <button className="btn btn--primary pg__play" onClick={play} disabled={recording || loading}>
+        {/* With nothing written yet, Record is the one thing to press; Play waits until there is something to hear. */}
+        <button className={`btn ${empty ? 'btn--ghost' : 'btn--primary'} pg__play`} onClick={play} disabled={recording || loading || empty}>
           {loading ? 'Loading sounds…' : playing && !recording ? 'Pause' : 'Play'}
         </button>
         <button className="btn btn--ghost" onClick={rewind} aria-label="Back to the start">
           ⏮
         </button>
-        <button className={`btn ${recording ? 'btn--rec' : 'btn--ghost'}`} onClick={record} aria-pressed={recording}>
+        <button className={`btn ${recording ? 'btn--rec' : empty ? 'btn--primary' : 'btn--ghost'}`} onClick={record} aria-pressed={recording}>
           {recording ? 'Stop recording' : `Record on ${track.name}`}
         </button>
         <label className="field field--inline">
           <span className="field__label">Tempo</span>
           <input className="input input--num" type="number" min={30} max={240} value={score.bpm} onChange={(e) => setScore((s) => ({ ...s, bpm: Math.max(30, Math.min(240, Number(e.target.value) || 90)) }))} />
         </label>
-        <label className="field field--inline">
-          <span className="field__label">Speed</span>
-          <select className="select select--sm" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-            {[0.5, 0.75, 1, 1.25].map((x) => (
-              <option key={x} value={x}>
-                {Math.round(x * 100)}%
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field field--inline">
-          <span className="field__label">Time</span>
-          <select className="select select--sm" value={score.meter.join('/')} onChange={(e) => setScore((s) => ({ ...s, meter: e.target.value.split('/').map(Number) as [number, number] }))}>
-            {METERS.map((m) => (
-              <option key={m.join('/')} value={m.join('/')}>
-                {m.join('/')}
-              </option>
-            ))}
-          </select>
-        </label>
         <label className="field--check pg__check">
           <input type="checkbox" checked={metronome} onChange={(e) => setMetronome(e.target.checked)} /> Click
         </label>
-        <label className="field--check pg__check">
-          <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
-        </label>
-        <label className="field--check pg__check">
-          <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap recordings to 1/16
-        </label>
+        {/* What a first take needs is above; the rest of the timing waits behind one line. */}
+        <details className="pg__more">
+          <summary>More timing</summary>
+          <div className="pg__morebody">
+            <label className="field field--inline">
+              <span className="field__label">Speed</span>
+              <select className="select select--sm" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+                {[0.5, 0.75, 1, 1.25].map((x) => (
+                  <option key={x} value={x}>
+                    {Math.round(x * 100)}%
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field field--inline">
+              <span className="field__label">Time</span>
+              <select className="select select--sm" value={score.meter.join('/')} onChange={(e) => setScore((s) => ({ ...s, meter: e.target.value.split('/').map(Number) as [number, number] }))}>
+                {METERS.map((m) => (
+                  <option key={m.join('/')} value={m.join('/')}>
+                    {m.join('/')}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field--check pg__check">
+              <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
+            </label>
+            <label className="field--check pg__check">
+              <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap recordings to 1/16
+            </label>
+          </div>
+        </details>
       </div>
 
       <div className="pg__tracks" role="list" aria-label="Tracks">
