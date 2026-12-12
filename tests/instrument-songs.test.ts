@@ -89,6 +89,20 @@ describe('songs and pieces follow the instrument', () => {
 });
 
 describe('ukulele songs use ukulele shapes and the key they really sound in', () => {
+  it('a baritone ukulele takes the top four strings of a guitar', async () => {
+    const { commonVoicing, findVoicings } = await import('@/lib/theory/voicings');
+    const { parseChordSymbol } = await import('@/lib/theory/chords');
+    const { getTuning } = await import('@/lib/theory/instruments');
+    const bari = getTuning('ukulele', 'baritone');
+    const at = (s: string) => commonVoicing(parseChordSymbol(s)!, bari)!;
+    expect(at('C').frets).toEqual([2, 0, 1, 0]);
+    expect(at('G').frets).toEqual([0, 0, 0, 3]);
+    expect(at('D7').frets).toEqual([0, 2, 1, 2]);
+    expect(at('Am').frets).toEqual([2, 2, 1, 0]);
+    expect(at('C').fingers).toEqual([2, 0, 1, 0]);
+    // The chord cards take the first voicing, which must be the same open shape.
+    expect(findVoicings(parseChordSymbol('C')!, bari, { limit: 1 })[0]!.frets).toEqual([2, 0, 1, 0]);
+  });
   it('teaches the method-book ukulele fingers', async () => {
     const { commonVoicing } = await import('@/lib/theory/voicings');
     const { parseChordSymbol } = await import('@/lib/theory/chords');

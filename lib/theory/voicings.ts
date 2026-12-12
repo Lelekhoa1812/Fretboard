@@ -343,6 +343,7 @@ const BARRE: Record<string, { E: (number | null)[]; A: (number | null)[] }> = {
 };
 
 const STANDARD = [40, 45, 50, 55, 59, 64];
+const BARITONE = [50, 55, 59, 64];
 
 /**
  * The first shapes every ukulele method teaches (G C E A), with their usual fingers: C with the ring finger,
@@ -367,6 +368,18 @@ export function standardShape(chord: Chord, tuning: Tuning): Voicing | null {
     const v = u && voicingAt(chord, tuning, [...u[0]].map(Number));
     if (!v) return null;
     const fingers = [...u[1]].map(Number);
+    return { ...v, tags: [...new Set([...(v.tags ?? []), 'standard'])], fingers, notes: v.notes.map((n) => ({ ...n, finger: fingers[n.string] ?? n.finger })) };
+  }
+  // A baritone ukulele (D G B E) is the top four strings of a guitar, so it takes the guitar shape's top four
+  // (C is 2010, G is 0003, D7 is 0212) with the same fingers, even though the root is then not always lowest.
+  if (same(tuning.strings, BARITONE)) {
+    const g = standardShape(chord, { ...tuning, strings: STANDARD });
+    const frets = g?.frets.slice(2);
+    if (!g || !frets || frets.every((f) => f === null)) return null;
+    const v = voicingAt(chord, tuning, frets, { rootInBass: false });
+    if (!v) return null;
+    const fingers = g.fingers?.slice(2);
+    if (!fingers) return { ...v, tags: [...new Set([...(v.tags ?? []), 'standard'])] };
     return { ...v, tags: [...new Set([...(v.tags ?? []), 'standard'])], fingers, notes: v.notes.map((n) => ({ ...n, finger: fingers[n.string] ?? n.finger })) };
   }
   if (!same(tuning.strings, STANDARD)) return null;
@@ -408,7 +421,7 @@ export function commonVoicing(chord: Chord, tuning: Tuning): Voicing | undefined
 }
 
 /** Evaluate one exact shape for a chord (null if it does not spell the chord or cannot be fingered). */
-export function voicingAt(chord: Chord, tuning: Tuning, frets: (number | null)[]): Voicing | null {
+export function voicingAt(chord: Chord, tuning: Tuning, frets: (number | null)[], opts: { rootInBass?: boolean } = {}): Voicing | null {
   if (frets.length !== tuning.strings.length) return null;
   const tonePcs = new Map<number, (typeof chord.tones)[number]>();
   for (const t of chord.tones) if (!tonePcs.has(t.pc)) tonePcs.set(t.pc, t);
@@ -418,5 +431,5 @@ export function voicingAt(chord: Chord, tuning: Tuning, frets: (number | null)[]
   const span = fretted.length ? Math.max(4, Math.max(...fretted) - Math.min(...fretted) + 1) : 4;
   // A re-entrant tuning (a ukulele's high G) has no fixed lowest string, so the root need not be the lowest note.
   const reentrant = tuning.strings.some((m, i) => i > 0 && m < tuning.strings[i - 1]);
-  return evaluate(frets, tuning.strings, chord, tonePcs, required, bassPc, !reentrant, 2, span, true);
+  return evaluate(frets, tuning.strings, chord, tonePcs, required, bassPc, opts.rootInBass ?? !reentrant, 2, span, true);
 }

@@ -323,17 +323,18 @@ function Voicings({ display, row = false }: { display: Display; row?: boolean })
 
 /** A classic chord box: strings vertical, frets horizontal, four frets tall. */
 export function ChordBox({ voicing, strings }: { voicing: Voicing; strings: number }) {
-  const rows = 4;
   const gap = 14;
   const rowH = 16;
   const left = 14;
   const top = 18;
   const w = left * 2 + gap * (strings - 1);
-  const h = top + rowH * rows + 8;
   const fretted = voicing.frets.filter((f): f is number => f !== null && f > 0);
   const hasOpen = voicing.frets.some((f) => f === 0);
   // With an open string the diagram must start at the nut; otherwise at the lowest fretted fret.
   const start = hasOpen || !fretted.length || Math.min(...fretted) <= 2 ? 1 : Math.min(...fretted);
+  // Four frets tall, or taller when a shape with open strings reaches further up, so no dot falls off the box.
+  const rows = Math.max(4, fretted.length ? Math.max(...fretted) - start + 1 : 0);
+  const h = top + rowH * rows + 8;
   const showNut = start === 1;
   return (
     <svg viewBox={`0 0 ${w + 12} ${h}`} width={w + 12} height={h} aria-hidden className="box">
