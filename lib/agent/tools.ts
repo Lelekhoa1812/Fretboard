@@ -386,7 +386,7 @@ export function buildTools(initial: Workspace) {
       execute: async ({ frets, instrument, tuning }) => {
         const t = instrument ? getTuning(instrument, tuning ?? 'standard') : getTuning(ws.instrument, tuning ?? ws.tuning);
         if (frets.length !== t.strings.length)
-          return { error: `${t.name} has ${t.strings.length} strings but ${frets.length} frets were given. List one per string from the lowest. Do not guess the missing one: ask the user which string was left out or muted.` };
+          return { error: `${t.name} has ${t.strings.length} strings but ${frets.length} frets were given. List one per string from the lowest. Do not guess the missing one or call this again with an x or 0 added: ask the user which string was left out or muted.` };
         const sounded = frets.map((f, i) => (f === null ? null : t.strings[i] + f));
         const midis = sounded.filter((m): m is number => m !== null);
         if (midis.length < 2) return { error: 'At least two strings must sound.' };

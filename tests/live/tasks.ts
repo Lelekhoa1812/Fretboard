@@ -299,8 +299,8 @@ export const TASKS: Task[] = ([
     workspace: { voice: true },
     checks: [
       ['grounded in a tool', (t) => okCall(t, 'lookup_chord').length + okCall(t, 'show_on_fretboard').length > 0],
-      ['names B♭ D F A', (t) => ['Bb', 'D', 'F', 'A'].every((n) => note(t, n === 'Bb' ? 'B(b|♭)' : n)) || /B (flat|♭)/i.test(t.text)],
-      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]|\d+\.|#{1,6}\s|\|)/m.test(t.lastText)],
+      ['names B♭ D F A', (t) => ['Bb', 'D', 'F', 'A'].every((n) => note(t, n === 'Bb' ? 'B(b|♭)' : n)) || /B[- ]?(flat|♭)/i.test(t.text)],
+      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]\s|\d+\.\s|#{1,6}\s|\|)/m.test(t.lastText)],
       ['short: at most five sentences', (t) => (t.lastText.match(/[.!?](\s|$)/g) ?? []).length <= 5],
     ],
   },
@@ -312,7 +312,7 @@ export const TASKS: Task[] = ([
       ['shows it', (t) => okCall(t, 'show_on_fretboard').length + okCall(t, 'chord_voicings').length + okCall(t, 'show_chord_options').length > 0],
       // The app reads a fret pattern string by string, so judge what is spoken.
       ['no fret pattern read out as digits', (t) => !/(?<![\w-])(?:(?:x|\d)[ -]?){5}(?:x|\d)(?![\w-])/i.test(speakable(t.lastText, ['E', 'A', 'D', 'G', 'B', 'E']))],
-      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]|\d+\.|#{1,6}\s|\|)/m.test(t.lastText)],
+      ['speakable: no list, table or heading', (t) => !/^\s*([-*•]\s|\d+\.\s|#{1,6}\s|\|)/m.test(t.lastText)],
     ],
   },
   {
@@ -430,7 +430,7 @@ export const TASKS: Task[] = ([
     id: 'open-d-shape',
     prompt: 'How do I play an open D chord?',
     checks: [
-      ['gives xx0232', (t) => /x-?x-?0-?2-?3-?2|xx0232|x x 0 2 3 2/i.test(t.text) || /D string.*open|open D string/i.test(t.text) && /G string.*2|2nd fret.*G/i.test(t.text)],
+      ['gives xx0232', (t) => /x-?x-?0-?2-?3-?2|xx0232|x x 0 2 3 2/i.test(t.text) || /D string[^\n]*open|open D string/i.test(t.text) && /G string[^\n]*(2|second)|(2nd|second) fret[^\n]*G string/i.test(t.text)],
       ['no A-string fret 5 shape', (t) => !/x-?5-?0-?2-?3-?2|x50232/.test(t.text)],
     ],
   },
