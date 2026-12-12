@@ -167,6 +167,15 @@ describe('a fretted scale by string', () => {
     expect(r.byString?.[0]).toBe('E string (string 6): A fret 5 finger 1, C fret 8 finger 4');
     expect((r as { stringOrder?: string }).stringOrder).toBeUndefined();
   });
+
+  it('a window wider than the hand puts the little finger on the top fret', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const tools = buildTools({ instrument: 'bass5' as never, tuning: 'standard', accidentals: 'flats', view: 'scale' } as never);
+    const r = (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'E', scale: 'pentatonicMinor', fromFret: 0, toFret: 5 }, { toolCallId: 't', messages: [] })) as { byString?: string[] };
+    expect(r.byString).toContain('A string (string 3): A open, B fret 2 finger 1, D fret 5 finger 4');
+    expect(r.byString).toContain('B string (string 5): B open, D fret 3 finger 2, E fret 5 finger 4');
+    expect(r.byString!.join(' ')).not.toMatch(/finger [05-9]/);
+  });
   it('gives no list on piano', async () => {
     const { buildTools } = await import('../lib/agent/tools');
     const { workspaceSchema } = await import('../lib/agent/context');

@@ -333,15 +333,19 @@ export function buildTools(initial: Workspace) {
     const inst = INSTRUMENT_BY_ID.get(ws.instrument);
     if (!inst || inst.family === 'bowed' || ws.instrument === 'piano') return undefined;
     const t = currentTuning();
+    // One finger per fret over four frets. The hand starts at the lowest fret shown (fret 1 in open position);
+    // a window wider than the hand moves it up so the little finger takes the top fret, and a fret below the
+    // hand is marked as needing a shift rather than given a fifth finger.
+    const base = from === 0 ? 1 : from;
+    const hand = to - base > 3 ? to - 3 : base;
     // Strings in playing order, numbered as players number them (string 1 is the one nearest the floor).
     return t.strings.map((open, i) => {
       const stops: string[] = [];
       for (let fret = from; fret <= to; fret++) {
         const d = pcs.find((x) => x.pc === (open + fret) % 12);
         if (!d) continue;
-        // One finger per fret: in open position fret n takes finger n; higher up, the lowest fret shown takes finger 1.
-        const finger = fret === 0 ? 0 : from === 0 ? fret : fret - from + 1;
-        stops.push(`${d.label} ${fret === 0 ? 'open' : `fret ${fret}${finger >= 1 && finger <= 4 ? ` finger ${finger}` : ''}`}`);
+        const finger = fret - hand + 1;
+        stops.push(`${d.label} ${fret === 0 ? 'open' : `fret ${fret}${finger >= 1 && finger <= 4 ? ` finger ${finger}` : ', a shift below the hand'}`}`);
       }
       return `${OPEN_NAMES[open % 12]} string (string ${t.strings.length - i}): ${stops.join(', ') || 'none'}`;
     });

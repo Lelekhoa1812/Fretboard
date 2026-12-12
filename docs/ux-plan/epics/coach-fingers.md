@@ -37,3 +37,8 @@ Depends on: none
 Status: built
 Verify: on bass, ask the coach to teach a song (for example Let It Be). show_song returns bassPositions for the song's chords and each level's opening notes with string and fret from the card itself, a root at the same pitch prefers the open string (Am: root A on the A string, open), and the answer names no guitar string such as "6th string" (tests/instrument-songs.test.ts and tests/instrument-fit.test.ts).
 Depends on: none
+
+## Story S-coach-8: A scale wider than the hand gets fingers a hand can play
+Status: built
+Verify: on 5-string bass, ask for E minor pentatonic low down. byString for frets 0 to 5 puts the hand in second position (fret 2 finger 1 to fret 5 finger 4) and never gives a finger above 4; the coach repeats those fingers (tests/instrument-fit.test.ts, "a window wider than the hand"). Cello D major and piano F major answers were checked correct with no change.
+Depends on: none
