@@ -127,3 +127,40 @@ export function findOpenClashes(text: string, tuning: Tuning): OpenClash[] {
   }
   return out;
 }
+
+/**
+ * A sentence that lists a tuning ("the open strings are G3, D4, A4 and E4") checked against the instrument's
+ * real open strings. A note that shares its letter with an open string but not its octave is the usual slip
+ * (a violin's E string is E5, not E4). Only a sentence about tuning or open strings that names three or more
+ * notes with octaves counts, so "E4 with your second finger" in a scale is left alone.
+ */
+export interface OpenStringClaim {
+  claimed: string;
+  expected: string;
+}
+
+const MIDI_NAMES_SHARP = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const TOKEN = /\b([A-G])([#♯b♭]?)(-?\d)(?![\w#♯♭])/g;
+
+export function findOpenStringClaims(text: string, tuning: Tuning): OpenStringClaim[] {
+  if (!tuning.strings.length) return [];
+  const open = new Map<number, number>(); // midi -> string index
+  tuning.strings.forEach((m, i) => open.set(m, i));
+  const openPcs = new Set(tuning.strings.map(mod12));
+  const nameOf = (m: number) => `${MIDI_NAMES_SHARP[mod12(m)]}${Math.floor(m / 12) - 1}`;
+  const out: OpenStringClaim[] = [];
+  for (const sentence of text.split(/(?<=[.;!?])\s+|\n+/)) {
+    if (!/\b(open strings?|tuned|tuning|tune[sd]?\s+to|strings? (?:are|is))\b/i.test(sentence)) continue;
+    const tokens = [...sentence.matchAll(TOKEN)];
+    if (tokens.length < 3) continue;
+    for (const t of tokens) {
+      const note = parseNote(`${t[1]}${t[2]}`);
+      if (!note) continue;
+      const midi = 12 * (Number(t[3]) + 1) + pc(note);
+      if (open.has(midi) || !openPcs.has(pc(note))) continue;
+      const real = tuning.strings.filter((m) => mod12(m) === pc(note));
+      out.push({ claimed: t[0], expected: real.map(nameOf).join(' or ') });
+    }
+  }
+  return out;
+}

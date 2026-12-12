@@ -38,6 +38,7 @@ export async function runCoach(opts: CoachRunOptions) {
   let said = '';
   let reviewed = false;
   let fromMemory = false;
+  let noFingering = false;
   const instructions = buildInstructions();
   const result = streamText({
     model,
@@ -63,6 +64,7 @@ export async function runCoach(opts: CoachRunOptions) {
       called.push(...step.toolCalls.map((c) => c.toolName));
       said += step.text;
       // A card the app could not check against a source: the answer has to say so.
+      if (step.toolResults?.some((r) => r.toolName === 'lookup_scale' && typeof (r.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'string')) noFingering = true;
       if (step.toolResults?.some((r) => (r.toolName === 'show_tab' || r.toolName === 'show_song') && (r.output as { fromMemory?: unknown } | undefined)?.fromMemory === true)) fromMemory = true;
       // Chips came with cards but no words: ask for the answer itself, without more chips.
       if (!said.trim() && step.toolCalls.some((c) => c.toolName === 'offer_followups')) {
@@ -70,7 +72,7 @@ export async function runCoach(opts: CoachRunOptions) {
         return;
       }
       if (reviewed || step.toolCalls.length) return;
-      const note = reviewAnswer({ text: said, called, fromMemory }, workspace);
+      const note = reviewAnswer({ text: said, called, fromMemory, noFingering }, workspace);
       if (!note) return;
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });

@@ -78,3 +78,32 @@ describe('chips written as a YAML list', () => {
     expect(writtenChips('Two options:\n\noptions:\nuse a pick').text).toBe('Two options:\n\noptions:\nuse a pick');
   });
 });
+
+describe('show_on_fretboard notes written with octaves', () => {
+  it('reads "C2" as the note C and shows it', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const t = buildTools(workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = await (t as any).show_on_fretboard.execute({ kind: 'notes', notes: ['C2', 'G2', 'D3', 'A3'] }, { toolCallId: 'n', messages: [] });
+    expect(r.error).toBeUndefined();
+    expect(r.applied).toBe(true);
+  });
+});
+
+describe('a piano lesson names the keys and fingers of its chords', () => {
+  it('returns root-position keys with fingers, and no shapes for a bowed player', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const input = { title: 'I IV V', level: 'beginner', objective: 'Play C F G', steps: [{ title: 'C', text: 'Play C', chords: ['C'] }, { title: 'F', text: 'Play F', chords: ['F'] }, { title: 'G', text: 'Play G', chords: ['G'] }] };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const piano = await (buildTools(workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' })) as any).start_lesson.execute(input, { toolCallId: 'l', messages: [] });
+    expect(piano.shapes.C.keys).toBe('C4 E4 G4');
+    expect(piano.shapes.C.fingers).toMatch(/^right hand 1 3 5/);
+    expect(piano.note).toMatch(/keys and fingers exactly/);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const violin = await (buildTools(workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' })) as any).start_lesson.execute(input, { toolCallId: 'l', messages: [] });
+    expect(violin.shapes).toEqual({});
+    expect(violin.note).toMatch(/Do not give a chord fingering/);
+  });
+});

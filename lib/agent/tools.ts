@@ -1068,14 +1068,28 @@ export function buildTools(initial: Workspace) {
         // The card reads the lesson from the call's input; echoing it back would double it in the history.
         // The shapes the card shows, so any fingering the coach writes matches them.
         const syms = [...new Set(lesson.steps.flatMap((st) => [st.show?.chord, ...(st.chords ?? [])]).filter((x): x is string => !!x))].slice(0, 8);
+        const keyboard = !hasStrings(ws.instrument);
+        const bowedLesson = INSTRUMENT_BY_ID.get(ws.instrument)?.family === 'bowed';
         const shapes = Object.fromEntries(
-          syms.flatMap((sym) => {
+          syms.flatMap((sym): Array<[string, Record<string, string>]> => {
             const c = parseChordSymbol(sym);
-            const v = c && commonVoicing(c, currentTuning());
-            return v ? [[c!.symbol, { frets: v.frets.map((f) => (f === null ? 'x' : f)).join('-'), fingers: v.fingers.map((f) => (f === null ? 'x' : f)).join('-') }]] : [];
+            if (!c) return [];
+            // A pianist gets the root-position keys with the usual fingers; a bowed player plays a chord's notes one after another, so there is no shape.
+            if (keyboard) {
+              const v = pianoVoicings(c)[0];
+              return v ? [[c.symbol, { keys: v.keys, ...(v.fingers ? { fingers: v.fingers } : {}) }]] : [];
+            }
+            if (bowedLesson) return [];
+            const v = commonVoicing(c, currentTuning());
+            return v ? [[c.symbol, { frets: v.frets.map((f) => (f === null ? 'x' : f)).join('-'), fingers: v.fingers.map((f) => (f === null ? 'x' : f)).join('-') }]] : [];
           }),
         );
-        return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: 'The lesson card is on screen with every step. Reply in one or two lines that introduce it; do not list, number or summarise the steps (no "Step 1"). If you mention a fingering, use these shapes exactly (lowest string first; fingers 1 index to 4 little).' };
+        const fingeringNote = keyboard
+          ? 'If you mention a fingering, use these keys and fingers exactly, never others; the lesson shows root-position chords.'
+          : bowedLesson
+            ? 'Do not give a chord fingering: a bowed instrument plays the notes of a chord one after another, and this result holds no shapes.'
+            : 'If you mention a fingering, use these shapes exactly (lowest string first; fingers 1 index to 4 little).';
+        return { applied: true, title: lesson.title, steps: lesson.steps.length, shapes, note: `The lesson card is on screen with every step. Reply in one or two lines that introduce it; do not list, number or summarise the steps (no "Step 1"). ${fingeringNote}` };
       },
     }),
 
@@ -1898,7 +1912,8 @@ const guitarTabs = tabs.length
             facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
           };
         }
-        const notes = (input.notes ?? []).map(parseNote);
+        // A note written with its octave ("C2", "E5") is read by its name: the fretboard shows every place the note sits.
+        const notes = (input.notes ?? []).map((n) => parseNote(n.replace(/-?\d+$/, '')));
         if (!notes.length || notes.some((n) => !n)) return { error: 'kind=notes needs a list of note names.' };
         // The same per-string facts as a scale or chord, so an arpeggio or a set of notes is never fingered from memory.
         const pcsOf = [...new Map(notes.map((n) => [pc(n!), { pc: pc(n!), label: noteLabel(n!) }])).values()];

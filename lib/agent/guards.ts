@@ -1,4 +1,4 @@
-import { findFretClaims, findOpenClashes } from '../coach/fretclaims';
+import { findFretClaims, findOpenClashes, findOpenStringClaims } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { parseChordSymbol } from '../theory/chords';
@@ -87,6 +87,8 @@ export interface StepView {
   called: string[];
   /** A card in this answer was written from memory, not from a checked source. */
   fromMemory?: boolean;
+  /** A piano scale lookup said no fingering is stored for the scale. */
+  noFingering?: boolean;
 }
 
 /**
@@ -94,6 +96,9 @@ export interface StepView {
  * wrong, returns a note for one more step. The note goes to the model, not to
  * the user, and asks for the fix without repeating the answer.
  */
+/** Finger numbers in a row (1-2-3-1-2-3-4-5), or a finger given a note ("thumb (1) on A", "finger 3"). */
+const FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b|\b(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|\bfingers?\s*[1-5]\b|\b[A-G][♯♭#b]?\s*\([1-5]\)/i;
+
 export function reviewAnswer(step: StepView, ws: Workspace): string | null {
   const text = step.text;
   if (!text.trim()) {
@@ -123,11 +128,20 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
     const list = clashes.map((c) => `"${c.sentence}" calls the ${c.string} string open and also frets it at fret ${c.fret}`).join('; ');
     return `[App check, not from the user] The app read your answer: ${list}. One shape cannot do both. Check the shape with chord_voicings (its byString lists every string), then write one short correction line starting "Correction:" that says which strings are open, in the user's language. Do not repeat the rest of your answer.`;
   }
+  const openClaims = findOpenStringClaims(text, tuning);
+  if (openClaims.length) {
+    const open = tuning.strings.map((m) => `${['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`).join(', ');
+    const list = openClaims.map((c) => `${c.claimed} is not an open string here (it is ${c.expected})`).join('; ');
+    return `[App check, not from the user] The app read the open strings in your answer: ${list}. This ${ws.instrument} in ${ws.tuning} tuning has open strings ${open} (lowest first). Write one short correction line starting "Correction:" that names the open strings exactly as listed here. Do not repeat the rest of your answer.`;
+  }
   if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
     return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';
   }
   if (!step.called.length && noteNames(text) >= 3) {
-    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony or read_staff). If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing at all: never write that it is correct.';
+    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly. If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing at all. The user cannot see this check, so never mention it or say that your answer is accurate, correct or checked.';
+  }
+  if (step.noFingering && FINGER_RUN.test(text)) {
+    return '[App check, not from the user] The scale lookup holds no verified fingering for this scale, yet your answer gives fingers. Write one short correction line: say the app has no verified fingering for this scale, so the learner should check a scale book or ask a teacher, and take the fingers back. The notes stay. Do not repeat the rest of your answer.';
   }
   if (step.fromMemory && !/\b(memory|unchecked|unverified|not checked|haven't checked|have not checked)\b/i.test(text)) {
     return '[App check, not from the user] The card was written from memory, not from a checked source, and your answer does not say so. Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.';

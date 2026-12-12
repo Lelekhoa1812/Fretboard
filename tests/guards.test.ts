@@ -221,3 +221,31 @@ describe('a card written from memory is said to be', () => {
     expect(reviewAnswer({ text: 'Here is Ode to Joy. Start slowly.', called: ['show_tab'] }, ws)).toBeNull();
   });
 });
+
+describe('open strings named in an answer', () => {
+  it('flags a violin E string called E4 and says what the strings are', () => {
+    const ws = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+    const note = reviewAnswer({ text: "Your violin's open strings are G3, D4, A4, and E4. Tune the A string first.", called: [] }, ws);
+    expect(note).toMatch(/E4 is not an open string here \(it is E5\)/);
+    expect(note).toMatch(/G3, D4, A4, E5/);
+  });
+  it('leaves the right strings, and a scale note with the same letter, alone', () => {
+    const v = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+    expect(reviewAnswer({ text: "The open strings are G3, D4, A4 and E5.", called: ['fretboard_notes'] }, v)).toBeNull();
+    expect(reviewAnswer({ text: 'Play E4 on the D string with finger 1, then F♯4 and G4 with fingers 2 and 3.', called: ['lookup_scale'] }, v)).toBeNull();
+    const g = workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'The open strings are E2, A2, D3, G3, B3 and E4.', called: ['fretboard_notes'] }, g)).toBeNull();
+  });
+});
+
+describe('fingers given where the app has none stored', () => {
+  const ws = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+  it('asks for a correction when a piano scale answer gives fingers the lookup did not', () => {
+    const note = reviewAnswer({ text: 'Right hand: 1-2-3-1-2-3-4-5, thumb (1) on A.', called: ['lookup_scale'], noFingering: true }, ws);
+    expect(note).toMatch(/no verified fingering/);
+  });
+  it('is quiet when the answer gives no fingers, or when the lookup stored them', () => {
+    expect(reviewAnswer({ text: 'The notes are A B C D E F G A. I have no verified fingering for this scale; check a scale book.', called: ['lookup_scale'], noFingering: true }, ws)).toBeNull();
+    expect(reviewAnswer({ text: 'Right hand: 1-2-3-1-2-3-4-5.', called: ['lookup_scale'] }, ws)).toBeNull();
+  });
+});

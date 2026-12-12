@@ -9,7 +9,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { findOpenClashes, findFretClaims } from '@/lib/coach/fretclaims';
+import { findOpenClashes, findFretClaims, findOpenStringClaims } from '@/lib/coach/fretclaims';
 import { findShapes } from '@/lib/coach/shapes';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12 } from '@/lib/theory/notes';
@@ -71,6 +71,24 @@ export const CASES: Case[] = [
   { id: 'uke-plan', instrument: 'ukulele', ask: 'I am a beginner. Give me a practice plan for this week on ukulele.', level: 'beginner' },
   { id: 'bass-groove', instrument: 'bass4', ask: 'Give me a simple groove to play on bass with a drummer. I am a beginner.', level: 'beginner', must: [/root/i] },
   { id: 'bass-quiz', instrument: 'bass4', ask: 'Quiz me on the notes on the bass fretboard' },
+  // Round 8: areas not asked before. Open strings are well known and checked here; every other fact is read against the tool results by a person.
+  { id: 'violin-bb-scale', instrument: 'violin', ask: 'How do I play a B flat major scale on violin in first position?' },
+  { id: 'viola-dmin-arp', instrument: 'viola', ask: 'Show me a D minor arpeggio on viola, one octave, with fingers.' },
+  { id: 'cello-a-string', instrument: 'cello', ask: 'Which notes can I play on the cello A string in first position, and with which fingers?' },
+  { id: 'violin-tuning', instrument: 'violin', ask: 'How do I tune my violin? What are the open strings?', must: [/\bG\d?\b/, /\bD\d?\b/, /\bA\d?\b/, /\bE5\b/], forbid: [/\bE4\b/] },
+  { id: 'cello-tuning', instrument: 'cello', ask: 'How is a cello tuned? What are its open strings?', must: [/\bC2?\b/, /\bG2?\b/, /\bD3?\b/, /\bA3?\b/], forbid: [/\bE string/i] },
+  { id: 'bass-walking', instrument: 'bass4', ask: 'Show me a simple walking bass line over a 12-bar blues in A, I am intermediate.', level: 'intermediate' },
+  { id: 'bass-dropd', instrument: 'bass4', tuning: 'dropD', ask: 'I tuned my bass to drop D. What changes on the low string and where is the D now?' },
+  { id: 'uke-prog', instrument: 'ukulele', ask: 'Show me the chords C, Am, F, G on ukulele with fingers, and how to move between them.', level: 'beginner' },
+  { id: 'uke-songs', instrument: 'ukulele', ask: 'Name three easy songs for a beginner ukulele player and the chords each uses.', level: 'beginner' },
+  { id: 'bari-d-g', instrument: 'ukulele', tuning: 'baritone', ask: 'How do I play D major and G major on baritone ukulele, with fingers?' },
+  { id: 'uke-low-g', instrument: 'ukulele', ask: 'What is the difference between low G and high G tuning on a ukulele?' },
+  { id: 'piano-minor', instrument: 'piano', ask: 'Show me the A natural minor scale on piano with fingers for both hands.' },
+  { id: 'piano-145', instrument: 'piano', ask: 'Teach me a I IV V I progression in C on piano, with fingers, I am a beginner.', level: 'beginner' },
+  { id: 'piano-pedal', instrument: 'piano', ask: 'How do I use the sustain pedal on piano? I am a beginner.', level: 'beginner' },
+  { id: 'violin-quiz', instrument: 'violin', ask: 'Quiz me on intervals by ear, I play violin.' },
+  { id: 'cello-piece', instrument: 'cello', ask: 'Find me an easy piece to learn on cello, I am a beginner.', level: 'beginner' },
+  { id: 'viola-c-scale', instrument: 'viola', ask: 'Show me a C major scale on viola with fingers.' },
 ];
 
 /** Words a teacher of this instrument would not use for it. */
@@ -132,7 +150,7 @@ async function askCoach(c: Case): Promise<Turn> {
 /** Every automatic finding for one answer: empty means the engines found nothing wrong. */
 const FINGER_TOOLS = new Set(['show_on_fretboard', 'show_song', 'show_tab', 'show_piece', 'lookup_chord', 'chord_voicings', 'chord_changes', 'show_chord_options', 'start_lesson', 'chord_from_frets', 'fretboard_notes']);
 /** A finger-number claim in any wording: "finger 3", "1 (thumb) on G", "2 on A". */
-const FINGER_CLAIM = /\b(?:fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
+const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky)\s*\([1-5]\)|fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
 /** Whether a tool call handed the coach finger numbers (a piano scale's fingers only when pianoFingering is there). */
 const gaveFingers = (t: { name: string; output?: unknown }) =>
   FINGER_TOOLS.has(t.name) || (t.name === 'lookup_scale' && (typeof (t.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'object' || Array.isArray((t.output as { inOrder?: unknown } | undefined)?.inOrder)));
@@ -146,6 +164,7 @@ export function judge(c: Case, turn: Turn): string[] {
   if (!text.trim() && !turn.tools.some((t) => t.name === 'ask_user')) out.push('no written answer');
   for (const f of findShapes(text, tuning, 'flats').filter((x) => x.verdict === 'mismatch')) out.push(`shape ${f.frets.join(' ')} is ${f.actual}, not ${f.claimed}`);
   for (const f of findFretClaims(text, tuning).filter((x) => x.verdict === 'mismatch')) out.push(`fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`);
+  for (const f of findOpenStringClaims(text, tuning)) out.push(`names ${f.claimed} as an open string; it is ${f.expected}`);
   for (const f of findOpenClashes(text, tuning)) out.push(`calls the ${f.string} string open and frets it: "${f.sentence}"`);
   const fam = familyOf(c.instrument);
   const foreign = FOREIGN[fam].exec(text.replace(/\bFretboard\b/g, ''));
@@ -155,6 +174,8 @@ export function judge(c: Case, turn: Turn): string[] {
     // Every "X string" named must be a string this instrument has.
     const letters = new Set(tuning.strings.map((m) => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]));
     for (const m of text.matchAll(/\b(?:low |high )?([A-G])(♯|#|♭|b)?\s+string\b/g)) {
+      // "your old E string" names the tuning being left, not a string of this one.
+      if (/\b(old|former|previous|original|used to be|standard|other)\s+(?:low |high )?$/i.test(text.slice(Math.max(0, m.index! - 14), m.index!))) continue;
       const name = m[1] + (m[2] ? (m[2] === '#' ? '♯' : m[2] === 'b' ? '♭' : m[2]) : '');
       if (!letters.has(name)) out.push(`names a ${name} string, which a ${c.instrument}${c.tuning ? ` (${c.tuning})` : ''} does not have`);
     }
