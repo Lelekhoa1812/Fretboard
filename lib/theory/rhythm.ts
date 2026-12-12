@@ -144,10 +144,28 @@ export function patternKey(pattern: string): string {
 }
 
 /** The pattern as a teacher would say it: each stroke with its count, e.g. "1 down, 2 down, & up". */
-export function describePattern(pattern: string, meter: Meter, perBeat: number): string {
+export function describePattern(pattern: string, meter: Meter, perBeat: number, asNotes = false): string {
   const labels = countLabels(meter, perBeat);
   return [...pattern]
-    .map((c, i) => (c === '-' ? null : `${labels[i]} ${STROKE_NAME[c] ?? c}`))
+    .map((c, i) => (c === '-' ? null : `${labels[i]} ${asNotes ? 'note' : STROKE_NAME[c] ?? c}`))
     .filter(Boolean)
     .join(', ');
+}
+
+/** Only guitars and ukuleles strum. On a bass, a bowed string or a piano the same rhythm is a note on each hit. */
+export const STRUMMED_INSTRUMENTS = new Set(['guitar', 'ukulele']);
+
+const AS_NOTES: Record<string, { name: string; how: string }> = {
+  quarters: { name: 'Quarter notes', how: 'One note on every beat. Count "1 2 3 4" aloud and keep the playing hand loose.' },
+  eighths: { name: 'Straight eighths', how: 'A note on each number and on each "&": count "1 & 2 & 3 & 4 &" and keep them even.' },
+  'rock-downs': { name: 'Driving eighths', how: 'An even note on every eighth. Keep the notes short and punchy, and lean on beats 2 and 4 to lock with the snare.' },
+  waltz: { name: 'Waltz', how: 'Three beats in a bar: the root on 1, then a note on 2 and on 3. Count "1 2 3".' },
+};
+
+/** The groove's name and how-to in words that fit the instrument: no strums for a bass, a bow or a keyboard. */
+export function groovePlayed(g: Groove, instrument: string): { name: string; how: string; note?: string } {
+  if (STRUMMED_INSTRUMENTS.has(instrument)) return { name: g.name, how: g.how };
+  const own = AS_NOTES[g.id];
+  if (own) return own;
+  return { name: g.name, how: g.how, note: `This groove is written for a strummed guitar. On this instrument take its rhythm only: each hit is a single note (on the chord's root first), so never say strum, down strum or upstroke.` };
 }

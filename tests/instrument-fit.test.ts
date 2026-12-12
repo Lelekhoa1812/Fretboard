@@ -447,3 +447,33 @@ describe('bowed result details a teacher relies on', () => {
     expect(g[0].voicings.length).toBeGreaterThan(0);
   });
 });
+
+describe('what a non-guitar teacher is given to say', () => {
+  it('names the usual fingers for each piano chord voicing', async () => {
+    const { pianoVoicings } = await import('../lib/agent/tools');
+    const { parseChordSymbol } = await import('../lib/theory/chords');
+    const c = pianoVoicings(parseChordSymbol('C')!);
+    expect(c[0].fingers).toBe('right hand 1 3 5 (lowest key to highest); left hand 5 3 1 (lowest key to highest)');
+    expect(c[1].fingers).toMatch(/^right hand 1 2 5 /);
+    const m7 = pianoVoicings(parseChordSymbol('Cmaj7')!);
+    expect(m7[0].fingers).toMatch(/^right hand 1 2 3 5 .*left hand 5 3 2 1 /);
+  });
+  it('words a bass groove as notes, not strums, and leaves a guitar groove alone', async () => {
+    const { groovePlayed, GROOVE_BY_ID, describePattern } = await import('../lib/theory/rhythm');
+    const q = GROOVE_BY_ID.get('quarters')!;
+    expect(groovePlayed(q, 'bass4')).toEqual({ name: 'Quarter notes', how: expect.stringMatching(/^One note on every beat/) });
+    expect(groovePlayed(q, 'guitar').name).toBe('Quarter-note downstrums');
+    const fold = groovePlayed(GROOVE_BY_ID.get('folk-strum')!, 'cello');
+    expect(fold.note).toMatch(/never say strum/);
+    expect(describePattern('D-D-D-D-', '4/4', 2, true)).toBe('1 note, 2 note, 3 note, 4 note');
+    expect(describePattern('D-D-D-D-', '4/4', 2)).toMatch(/1 down/);
+  });
+  it('spells a quiz by the root it was given', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const t = buildTools(workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = await (t as any).create_quiz.execute({ topic: 'neck_notes', count: 3, level: 'easy', root: 'F#' }, { toolCallId: 'q', messages: [] });
+    expect(r.applied).toBe(true);
+  });
+});

@@ -24,7 +24,7 @@ import type { Score } from '../playground/score';
 import { LIBRARY_INSTRUMENT, type LibraryPiece } from '../playground/library';
 import { searchLibrary } from '../playground/library-server';
 import { FINGER_PATTERNS, barChords, fingerstyleSong, lessonFacts, looksLikeTab, melodyTab, readAsciiTab, readNotes, tabText, teachable, type MelodyNote, type Tab } from '../music/tab';
-import { GROOVES, GROOVE_BY_ID, METERS, checkPattern, describePattern, type Meter } from '../theory/rhythm';
+import { GROOVES, GROOVE_BY_ID, METERS, STRUMMED_INSTRUMENTS, checkPattern, describePattern, groovePlayed, type Meter } from '../theory/rhythm';
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
 import type { Workspace } from './context';
@@ -92,11 +92,16 @@ export function stringNames(t: Tuning): string[] {
 }
 
 /** A chord on the piano: close position from the root around middle C, then its inversions. */
-export function pianoVoicings(c: Chord): Array<{ name: string; keys: string }> {
+export function pianoVoicings(c: Chord): Array<{ name: string; keys: string; fingers?: string }> {
   const tones = [...new Set(c.tones.map((t) => t.pc))];
   const name = (m: number) => keyName(m, (p) => noteId(noteFromPc(p, 'sharps')));
   const labels = ['root position', 'first inversion', 'second inversion', 'third inversion'];
-  return tones.slice(0, 4).map((_, i) => ({ name: labels[i], keys: pianoChord(tones, pc(c.root), i).map(name).join(' ') }));
+  return tones.slice(0, 4).map((_, i) => {
+    const midis = pianoChord(tones, pc(c.root), i);
+    // The usual fingering: thumb on the lowest key and little finger on the highest in the right hand; a triad with a wide top gap uses 1 2 5, a close one 1 3 5, a four-note chord 1 2 3 5.
+    const rh = midis.length === 3 ? (midis[2] - midis[1] >= 5 ? [1, 2, 5] : [1, 3, 5]) : midis.length === 4 ? [1, 2, 3, 5] : null;
+    return { name: labels[i], keys: midis.map(name).join(' '), ...(rh ? { fingers: `right hand ${rh.join(' ')} (lowest key to highest); left hand ${[...rh].reverse().join(' ')} (lowest key to highest)` } : {}) };
+  });
 }
 
 /** Keys written with sharps, major and minor. */
@@ -763,7 +768,8 @@ export function buildTools(initial: Workspace) {
           level,
           instrument: ws.instrument,
           tuning: ws.tuning,
-          accidentals: ws.accidentals,
+          // A root the coach wrote with a sharp or a flat ("F#", "Bb") sets how its questions spell notes; otherwise the learner's own setting does.
+          accidentals: r && r.acc > 0 ? 'sharps' : r && r.acc < 0 ? 'flats' : ws.accidentals,
           rootPc: r ? pc(r) : undefined,
           focus,
         });
@@ -976,14 +982,15 @@ export function buildTools(initial: Workspace) {
         const chords = (input.chords ?? []).map((s) => parseChordSymbol(s)!.symbol);
         if (input.groove) {
           const g = GROOVE_BY_ID.get(input.groove)!;
-          return { applied: true, rhythm: { id: g.id, name: input.name ?? g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: input.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords, how: g.how, tip: input.tip }, counted: describePattern(g.pattern, g.meter, g.perBeat) };
+          const played = groovePlayed(g, ws.instrument);
+          return { applied: true, rhythm: { id: g.id, name: input.name ?? played.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: input.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords, how: played.how, tip: input.tip }, counted: describePattern(g.pattern, g.meter, g.perBeat, !STRUMMED_INSTRUMENTS.has(ws.instrument)), ...(played.note ? { instrumentNote: played.note } : {}) };
         }
         if (!input.pattern) return { error: 'Give a groove id from the library, or a custom pattern with meter and perBeat.' };
         const meter = (input.meter ?? '4/4') as Meter;
         const perBeat = input.perBeat ?? METERS[meter].perBeat;
         const problem = checkPattern(input.pattern, meter, perBeat);
         if (problem) return { error: problem };
-        return { applied: true, rhythm: { id: 'custom', name: input.name ?? 'Custom pattern', meter, perBeat, pattern: input.pattern, swing: 0, bpm: input.bpm ?? 80, chords, tip: input.tip }, counted: describePattern(input.pattern, meter, perBeat) };
+        return { applied: true, rhythm: { id: 'custom', name: input.name ?? 'Custom pattern', meter, perBeat, pattern: input.pattern, swing: 0, bpm: input.bpm ?? 80, chords, tip: input.tip }, counted: describePattern(input.pattern, meter, perBeat, !STRUMMED_INSTRUMENTS.has(ws.instrument)) };
       },
     }),
 
@@ -1413,7 +1420,7 @@ const guitarTabs = tabs.length
           key,
           changes,
           arrangements,
-          groove: fromSheet ?? (g ? { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: g.how } : null),
+          groove: fromSheet ?? (g ? { id: g.id, name: groovePlayed(g, ws.instrument).name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: groovePlayed(g, ws.instrument).how } : null),
           fromMemory,
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
@@ -1811,7 +1818,7 @@ const guitarTabs = tabs.length
           const out: { rhythm?: object; quiz?: object } = {};
           if (b.groove) {
             const g = GROOVE_BY_ID.get(b.groove)!;
-            out.rhythm = { id: g.id, name: g.name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: b.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords: (b.chords ?? []).map((c) => parseChordSymbol(c)!.symbol), how: g.how };
+            out.rhythm = { id: g.id, name: groovePlayed(g, ws.instrument).name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: b.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), chords: (b.chords ?? []).map((c) => parseChordSymbol(c)!.symbol), how: groovePlayed(g, ws.instrument).how };
           }
           if (b.quiz) out.quiz = generateQuiz({ topic: b.quiz as never, count: 5, level: quizLevel, instrument: ws.instrument, tuning: ws.tuning, accidentals: ws.accidentals });
           return out;
@@ -1957,7 +1964,7 @@ const guitarTabs = tabs.length
           },
           // A bassist needs places, not shapes: the root and fifth of each chord on these strings.
           ...(ws.instrument.startsWith('bass') ? { bassPositions: chords.map((s) => describeRootFifth(parseChordSymbol(s)!, currentTuning().strings)).filter(Boolean) } : {}),
-          ...(gr ? { groove: { name: gr.name, meter: gr.meter, counted: describePattern(gr.pattern, gr.meter, gr.perBeat), how: gr.how } } : {}),
+          ...(gr ? { groove: { name: groovePlayed(gr, ws.instrument).name, meter: gr.meter, counted: describePattern(gr.pattern, gr.meter, gr.perBeat, !STRUMMED_INSTRUMENTS.has(ws.instrument)), how: groovePlayed(gr, ws.instrument).how } } : {}),
         };
       },
     }),
