@@ -355,7 +355,8 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
   return (
     <div className={compact ? 'instfields instfields--compact' : 'instfields'}>
-      <label className="field">
+      {/* The top bar always shows the instrument, so Settings does not repeat it. */}
+      {compact && <label className="field">
         <span className="field__label">Instrument</span>
         <select
           className="select"
@@ -368,8 +369,9 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
             </option>
           ))}
         </select>
-      </label>
-      <label className="field">
+      </label>}
+      {/* On a phone the top bar has room for the instrument only, so the tuning lives in Settings there. */}
+      <label className={compact ? 'field' : 'field field--phone-only'}>
         <span className="field__label">Tuning</span>
         <select className="select" value={state.tuning} onChange={(e) => dispatch({ type: 'set', patch: { tuning: e.target.value, voicingId: null } })}>
           {inst.tunings.map((t) => (
@@ -402,6 +404,16 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
               {(['flats', 'sharps'] as const).map((a) => (
                 <button key={a} role="radio" aria-checked={state.accidentals === a} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { accidentals: a } })}>
                   {a === 'flats' ? 'Flats (B♭, E♭)' : 'Sharps (A♯, D♯)'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="field">
+            <legend className="field__label">Label notes with</legend>
+            <div className="seg" role="radiogroup">
+              {(['notes', 'intervals'] as const).map((l) => (
+                <button key={l} role="radio" aria-checked={state.labels === l} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { labels: l } })}>
+                  {l === 'notes' ? 'Names (C, E, G)' : 'Degrees (1, 3, 5)'}
                 </button>
               ))}
             </div>

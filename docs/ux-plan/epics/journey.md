@@ -18,3 +18,18 @@ Depends on: none
 Status: built
 Verify: the coach's empty state has no "Play now" piece list (Learn a piece holds those pieces). In Practice each lesson button is named "Teach me: <lesson>" to a screen reader. Listen's tabs read Tuner and Chord finder. A scan of visible controls at 1366x900 across Fretboard and Playground (Play, Learn a piece, Write and record) with Coach, Listen and Practice finds no two with the same accessible name.
 Depends on: none
+
+## Story S-journey-4: Settings holds only what the top bar does not
+Status: built
+Verify: at 1366x900 Settings lists Sound, Accidentals, Label notes with, Frets shown and Left-handed neck (no Instrument, no Tuning: the top bar has both). At 375x812 Settings starts with Tuning (the top bar has room for the instrument only) and has no Instrument. Choosing Degrees (1, 3, 5) in Settings labels the neck and the Playground with degrees.
+Depends on: none
+
+## Story S-journey-5: A shorter first Fretboard screen, and shorter intros
+Status: built
+Verify: at 375x812 after "Just explore the fretboard" on guitar, the Fretboard has no Names/Degrees row above the title, and 21 controls are in view (was 23). Practice shows the goals of the next lesson only, and no "In order." or "Teach me opens…" line (89 words above the fold, was 156). The coach's intro is one sentence ending "against the fretboard" on guitar, "the keys" on piano and "the fingerboard" on violin.
+Depends on: none
+
+## Story S-journey-6: Note and chord buttons are named as they are said
+Status: built
+Verify: a screen reader hears the Fretboard's root and note buttons as "D flat", "E flat" and so on, and the Keys view's row buttons as "Show Em" and "Add Em to progression"; a duplicate-name scan of Chords, Scales, Keys and Notes with Coach, Listen or Practice at 1366x900 finds none.
+Depends on: none

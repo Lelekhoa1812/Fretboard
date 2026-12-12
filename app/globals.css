@@ -705,6 +705,13 @@ button:disabled {
   display: inline-grid;
 }
 
+/* Settings shows the tuning only where the top bar has no room for it. */
+@media (min-width: 720px) {
+  .field--phone-only {
+    display: none;
+  }
+}
+
 /* On a phone the top bar keeps the instrument (the one choice every screen follows); the tuning is in Settings. */
 @media (max-width: 719px) {
   .instfields--compact .field:nth-child(2) {

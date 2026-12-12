@@ -47,7 +47,7 @@ export function PracticePanel({ onAskCoach, onAsk }: { onAskCoach: () => void; o
 
       <section className="level" aria-labelledby="level-h">
         <h3 id="level-h" className="section-h">Your level</h3>
-        <p className="practice__note">The coach pitches its answers to this; left unset, it judges from how you write.</p>
+        <p className="practice__note">The coach pitches its answers to this.</p>
         <div className="seg" role="radiogroup" aria-label="Your level">
           {LEVELS.map((l) => (
             <button key={l.id} role="radio" aria-checked={p.level === l.id} className="seg__item" onClick={() => setLevel(p.level === l.id ? null : l.id)}>
@@ -127,9 +127,7 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
       <h3 id="path-h" className="section-h">
         Learning path · {level[0].toUpperCase() + level.slice(1)}
       </h3>
-      <p className="practice__note">
-        {p.level ? 'In order.' : 'The beginner path, until you pick a level.'} Teach me opens each as a short lesson you step through with the coach.
-      </p>
+      {!p.level && <p className="practice__note">The beginner path, until you pick a level.</p>}
       <ol className="path__units">
         {units.map((u) => (
           <li key={u.id} className={`path__unit ${done.has(u.id) ? 'path__unit--done' : ''} ${u === next ? 'path__unit--next' : ''}`}>
@@ -139,7 +137,8 @@ function LearningPath({ p, onAsk }: { p: ProgressData; onAsk?: (text: string) =>
                 {u.title}
                 {done.has(u.id) && <span className="sr-only"> (finished)</span>}
               </span>
-              <span className="path__goals">{u.goals.join(' · ')}</span>
+              {/* Only the next lesson says what it covers: the rest are a list to come back to. */}
+              {u === next && <span className="path__goals">{u.goals.join(' · ')}</span>}
             </span>
             {onAsk && (
               <button className="btn btn--secondary btn--sm" aria-label={`${done.has(u.id) ? 'Again' : 'Teach me'}: ${u.title}`} onClick={() => onAsk(`Teach me the lesson "${u.title}" (unit ${u.id}).`)}>

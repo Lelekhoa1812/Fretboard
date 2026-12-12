@@ -662,7 +662,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
-              Ask anything about your instrument. The coach sees what you have open, shows chords and scales on the {state.instrument === 'piano' ? 'keys' : 'neck'}, teaches a song or a piece, quizzes you and plans your practice. It can be wrong, so check anything important against the {state.instrument === 'piano' ? 'keys' : 'neck'}.
+              Ask anything about your instrument. The coach sees what you have open, and it can be wrong, so check anything important against the {surfaceName(state.instrument)}.
             </p>
             {/* On a first visit the welcome card is the one thing to do; starters and pieces join once it is answered. */}
             {!calm && (

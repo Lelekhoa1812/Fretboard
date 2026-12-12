@@ -65,7 +65,6 @@ export function Explorer() {
             </button>
           ))}
         </div>
-        <LabelToggle />
       </div>
 
       <TitleBlock display={display} />
@@ -101,18 +100,8 @@ export function Explorer() {
   );
 }
 
-function LabelToggle() {
-  const { state, dispatch } = useWorkbench();
-  return (
-    <div className="seg seg--quiet" role="group" aria-label="Label note-heads with">
-      {(['notes', 'intervals'] as const).map((l) => (
-        <button key={l} aria-pressed={state.labels === l} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { labels: l } })}>
-          {l === 'notes' ? 'Names' : 'Degrees'}
-        </button>
-      ))}
-    </div>
-  );
-}
+/** A note name as a screen reader should say it: some read "♭" as a symbol name or skip it. */
+const spoken = (name: string) => name.replace(/♭/g, ' flat').replace(/♯/g, ' sharp');
 
 function TitleBlock({ display }: { display: Display }) {
   const { state, dispatch } = useWorkbench();
@@ -185,7 +174,7 @@ function Pickers({ display }: { display: Display }) {
         <fieldset className="roots">
           <legend className="pickers__label">Notes</legend>
           {roots.map((p) => (
-            <button key={p} className="root" aria-pressed={state.notePcs.includes(p)} onClick={() => dispatch({ type: 'toggleNote', pc: p })}>
+            <button key={p} className="root" aria-label={spoken(noteLabel(noteFromPc(p, state.accidentals)))} aria-pressed={state.notePcs.includes(p)} onClick={() => dispatch({ type: 'toggleNote', pc: p })}>
               <Acc>{noteLabel(noteFromPc(p, state.accidentals))}</Acc>
             </button>
           ))}
@@ -199,7 +188,7 @@ function Pickers({ display }: { display: Display }) {
       <fieldset className="roots">
         <legend className="pickers__label">{state.view === 'keys' ? 'Tonic' : 'Root'}</legend>
         {roots.map((p) => (
-          <button key={p} className="root" aria-pressed={state.rootPc === p} onClick={() => dispatch({ type: 'root', pc: p })}>
+          <button key={p} className="root" aria-label={spoken(rootLabel(p))} aria-pressed={state.rootPc === p} onClick={() => dispatch({ type: 'root', pc: p })}>
             <Acc>{rootLabel(p)}</Acc>
           </button>
         ))}
@@ -405,6 +394,7 @@ function KeyTable() {
               <td className="ktable__act">
                 <button
                   className="btn btn--ghost btn--sm"
+                  aria-label={`Show ${spoken(d.chord.label)}`}
                   onClick={() => {
                     dispatch({
                       type: 'set',
@@ -417,7 +407,7 @@ function KeyTable() {
                 </button>
                 <button
                   className="btn btn--ghost btn--sm"
-                  aria-label={`Add ${d.chord.label} to progression`}
+                  aria-label={`Add ${spoken(d.chord.label)} to progression`}
                   onClick={() => {
                     const prev = state.progression;
                     const n = Math.min(16, (prev?.chords.length ?? 0) + 1);

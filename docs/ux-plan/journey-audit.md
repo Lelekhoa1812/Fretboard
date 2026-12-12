@@ -33,3 +33,4 @@ A five-hat panel (facts, risks, benefits, ideas, learners on a bad day) judged f
 - First visit, desktop: 27 controls in view (was 59); the welcome card is the only thing to act on. Phone: the card fills the first screen.
 - Coming back: a reload reopens Ode to Joy in Learn a piece with no taps, on desktop and phone. Landing on the Fretboard with the piece open shows "Carry on with Ode to Joy" (one tap).
 - Duplicate accessible names: none across Fretboard and Playground (Play, Learn a piece, Write and record) with Coach, Listen or Practice at 1366x900 (was 'Teach me' x6 and 'Chords' x2).
+- Second sweep: phone Fretboard 21 controls in view (was 23) with the Names/Degrees row moved to Settings; Practice 89 words above the fold (was 156); the coach's intro is one sentence (the coach's own pieces now fill the space, so its words above the fold stay about 100). Settings no longer repeats the instrument. The Keys view's seven "Show" buttons are named by chord.
