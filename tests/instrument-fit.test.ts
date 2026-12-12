@@ -125,6 +125,29 @@ describe('first-position fingers for bowed scales', () => {
   });
 });
 
+describe('first-position fingers and double stops for bowed chords', () => {
+  const run = async (instrument: string) => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument, tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (await (tools.show_on_fretboard as any).execute({ kind: 'chord', chord: 'C' }, { toolCallId: 't', messages: [] })) as { firstPosition?: string[]; doubleStops?: string[] };
+  };
+  it('names a violin’s C, E and G with the fingers that stop them', async () => {
+    const r = await run('violin');
+    expect(r.firstPosition).toContain('G string: G open, C 3');
+    expect(r.firstPosition).toContain('D string: E 1, G 3');
+    expect(r.doubleStops).toContain('G (G string, open) with E (D string, finger 1)');
+    // Every double stop is two different chord notes, never a note outside C major.
+    for (const d of r.doubleStops ?? []) expect(d).not.toMatch(/\b[ABDF][♯♭]? \(/);
+  });
+  it('gives no list for fretted instruments', async () => {
+    const r = await run('guitar');
+    expect(r.firstPosition).toBeUndefined();
+    expect(r.doubleStops).toBeUndefined();
+  });
+});
+
 describe('bass root and fifth', () => {
   it('places each root low and its fifth in the same hand position', async () => {
     const { describeRootFifth } = await import('../lib/theory/bass');

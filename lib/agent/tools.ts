@@ -299,22 +299,36 @@ export function buildTools(initial: Workspace) {
   const shownOn = () => `the ${instName().toLowerCase()}'s ${surfaceName(ws.instrument)}; call it that`;
   // Bowed hands space their fingers differently (a cellist one semitone per finger, a violinist a tone),
   // so the finger for each note in first position is worked out here, not left to the model's memory.
-  const firstPosition = (pcs: { pc: number; label: string }[]) => {
+  const OPEN_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+  /** Each wanted note a bowed string gives in first position, with the finger that stops it. */
+  const bowedStops = (pcs: { pc: number; label: string }[]) => {
     const inst = INSTRUMENT_BY_ID.get(ws.instrument);
     if (inst?.family !== 'bowed' || !inst.tapes) return undefined;
     const extra: Record<number, string> = ws.instrument === 'cello' ? { 1: '1 stretched back' } : { 1: 'low 1', 3: 'low 2', 6: 'high 3' };
     const top = Math.max(...inst.tapes.map((t) => t.fret));
-    const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
     return currentTuning().strings.map((open) => {
-      const stops: string[] = [];
+      const stops: { label: string; finger: string; pc: number }[] = [];
       for (let fret = 0; fret <= top; fret++) {
         const d = pcs.find((x) => x.pc === (open + fret) % 12);
         if (!d) continue;
         const finger = fret === 0 ? 'open' : inst.tapes!.find((t) => t.fret === fret)?.finger.toString() ?? extra[fret];
-        if (finger) stops.push(`${d.label} ${finger}`);
+        if (finger) stops.push({ label: d.label, finger, pc: d.pc });
       }
-      return `${NAMES[open % 12]} string: ${stops.join(', ')}`;
+      return { string: `${OPEN_NAMES[open % 12]} string`, stops };
     });
+  };
+  const firstPosition = (pcs: { pc: number; label: string }[]) =>
+    bowedStops(pcs)?.map((s) => `${s.string}: ${s.stops.map((x) => `${x.label} ${x.finger}`).join(', ')}`);
+  /** Two different chord notes on neighbouring strings, each from the first-position list, so a bowed chord is taught as real double stops. */
+  const doubleStops = (pcs: { pc: number; label: string }[]) => {
+    const per = bowedStops(pcs);
+    if (!per) return undefined;
+    const out: string[] = [];
+    for (let i = 0; i + 1 < per.length; i++)
+      for (const a of per[i].stops)
+        for (const b of per[i + 1].stops)
+          if (a.pc !== b.pc) out.push(`${a.label} (${per[i].string}, ${a.finger === 'open' ? 'open' : `finger ${a.finger}`}) with ${b.label} (${per[i + 1].string}, ${b.finger === 'open' ? 'open' : `finger ${b.finger}`})`);
+    return out.slice(0, 8);
   };
   /** How to teach a part on this instrument, for the card's note to the coach. */
   const partTeaching = () => {
@@ -1616,6 +1630,9 @@ const guitarTabs = tabs.length
             display: { kind: 'chord' as const, chord: c.symbol, voicingId: input.voicingId, range: range(input), caption: input.caption },
             shownOn: shownOn(),
             facts: chordFacts(c),
+            // On a bowed string the fingers and double stops come from here, never from memory.
+            firstPosition: firstPosition(c.tones),
+            doubleStops: doubleStops(c.tones),
             voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())),
           };
         }
