@@ -1,11 +1,12 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
-import { INSTRUMENTS, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
+import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
 import { keyName, pianoChord } from '../theory/piano';
+import { describeRootFifth } from '../theory/bass';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
@@ -296,6 +297,25 @@ export function buildTools(initial: Workspace) {
   const instName = () => INSTRUMENTS.find((i) => i.id === ws.instrument)?.name ?? 'Guitar';
   // The word to use for where a shown chord or scale appears: the tool is named for the app, not the instrument.
   const shownOn = () => `the ${instName().toLowerCase()}'s ${surfaceName(ws.instrument)}; call it that`;
+  // Bowed hands space their fingers differently (a cellist one semitone per finger, a violinist a tone),
+  // so the finger for each note in first position is worked out here, not left to the model's memory.
+  const firstPosition = (pcs: { pc: number; label: string }[]) => {
+    const inst = INSTRUMENT_BY_ID.get(ws.instrument);
+    if (inst?.family !== 'bowed' || !inst.tapes) return undefined;
+    const extra: Record<number, string> = ws.instrument === 'cello' ? { 1: '1 stretched back' } : { 1: 'low 1', 3: 'low 2', 6: 'high 3' };
+    const top = Math.max(...inst.tapes.map((t) => t.fret));
+    const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+    return currentTuning().strings.map((open) => {
+      const stops: string[] = [];
+      for (let fret = 0; fret <= top; fret++) {
+        const d = pcs.find((x) => x.pc === (open + fret) % 12);
+        if (!d) continue;
+        const finger = fret === 0 ? 'open' : inst.tapes!.find((t) => t.fret === fret)?.finger.toString() ?? extra[fret];
+        if (finger) stops.push(`${d.label} ${finger}`);
+      }
+      return `${NAMES[open % 12]} string: ${stops.join(', ')}`;
+    });
+  };
   /** How to teach a part on this instrument, for the card's note to the coach. */
   const partTeaching = () => {
     const id = ws.instrument;
@@ -1608,6 +1628,7 @@ const guitarTabs = tabs.length
             applied: true,
             display: { kind: 'scale' as const, root: noteId(r), scale: input.scale, range: range(input), caption: input.caption },
             shownOn: shownOn(),
+            firstPosition: firstPosition(sc.degrees),
             facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
           };
         }
@@ -1669,6 +1690,8 @@ const guitarTabs = tabs.length
             chords: chords.map((s) => parseChordSymbol(s)!.symbol),
             groove: gr?.id,
           },
+          // A bassist needs places, not shapes: the root and fifth of each chord on these strings.
+          ...(ws.instrument.startsWith('bass') ? { bassPositions: chords.map((s) => describeRootFifth(parseChordSymbol(s)!, currentTuning().strings)).filter(Boolean) } : {}),
           ...(gr ? { groove: { name: gr.name, meter: gr.meter, counted: describePattern(gr.pattern, gr.meter, gr.perBeat), how: gr.how } } : {}),
         };
       },

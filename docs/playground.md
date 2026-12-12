@@ -232,3 +232,7 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
   "on the fingerboard" for violin, viola and cello, "on the keys" for piano, and "on the fretboard"
   otherwise, and the coach is told the same word. A reply cut short by a dropped connection shows only
   the error's Try again, not the buttons for rating or copying an answer.
+- **Fingers and frets from the app.** When the coach shows a scale on violin, viola or cello, it gets
+  each note's first-position finger from the instrument's own spacing (a cellist's fingers a
+  semitone apart), and on bass a progression comes with each chord's root and fifth, string and
+  fret. The coach is told to use those, not its memory.

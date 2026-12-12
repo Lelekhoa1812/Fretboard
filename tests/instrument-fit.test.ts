@@ -103,3 +103,44 @@ describe('surfaceName', () => {
     expect(surfaceName('piano')).toBe('keys');
   });
 });
+
+describe('first-position fingers for bowed scales', () => {
+  const run = async (instrument: string) => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    const tools = buildTools(workspaceSchema.parse({ instrument, tuning: 'standard' }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (await (tools.show_on_fretboard as any).execute({ kind: 'scale', root: 'D', scale: 'major' }, { toolCallId: 't', messages: [] })) as { firstPosition?: string[] };
+  };
+  it('spaces a cellist’s fingers a semitone apart', async () => {
+    const r = await run('cello');
+    expect(r.firstPosition).toContain('D string: D open, E 1, F♯ 3, G 4');
+  });
+  it('spaces a violinist’s fingers a tone apart', async () => {
+    const r = await run('violin');
+    expect(r.firstPosition).toContain('D string: D open, E 1, F♯ 2, G 3, A 4');
+  });
+  it('gives no list for fretted instruments', async () => {
+    expect((await run('guitar')).firstPosition).toBeUndefined();
+  });
+});
+
+describe('bass root and fifth', () => {
+  it('places each root low and its fifth in the same hand position', async () => {
+    const { describeRootFifth } = await import('../lib/theory/bass');
+    const { parseChordSymbol } = await import('../lib/theory/chords');
+    const bass4 = [28, 33, 38, 43];
+    expect(describeRootFifth(parseChordSymbol('G')!, bass4)).toBe('G: root G on the E string, fret 3; fifth D on the A string, fret 5');
+    expect(describeRootFifth(parseChordSymbol('C')!, bass4)).toBe('C: root C on the A string, fret 3; fifth G on the D string, fret 5');
+    expect(describeRootFifth(parseChordSymbol('E')!, bass4)).toBe('E: root E on the E string, open; fifth B on the A string, fret 2');
+    expect(describeRootFifth(parseChordSymbol('Bdim')!, bass4)).toMatch(/fifth F on/);
+  });
+  it('is in the progression result on bass only', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (instrument: string) => (await (buildTools(workspaceSchema.parse({ instrument, tuning: 'standard' })).show_progression as any).execute({ title: 'x', chords: ['G', 'C'] }, { toolCallId: 't', messages: [] })) as { bassPositions?: string[] };
+    expect((await call('bass4')).bassPositions).toHaveLength(2);
+    expect((await call('guitar')).bassPositions).toBeUndefined();
+  });
+});
