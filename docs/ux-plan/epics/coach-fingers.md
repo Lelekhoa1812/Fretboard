@@ -22,3 +22,8 @@ Depends on: none
 Status: built
 Verify: on ukulele, ask the coach "Show me the A minor pentatonic scale in first position and tell me which fingers to use." The receipt reads "Put A minor pentatonic on the fretboard" (not "pentatonicMinor"), and the answer names only G, C, E and A strings with A at fret 2 on G, D at fret 2 on C, G at fret 3 on E and C at fret 3 on A, with one finger per fret (finger 2 at fret 2, finger 3 at fret 3, never a contradicting rule), and never calls the high G string the lowest. The show_on_fretboard result for a scale on a fretted instrument carries byString; on piano it does not (tests/instrument-fit.test.ts).
 Depends on: none
+
+## Story S-coach-5: Song and tab cards fit the instrument they are shown on
+Status: built
+Verify: on bass, ask the coach for a tab of a song (for example "find me a tab for Seven Nation Army and teach me the bass line"). The tab card shows no picking letters (p, i, m, a) and no chord diagrams, its practice steps are "Two bars slowly" and "Whole piece", and an octave note says "to fit your instrument". Any note the coach names agrees with its string and fret, and it names only the card's own controls (never "Wait for me"). On ukulele, a picking pattern such as Ballad arpeggio shows a key under the grid ("T thumb on the root · p fingers pluck · t thumb on the next string"); a strum of arrows shows none (tests/rhythm-key.test.ts, tests/tab.test.ts).
+Depends on: none

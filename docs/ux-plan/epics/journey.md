@@ -33,3 +33,8 @@ Depends on: none
 Status: built
 Verify: a screen reader hears the Fretboard's root and note buttons as "D flat", "E flat" and so on, and the Keys view's row buttons as "Show Em" and "Add Em to progression"; a duplicate-name scan of Chords, Scales, Keys and Notes with Coach, Listen or Practice at 1366x900 finds none.
 Depends on: none
+
+## Story S-journey-7: A tablet's welcome sits in the middle, and Practice spaces its sections evenly
+Status: built
+Verify: at 768x1024 on a first visit, the welcome is centred in the space between the top bar and the bottom navigation rather than at the top of an empty screen; on Practice there is a 24px gap between the level picker and "Learning path". In dark theme at 768x1024 and 1024x768, a WCAG AA contrast scan of Fretboard (all four views), Playground (all three tabs and an open piece), Coach (with a lesson card), Listen, Practice and Settings finds no text below AA.
+Depends on: none

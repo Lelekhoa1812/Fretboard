@@ -2391,6 +2391,11 @@ summary.pieces__title {
   margin-top: var(--s-3);
 }
 
+/* The learning path is its own section: it keeps the same distance from the level picker as every other section. */
+.path {
+  margin-top: var(--s-5);
+}
+
 .danger {
   margin-top: var(--s-6);
 }
@@ -2998,6 +3003,12 @@ tspan.acc {
   font-size: var(--text-xs);
   color: var(--ink-2);
   line-height: 1.5;
+}
+
+.rhythm__key {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
 }
 
 .rhythm__grid {
@@ -5882,9 +5893,9 @@ tspan.acc {
   }
 }
 
-/* Desktop first visit: the welcome is the one thing on the page, so it sits in the middle of the
+/* Tablet and desktop first visit: the welcome is the one thing on the page, so it sits in the middle of the
    main area at a reading width rather than across the top of an empty space. */
-@media (min-width: 1024px) {
+@media (min-width: 720px) {
   .app__main--welcome {
     display: grid;
     align-content: center;

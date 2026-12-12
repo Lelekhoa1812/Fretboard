@@ -389,7 +389,12 @@ const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 
  * fingers play on which strings, sections of two bars, and the hardest bar and
  * why. The model teaches from these instead of reading frets off the tab.
  */
-export function lessonFacts(tab: Tab, names: string[]) {
+/**
+ * What the coach may say about a tab, bar by bar. On guitar (picking) the notes are grouped by the
+ * thumb and the fingers; on any other instrument they are listed in the order they are played.
+ */
+export function lessonFacts(tab: Tab, names: string[], opts: { picking?: boolean } = {}) {
+  const picking = opts.picking ?? true;
   const where = (n: TabNote) => `${PC_NAMES[mod12(n.midi)]} (${names[n.string]} string, ${n.fret === 0 ? 'open' : `fret ${n.fret}`})`;
   const perBar = Array.from({ length: tab.bars }, (_, b) => {
     const evs = tab.events.filter((e) => e.bar === b);
@@ -427,8 +432,12 @@ export function lessonFacts(tab: Tab, names: string[]) {
       : high > 5 ? `the hand moves up to fret ${high}`
       : changes ? `the change from ${name(prev)} to ${name(chord)} on its first beat`
       : 'keeping the picking even';
+    const head = `bar ${b + 1}${chord ? ` (${parseChordSymbol(chord)?.symbol ?? chord})` : ''}`;
+    const inOrder = evs.flatMap((e) => [...e.notes].sort((x, y) => x.midi - y.midi).map(where));
     return {
-      fact: `bar ${b + 1}${chord ? ` (${parseChordSymbol(chord)?.symbol ?? chord})` : ''}: thumb ${thumb.join(', ') || 'rests'}; fingers ${fingers.join(', ') || 'rest'}; tune (top notes) ${[...new Set(top.map((n) => PC_NAMES[mod12(n.midi)]))].join(' ')}`,
+      fact: picking
+        ? `${head}: thumb ${thumb.join(', ') || 'rests'}; fingers ${fingers.join(', ') || 'rest'}; tune (top notes) ${[...new Set(top.map((n) => PC_NAMES[mod12(n.midi)]))].join(' ')}`
+        : `${head}: notes in order ${inOrder.slice(0, 16).join(', ') || 'rest'}${inOrder.length > 16 ? ', …' : ''}`,
       score,
       why,
     };
@@ -575,7 +584,7 @@ export function melodyTab(melody: MelodyNote[], tuning: Tuning, opts: { meter?: 
   }
   events.sort((a, b) => a.at - b.at);
   const total = Math.max(t, bassAt.at(-1)?.end ?? 0);
-  return { meter, bars: Math.ceil(total / beatsPerBar - 1e-9), events, maxFret: Math.max(0, ...events.flatMap((e) => e.notes.map((x) => x.fret))), ...(shift || folded ? { moved: `${shift ? `Moved ${shift > 0 ? 'up' : 'down'} ${Math.abs(shift) / 12} octave${Math.abs(shift) > 12 ? 's' : ''} to fit the guitar.` : ''}${folded ? ` ${folded} note${folded > 1 ? 's' : ''} moved by an octave to stay in range.` : ''}`.trim() } : {}) };
+  return { meter, bars: Math.ceil(total / beatsPerBar - 1e-9), events, maxFret: Math.max(0, ...events.flatMap((e) => e.notes.map((x) => x.fret))), ...(shift || folded ? { moved: `${shift ? `Moved ${shift > 0 ? 'up' : 'down'} ${Math.abs(shift) / 12} octave${Math.abs(shift) > 12 ? 's' : ''} to fit your instrument.` : ''}${folded ? ` ${folded} note${folded > 1 ? 's' : ''} moved by an octave to stay in range.` : ''}`.trim() } : {}) };
 }
 
 /** Plain-text tab (high string on top), for printing and for the screen reader. */

@@ -538,3 +538,23 @@ describe('finding a real tab for a song', () => {
     }
   });
 });
+
+describe('tab facts off the guitar', () => {
+  it('lists each bar in the order played, with string and fret, and no picking fingers', async () => {
+    const { lessonFacts } = await import('../lib/music/tab');
+    const tab = {
+      meter: [4, 4] as [number, number],
+      bars: 1,
+      maxFret: 7,
+      events: [
+        { at: 0, bar: 0, dur: 1, notes: [{ string: 1, fret: 7, midi: 52, finger: 'm' as const }] },
+        { at: 1, bar: 0, dur: 1, notes: [{ string: 1, fret: 10, midi: 55, finger: 'm' as const }] },
+        { at: 2, bar: 0, dur: 1, notes: [{ string: 0, fret: 3, midi: 31, finger: 'p' as const }] },
+      ],
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const f = lessonFacts(tab as any, ['E', 'A', 'D', 'G'], { picking: false }) as { perBar: string[] };
+    expect(f.perBar[0]).toBe('bar 1: notes in order E (A string, fret 7), G (A string, fret 10), G (E string, fret 3)');
+    expect(f.perBar[0]).not.toMatch(/thumb|fingers/);
+  });
+});

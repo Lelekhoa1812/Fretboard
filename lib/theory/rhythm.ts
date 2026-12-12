@@ -137,6 +137,12 @@ export const STROKE_NAME: Record<string, string> = {
   D: 'down', U: 'up', d: 'light down', u: 'light up', S: 'short chop', X: 'muted chuck', B: 'bass', b: 'alternate bass', P: 'pluck', '-': 'rest',
 };
 
+/** What each symbol that is not a strum arrow means, so a learner can read the grid without a screen reader. */
+const STROKE_KEY: Record<string, string> = { B: 'T thumb on the root', b: 't thumb on the next string', P: 'p fingers pluck', X: '× muted chuck', S: '• short chop' };
+export function patternKey(pattern: string): string {
+  return [...new Set(pattern)].map((c) => STROKE_KEY[c]).filter(Boolean).join(' · ');
+}
+
 /** The pattern as a teacher would say it: each stroke with its count, e.g. "1 down, 2 down, & up". */
 export function describePattern(pattern: string, meter: Meter, perBeat: number): string {
   const labels = countLabels(meter, perBeat);

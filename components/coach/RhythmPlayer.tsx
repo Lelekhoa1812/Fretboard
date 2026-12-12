@@ -5,7 +5,7 @@ import { chordOnPc, getQuality, parseChordSymbol, type Chord } from '@/lib/theor
 import { getTuning, type Tuning } from '@/lib/theory/instruments';
 import { pc } from '@/lib/theory/notes';
 import { findVoicings, type Voicing } from '@/lib/theory/voicings';
-import { STROKE_GLYPH, STROKE_NAME, countLabels, type Meter } from '@/lib/theory/rhythm';
+import { STROKE_GLYPH, STROKE_NAME, countLabels, patternKey, type Meter } from '@/lib/theory/rhythm';
 import { playGroove } from '@/lib/audio/groove';
 import { typeset } from '../Typeset';
 import { IconPlay, IconStop } from '../icons';
@@ -137,6 +137,11 @@ export function RhythmPlayer({ rhythm, compact = false }: { rhythm: Rhythm; comp
           </span>
         ))}
       </div>
+      {patternKey(rhythm.pattern) && (
+        <p className="rhythm__key" aria-hidden>
+          {patternKey(rhythm.pattern)}
+        </p>
+      )}
       <div className="rhythm__controls">
         <button className="btn btn--secondary btn--sm" onClick={() => (playing ? stop() : start())} aria-pressed={playing}>
           {playing ? <IconStop width={14} height={14} /> : <IconPlay width={14} height={14} />} {playing ? 'Stop' : 'Play'}

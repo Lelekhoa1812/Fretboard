@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
-import { getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
 import { pc } from '@/lib/theory/notes';
 import type { Voicing } from '@/lib/theory/voicings';
 import { click, now, stopAll, strum } from '@/lib/audio/synth';
@@ -67,7 +67,7 @@ const KIND_LABEL: Record<TabInput['kind'], string> = { fingerstyle: 'Fingerstyle
 // The thumb and the top voice carry the music; the inner fingers sit back.
 const GAIN: Record<string, number> = { p: 0.95, a: 0.8, m: 0.62, i: 0.62 };
 
-function stepsFor(kind: TabInput['kind'], hasShapes = false): Step[] {
+function stepsFor(kind: TabInput['kind'], hasShapes = false, guitar = true): Step[] {
   if (kind === 'fingerstyle')
     return [
       { id: 'shapes', label: 'Hold the shapes', hint: 'Left hand only: each chord strummed once per bar, so you can practise moving between the shapes.', mode: 'shapes', speed: 60, loop: null },
@@ -78,8 +78,13 @@ function stepsFor(kind: TabInput['kind'], hasShapes = false): Step[] {
   if (kind === 'pasted')
     return [
       ...(hasShapes ? [{ id: 'shapes', label: 'Hold the shapes', hint: 'Left hand only: the chord each bar spells, strummed once, so you know where the hand sits before you pick.', mode: 'shapes' as Mode, speed: 60, loop: null }] : []),
-      { id: 'melody', label: 'Melody alone', hint: 'Only the fingers’ notes (i, m, a): the tune on its own, so you hear what to bring out.', mode: 'melody', speed: 60, loop: null },
-      { id: 'bass', label: 'Bass alone', hint: 'Only the thumb’s notes on the three bass strings. Keep them even and a little softer than the tune.', mode: 'bass', speed: 60, loop: null },
+      // Melody and bass are told apart by the guitar's picking fingers (thumb or i, m, a), so only a guitar gets these steps.
+      ...(guitar
+        ? [
+            { id: 'melody', label: 'Melody alone', hint: 'Only the fingers’ notes (i, m, a): the tune on its own, so you hear what to bring out.', mode: 'melody' as Mode, speed: 60, loop: null },
+            { id: 'bass', label: 'Bass alone', hint: 'Only the thumb’s notes on the three bass strings. Keep them even and a little softer than the tune.', mode: 'bass' as Mode, speed: 60, loop: null },
+          ]
+        : []),
       { id: 'slow', label: 'Two bars slowly', hint: 'Both hands on the first two bars, slowly, on a loop. Tap any bar number to loop the bar that trips you up.', mode: 'all', speed: 50, loop: 'start' },
       { id: 'full', label: 'Whole piece', hint: 'All of it. Raise the speed a little each time it feels easy; loop any bar that falls apart.', mode: 'all', speed: 80, loop: null },
     ];
@@ -129,6 +134,9 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const { state, dispatch } = useWorkbench();
   const { revealNeck, toast } = useShell();
   const n = strings.length;
+  // Picking-hand letters (p, i, m, a) are guitar technique; chord shapes belong to instruments that hold chords (guitar, ukulele), not a bass.
+  const guitar = state.instrument === 'guitar';
+  const holdsChords = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'fretted' && !state.instrument.startsWith('bass');
   // A tab someone else wrote can be thinned to its melody and bass, for a learner not ready for every note.
   const easier = useMemo(() => {
     if (input.kind !== 'pasted') return null;
@@ -139,7 +147,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const [simple, setSimple] = useState(() => !!easier && input.level === 'beginner');
   const tab = simple && easier ? easier : written;
   const beatsPerBar = tab.meter[0] === 12 ? 4 : tab.meter[0] === 6 ? 2 : tab.meter[0];
-  const steps = useMemo(() => stepsFor(input.kind, input.kind === 'pasted' && tab.events.some((e) => e.chord)), [input.kind, tab]);
+  const steps = useMemo(() => stepsFor(input.kind, holdsChords && input.kind === 'pasted' && tab.events.some((e) => e.chord), guitar), [input.kind, tab, holdsChords, guitar]);
   const [step, setStep] = useState<string>(steps.at(-1)!.id);
   const cur = steps.find((x) => x.id === step) ?? steps.at(-1)!;
   const [mode, setMode] = useState<Mode>('all');
@@ -211,7 +219,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
 
   // The left-hand shape for each chord: the engine's voicing when the tab plays exactly it, else the notes the tab plays.
   const shapes = useMemo(() => {
-    if (input.kind !== 'fingerstyle' && input.kind !== 'pasted') return [];
+    if (!holdsChords || (input.kind !== 'fingerstyle' && input.kind !== 'pasted')) return [];
     // Only the shapes of the chapter on screen, so a long piece does not show a wall of diagrams.
     const inView = tab.events.filter((e) => e.bar >= r0 && e.bar <= r1);
     const order: string[] = [];
@@ -242,7 +250,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
       });
     });
     return [...seen];
-  }, [tab, r0, r1, input.kind, input.level, state.instrument, state.tuning, strings, output.capo]);
+  }, [tab, r0, r1, input.kind, input.level, state.instrument, state.tuning, strings, output.capo, holdsChords]);
 
   const events = useMemo(() => {
     const evs = shape(tab, mode);
@@ -391,7 +399,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
     if (playingLine >= 0) lineRefs.current[playingLine]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [playingLine]);
 
-  const hasFingers = events.some((e) => e.notes.some((x) => x.finger));
+  const hasFingers = guitar && events.some((e) => e.notes.some((x) => x.finger));
   const staffTop = TOP;
   const staffBottom = staffTop + (n - 1) * ROW;
   const fingerY = staffBottom + 16;
