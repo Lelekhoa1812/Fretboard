@@ -36,7 +36,7 @@ import { answeredQuestion } from '@/lib/agent/ask';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
-import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, surfaceName } from '@/lib/theory/instruments';
 import { PIECES as PG_PIECES, pieceOn } from '@/lib/playground/pieces';
 import { openInPlayground } from '@/lib/playground/score';
 import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
@@ -195,14 +195,14 @@ function applyTool(name: string, out: Record<string, any>, state: WorkbenchState
   void state;
 }
 
-function receipt(name: string, input: Record<string, any> | undefined, out: Record<string, any> | undefined): string | null {
+function receipt(name: string, input: Record<string, any> | undefined, out: Record<string, any> | undefined, surface = 'fretboard'): string | null {
   if (out?.error) return null;
   switch (name) {
     case 'show_on_fretboard': {
       const d = out?.display;
-      if (!d) return 'Updating the fretboard';
+      if (!d) return `Updating the ${surface}`;
       const what = d.kind === 'chord' ? parseChordSymbol(d.chord)?.label ?? d.chord : d.kind === 'scale' ? `${d.root} ${d.scale}` : (d.notes ?? []).join(' ');
-      return `Put ${what} on the fretboard`;
+      return `Put ${what} on the ${surface}`;
     }
     case 'show_progression':
       return out ? `Loaded “${out.progression.title}” into the player` : 'Loading a progression';
@@ -710,6 +710,7 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
               message={m}
               last={i === messages.length - 1}
               busy={busy}
+              failed={!!error}
               onSend={send}
               onRegenerate={() => regenerate()}
               onEdit={!busy && i === lastUser ? () => editLast(i) : undefined}
@@ -947,6 +948,7 @@ function Message({
   message,
   last,
   busy,
+  failed = false,
   onSend,
   onRegenerate,
   onEdit,
@@ -954,6 +956,7 @@ function Message({
   message: UIMessage;
   last: boolean;
   busy: boolean;
+  failed?: boolean;
   onSend: (t: string) => void;
   onRegenerate: () => void;
   onEdit?: () => void;
@@ -1021,7 +1024,8 @@ function Message({
           )}
         </div>
       )}
-      {text && !(last && busy) && <MessageActions id={message.id} text={uncut(text)} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} cut={cut} />}
+      {/* A reply the error below cut short is not an answer to copy or rate; the error's Try again is the one next step. */}
+      {text && !(last && (busy || failed)) && <MessageActions id={message.id} text={uncut(text)} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} cut={cut} />}
     </div>
   );
 }
@@ -1185,7 +1189,7 @@ function ToolView({ part, onSend, last }: { part: ToolPart; onSend: (t: string) 
   if (name === 'show_chord_options' && done && part.output?.options) {
     return <ChordOptions options={part.output.options} />;
   }
-  const text = receipt(name, part.input, part.output);
+  const text = receipt(name, part.input, part.output, surfaceName(state.instrument));
   if (part.state === 'output-error' || part.output?.error) return null;
   if (!text) return null;
   const reapply = done && ['show_on_fretboard', 'show_progression', 'set_instrument'].includes(name);

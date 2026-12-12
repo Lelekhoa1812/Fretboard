@@ -1,7 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
-import { INSTRUMENTS, getTuning, hasStrings, type Tuning } from '../theory/instruments';
+import { INSTRUMENTS, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
 import { commonVoicing, findVoicings, type Voicing } from '../theory/voicings';
@@ -294,6 +294,8 @@ export function buildTools(initial: Workspace) {
   const ws = { ...initial };
   const currentTuning = () => getTuning(ws.instrument, ws.tuning);
   const instName = () => INSTRUMENTS.find((i) => i.id === ws.instrument)?.name ?? 'Guitar';
+  // The word to use for where a shown chord or scale appears: the tool is named for the app, not the instrument.
+  const shownOn = () => `the ${instName().toLowerCase()}'s ${surfaceName(ws.instrument)}; call it that`;
   /** How to teach a part on this instrument, for the card's note to the coach. */
   const partTeaching = () => {
     const id = ws.instrument;
@@ -1592,6 +1594,7 @@ const guitarTabs = tabs.length
           return {
             applied: true,
             display: { kind: 'chord' as const, chord: c.symbol, voicingId: input.voicingId, range: range(input), caption: input.caption },
+            shownOn: shownOn(),
             facts: chordFacts(c),
             voicings: input.voicingId ? undefined : findVoicings(c, currentTuning(), { limit: 3 }).map((v) => voicingSummary(v, currentTuning())),
           };
@@ -1604,12 +1607,13 @@ const guitarTabs = tabs.length
           return {
             applied: true,
             display: { kind: 'scale' as const, root: noteId(r), scale: input.scale, range: range(input), caption: input.caption },
+            shownOn: shownOn(),
             facts: { name: sc.label, notes: sc.degrees.map((d) => `${d.id}(${d.interval})`).join(' ') },
           };
         }
         const notes = (input.notes ?? []).map(parseNote);
         if (!notes.length || notes.some((n) => !n)) return { error: 'kind=notes needs a list of note names.' };
-        return { applied: true, display: { kind: 'notes' as const, notes: notes.map((n) => noteId(n!)), range: range(input), caption: input.caption } };
+        return { applied: true, display: { kind: 'notes' as const, notes: notes.map((n) => noteId(n!)), range: range(input), caption: input.caption }, shownOn: shownOn() };
       },
     }),
 

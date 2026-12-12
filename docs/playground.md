@@ -228,3 +228,7 @@ for places where the app still assumed a guitarist or a pianist (CAP-14 to CAP-1
 - **Chord shapes before the neck on a phone.** On Fretboard's Chords view, a phone shows the
   fingerings above the neck as one row to swipe, with a count in the heading; choosing one lights
   it on the neck just below. Desktop keeps them under the neck in columns.
+- **The coach's words follow the instrument.** When the coach shows a chord or scale, the note says
+  "on the fingerboard" for violin, viola and cello, "on the keys" for piano, and "on the fretboard"
+  otherwise, and the coach is told the same word. A reply cut short by a dropped connection shows only
+  the error's Try again, not the buttons for rating or copying an answer.

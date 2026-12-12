@@ -156,5 +156,11 @@ export function getTuning(instrumentId: string, tuningId: string): Tuning {
 /** Whether an instrument is drawn and taught as a neck with strings (fretted or bowed). */
 export const hasStrings = (id: string) => (INSTRUMENT_BY_ID.get(id as Instrument['id'])?.family ?? 'fretted') !== 'keyboard';
 
+/** What the instrument shows notes on, in the words a player uses: no violinist has a fretboard. */
+export function surfaceName(id: string): 'fretboard' | 'fingerboard' | 'keys' {
+  const family = INSTRUMENT_BY_ID.get(id as Instrument['id'])?.family ?? 'fretted';
+  return family === 'keyboard' ? 'keys' : family === 'bowed' ? 'fingerboard' : 'fretboard';
+}
+
 /** The 88 keys of a piano, as MIDI numbers. */
 export const PIANO_RANGE: [number, number] = [21, 108];

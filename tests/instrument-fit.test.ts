@@ -92,3 +92,14 @@ describe('the learning path speaks the instrument', () => {
     expect(unitsFor('intermediate', 'guitar').find((u) => u.id === 'i4-sevenths')!.goals[1]).toMatch(/6th and 5th strings/);
   });
 });
+
+describe('surfaceName', () => {
+  it('names where notes show in each instrument’s own words', async () => {
+    const { surfaceName } = await import('../lib/theory/instruments');
+    expect(surfaceName('guitar')).toBe('fretboard');
+    expect(surfaceName('bass5')).toBe('fretboard');
+    expect(surfaceName('violin')).toBe('fingerboard');
+    expect(surfaceName('cello')).toBe('fingerboard');
+    expect(surfaceName('piano')).toBe('keys');
+  });
+});

@@ -17,3 +17,7 @@ Status: built
 Verify: at 320x700 open Fretboard, Chords; "Fingerings · 10, swipe for more" sits above the neck as one row that scrolls sideways (page width stays 320), the neck starts within the first two screens, and choosing a shape lights it on the neck below; at 1366 wide the fingerings stay below the neck in columns.
 Depends on: none
 
+## Story S-kiss-4: A reply cut short by an error offers one next step
+Status: built
+Verify: when the coach's stream fails part-way (for example the model provider drops it), the cut-off reply shows no Copy, Try again, Helpful or Not right buttons; the error below it has the only Try again.
+Depends on: none
