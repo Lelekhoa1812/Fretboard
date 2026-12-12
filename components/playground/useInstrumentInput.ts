@@ -125,11 +125,17 @@ export function useInstrumentInput({ instrument, tuning, voice, surface, colour 
       const notes = padNotes(code, seventh);
       padDown.current.set(code, notes);
       notes.forEach((n, i) => {
-        if (!i) press(n.midi, n.pos);
-        else timers.current.push(window.setTimeout(() => padDown.current.get(code)?.includes(n) && press(n.midi, n.pos), i * 18));
+        const strike = () => {
+          press(n.midi, n.pos);
+          // A tap shorter than the strum still strums the whole chord: a string reached after the
+          // pad came up rings briefly instead of being skipped.
+          if (padDown.current.get(code) !== notes) timers.current.push(window.setTimeout(() => release(n.midi, n.pos), 250));
+        };
+        if (!i) strike();
+        else timers.current.push(window.setTimeout(strike, i * 18));
       });
     },
-    [padNotes, press],
+    [padNotes, press, release],
   );
   const stopPad = useCallback(
     (code: string) => {

@@ -37,7 +37,7 @@ import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
-import { PIECES as PG_PIECES } from '@/lib/playground/pieces';
+import { PIECES as PG_PIECES, pieceOn } from '@/lib/playground/pieces';
 import { openInPlayground } from '@/lib/playground/score';
 import { withoutToolMarkup, writtenChips } from '@/lib/agent/markup';
 import { typeset } from '../Typeset';
@@ -291,7 +291,10 @@ function whenLabel(t: number): string {
   return new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
 }
 
-export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { text: string; n: number } }) {
+/** The last prefill acted on: kept outside the panel, which unmounts when another tab is shown. */
+let prefillHandled = 0;
+
+export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { text: string; n: number; send?: boolean } }) {
   const { state, dispatch } = useWorkbench();
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -422,7 +425,16 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
   }, [messages, dispatch]);
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+    const list = listRef.current;
+    if (!list) return;
+    // A finished answer taller than the view (a lesson card, a tab) opens at its start, not its end.
+    const all = list.querySelectorAll<HTMLElement>('.msg');
+    const last = all[all.length - 1];
+    if (status === 'ready' && last?.classList.contains('msg--coach') && last.offsetHeight > list.clientHeight * 0.8) {
+      list.scrollTo({ top: list.scrollTop + last.getBoundingClientRect().top - list.getBoundingClientRect().top - 8, behavior: 'smooth' });
+      return;
+    }
+    list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
   }, [messages.length, status]);
 
   const busy = status === 'submitted' || status === 'streaming';
@@ -515,10 +527,18 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
 
   const starters = useStarters(state);
 
+  // A request made in full elsewhere (Teach me) is sent at once; one to finish (a plan) fills the box.
+  // Each prefill is handled once, even when the panel mounts again on a phone's tab switch.
   useEffect(() => {
-    if (!prefill) return;
+    if (!prefill || prefillHandled === prefill.n) return;
+    prefillHandled = prefill.n;
+    if (prefill.send && !busy) {
+      send(prefill.text);
+      return;
+    }
     setInput(prefill.text);
     requestAnimationFrame(() => inputRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill]);
 
   return (
@@ -649,10 +669,10 @@ export function CoachPanel({ heard, prefill }: { heard?: string; prefill?: { tex
               {state.instrument === 'piano' ? 'Play now with falling notes' : `Play now on ${INSTRUMENT_BY_ID.get(state.instrument)?.name.toLowerCase() ?? 'your instrument'}`}
             </h3>
             <ul className="pieces pieces--now" aria-labelledby="play-now-title">
-              {PG_PIECES.map((p) => (
+              {PG_PIECES.map((p) => ({ p, ...pieceOn(p, state.instrument) })).map(({ p, title, score }) => (
                 <li key={p.id}>
-                  <button className="piece" onClick={() => openInPlayground(p.score, state.instrument)}>
-                    <span className="piece__name">{p.title}</span>
+                  <button className="piece" onClick={() => openInPlayground(score, state.instrument)}>
+                    <span className="piece__name">{title}</span>
                     <span className="piece__by">{p.by}</span>
                     <span className="piece__style">{p.level} · opens in the Playground</span>
                   </button>
@@ -929,7 +949,8 @@ function Message({
   onEdit?: () => void;
 }) {
   if (message.role === 'user') {
-    const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+    // The learning path names its unit for the coach ("(unit b1-neck)"); the learner reads their words only.
+    const text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('').replace(/\s*\(unit [\w-]+\)(?=\.?$)/, '');
     const photos = message.parts.filter((p): p is Extract<typeof p, { type: 'file' }> => p.type === 'file');
     return (
       <div className="msg msg--user">

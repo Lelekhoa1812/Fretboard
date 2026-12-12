@@ -148,3 +148,27 @@ in two separate passes: design judgement, then measured checks. What it changed:
 - **Measured fixes.** A 3:1 edge for fields and pads (`--edge`), the chosen segment shown by its
   edge and weight as well as its fill, 44 px touch targets that the quiet segmented control had
   been overriding, focus that shows on the coach box, and dark text on the red record button.
+
+## The third round: a first success on any screen
+
+A third walkthrough (December 2026) went through the app as a new visitor, on a fresh browser
+profile, at 375 × 812 and 1366 × 900. The plan, its requirements and the stories still to build
+are in `docs/ux-plan/`. What it changed:
+
+- **Play names what you play.** Under the instrument, the last note shows with where it was
+  played ("B · A string, fret 2"; "position" on bowed strings; the octave on a keyboard). Notes
+  struck together, or within a strum's length of each other, show as the chord they make ("Am ·
+  A minor: A C E"). Naming lives in `lib/playground/heard.ts`.
+- **A chord pad tapped quickly plays the whole chord.** A tap shorter than the strum (about 90 ms
+  on six strings) used to cut off the strings not yet reached; they now ring briefly instead.
+- **Teach me teaches.** On Practice it sends the lesson request at once, instead of leaving it in
+  the coach's box. The unit id the coach needs stays out of what the learner reads. A finished
+  answer taller than the view (a lesson card) opens at its start, not its end.
+- **Learn a piece fits a phone.** While a piece is open, the instrument row is hidden (the top
+  bar still changes it), and the "press a string" hint is left to the piece's own legend. On a
+  phone, Play brings the status line, the note highway and the whole neck onto one screen.
+- **Every instrument is in sight on the welcome**: the row wraps instead of scrolling sideways.
+- **Your instrument everywhere.** The scale exercise is "C major scale, up and down" off a
+  keyboard (`pieceOn`), and a new Write and record project starts on a track for your instrument.
+- **A regression fixed.** The Copy, Try again, Helpful and Not right actions under each answer
+  had taken the red outline meant for a cut-off answer.

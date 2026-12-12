@@ -2486,8 +2486,7 @@ tspan.acc {
   color: var(--ink-3);
 }
 
-/* Small text actions still get a comfortable target: 32px high on a pointer, 44px on touch. */
-.msg__actions .link,
+/* A reply the connection cut short reads as an error, not as a finished answer. */
 .msg__cut {
   display: flex;
   flex-wrap: wrap;
@@ -2501,6 +2500,8 @@ tspan.acc {
   font-size: var(--text-sm);
 }
 
+/* Small text actions still get a comfortable target: 32px high on a pointer, 44px on touch. */
+.msg__actions .link,
 .msg__edit {
   min-height: 32px;
   min-width: 32px;
@@ -5087,6 +5088,12 @@ tspan.acc {
   color: var(--ink-2);
 }
 
+/* Every instrument in sight on the welcome: the row wraps rather than scrolling sideways. */
+.welcome__insts {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
 .welcome__doors {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5327,6 +5334,29 @@ tspan.acc {
   gap: var(--s-3);
 }
 
+/* What was just played: the note or chord large, where it was played quiet beside it. */
+.pgplay__heard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-3);
+  min-height: 2.5rem;
+  margin: 0;
+}
+
+.pgplay__heardname {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.pgplay__heardwhere {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
 .pgplay__rec {
   display: flex;
   flex-wrap: wrap;
@@ -5565,6 +5595,11 @@ tspan.acc {
 
 .study__play {
   min-width: 96px;
+}
+
+/* Scrolled to on a phone when the music starts: it lands just under the sticky top bar. */
+.study__status {
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-2));
 }
 
 .study__status,

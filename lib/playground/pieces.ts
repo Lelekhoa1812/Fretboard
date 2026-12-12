@@ -15,6 +15,8 @@ interface PieceDef {
   bpm: number;
   meter: [number, number];
   parts: { name: string; text: string }[];
+  /** The title off a keyboard, where only the tune is played (no "hands together" on a guitar). */
+  oneHand?: string;
 }
 
 const DEFS: PieceDef[] = [
@@ -63,6 +65,7 @@ const DEFS: PieceDef[] = [
   {
     id: 'c-major-scale',
     title: 'C major scale, hands together',
+    oneHand: 'C major scale, up and down',
     by: 'Exercise',
     level: 'Beginner',
     bpm: 80,
@@ -93,6 +96,14 @@ export interface Piece {
   by: string;
   level: string;
   score: Score;
+  oneHand?: string;
+}
+
+/** A starter piece as the given instrument shows it: its title, and the score under that title. */
+export function pieceOn(p: Piece, instrument: string): { title: string; score: Score } {
+  const keyboard = INSTRUMENT_BY_ID.get(instrument as never)?.family === 'keyboard';
+  const title = !keyboard && p.oneHand ? p.oneHand : p.title;
+  return { title, score: title === p.score.title ? p.score : { ...p.score, title } };
 }
 
 export const PIECES: Piece[] = DEFS.map((d) => {
@@ -106,6 +117,7 @@ export const PIECES: Piece[] = DEFS.map((d) => {
     title: d.title,
     by: d.by,
     level: d.level,
+    ...(d.oneHand ? { oneHand: d.oneHand } : {}),
     score: {
       title: d.title,
       bpm: d.bpm,

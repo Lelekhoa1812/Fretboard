@@ -6,7 +6,7 @@ import { loadVoice, voiceReady } from '@/lib/audio/synth';
 import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
 import { fingerFor } from '@/lib/music/parts';
 import { createPlayer, type Player } from '@/lib/playground/player';
-import { PIECES } from '@/lib/playground/pieces';
+import { PIECES, pieceOn } from '@/lib/playground/pieces';
 import { arrangeFor } from '@/lib/playground/arrange';
 import { readMidi } from '@/lib/playground/midi';
 import { isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
@@ -180,12 +180,12 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
       <section className="learn__sec" aria-labelledby="learn-start">
         <h3 id="learn-start" className="learn__h">Start here</h3>
         <ul className="learn__list">
-          {PIECES.map((p) => (
-            <li key={p.id}>
-              <button className="learn__piece" onClick={() => onOpen({ original: p.score })}>
-                <span className="learn__name">{p.title}</span>
+          {PIECES.map((p) => pieceOn(p, instrument)).map(({ title, score }, i) => (
+            <li key={PIECES[i].id}>
+              <button className="learn__piece" onClick={() => onOpen({ original: score })}>
+                <span className="learn__name">{title}</span>
                 <span className="learn__by">
-                  {p.by} · {p.level}
+                  {PIECES[i].by} · {PIECES[i].level}
                 </span>
               </button>
             </li>
@@ -293,6 +293,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const learnerTrack = score.tracks.find((t) => practise.has(t.id)) ?? score.tracks[0];
 
   const player = useRef<Player | null>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   if (!player.current && typeof window !== 'undefined') player.current = createPlayer(score, { onEnd: () => setPlaying(false) });
   useEffect(() => () => player.current?.dispose(), []);
   useEffect(() => player.current?.setScore(score), [score]);
@@ -519,7 +520,15 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       </div>
 
       <div className="study__bar" role="group" aria-label="Practice">
-        <button className="btn btn--primary study__play" onClick={play} disabled={loading}>
+        <button
+          className="btn btn--primary study__play"
+          onClick={() => {
+            // On a phone, starting brings the music and the neck into view together, under the status line.
+            if (!playing && !waiting && !window.matchMedia('(min-width: 1024px)').matches) statusRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            play();
+          }}
+          disabled={loading}
+        >
           {loading ? 'Loading sounds…' : playing || waiting ? 'Pause' : 'Play'}
         </button>
         <button className="btn btn--ghost" onClick={restart} aria-label="Back to the start">
@@ -586,7 +595,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           </label>
         )}
       </div>
-      <p className="study__status" aria-live="polite">
+      <p ref={statusRef} className="study__status" aria-live="polite">
         {waiting
           ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.`
           : tally

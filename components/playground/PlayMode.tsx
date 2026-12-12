@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { describePlayed, type Heard } from '@/lib/playground/heard';
 import { loadVoice } from '@/lib/audio/synth';
 import { createPlayer, type Player } from '@/lib/playground/player';
 import type { PNote, Score } from '@/lib/playground/score';
@@ -10,6 +11,7 @@ import { InstrumentSurface } from './InstrumentSurface';
 import { useInstrumentInput, type NoteEvent, type Surface } from './useInstrumentInput';
 
 const TAKE_BPM = 60; // a take is timed in seconds: one beat a second
+const STRUM_MS = 110; // a six-string strum spreads its notes over about 90 ms
 
 /**
  * Play: the chosen instrument, large, ready at the first touch or key press. Notes or chords,
@@ -31,7 +33,20 @@ export function PlayMode({ instrument, tuning, onKeep }: { instrument: string; t
   const [kept, setKept] = useState<Score | null>(null);
   const recRef = useRef(rec);
   recRef.current = rec;
+  // What was just played, in words: the note and where, or the chord the held notes make.
+  const sounding = useRef(new Map<number, NoteEvent['pos']>());
+  // Notes struck within a strum's length of each other count as one chord, even if let go at once.
+  const struck = useRef<{ midi: number; t: number }[]>([]);
+  const [heard, setHeard] = useState<Heard | null>(null);
+  const placeRef = useRef({ instrument, tuning, accidentals: state.accidentals });
+  placeRef.current = { instrument, tuning, accidentals: state.accidentals };
   const onNote = useCallback((e: NoteEvent) => {
+    if (e.on) {
+      sounding.current.set(e.midi, e.pos);
+      const now = performance.now();
+      struck.current = [...struck.current.filter((x) => now - x.t < STRUM_MS), { midi: e.midi, t: now }];
+      setHeard(describePlayed([...sounding.current.keys(), ...struck.current.map((x) => x.midi)], e, placeRef.current));
+    } else sounding.current.delete(e.midi);
     if (recRef.current === 'off') return;
     const now = performance.now();
     const t = take.current;
@@ -103,6 +118,16 @@ export function PlayMode({ instrument, tuning, onKeep }: { instrument: string; t
         onVoice={setVoice}
         accidentals={state.accidentals}
       />
+      <p className="pgplay__heard" aria-live="polite">
+        {heard ? (
+          <>
+            <span className="pgplay__heardname">{heard.name}</span>
+            <span className="pgplay__heardwhere">{heard.where}</span>
+          </>
+        ) : (
+          <span className="pgplay__heardwhere">Play a note and its name shows here; hold two or more for the chord.</span>
+        )}
+      </p>
       <div className="pgplay__rec" role="group" aria-label="Record what you play">
         {rec === 'off' ? (
           <button className="btn btn--ghost btn--sm" onClick={startRec}>

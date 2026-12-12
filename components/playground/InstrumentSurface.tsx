@@ -233,7 +233,8 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
       </div>
 
       {!compact && typing}
-      {how && <p className="inst__how">{how}</p>}
+      {/* Under a stage (a piece to learn) the stage's own legend says what to press. */}
+      {how && !stage && <p className="inst__how">{how}</p>}
 
       {surface === 'chords' && (
         <div className="pg__pads" role="group" aria-label="Chord pads">

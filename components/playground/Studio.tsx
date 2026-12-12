@@ -50,14 +50,21 @@ const LENGTHS: [number, string][] = [
   [4, 'Whole'],
 ];
 
-function initialScore(): Score {
+/** The project left open last time, or a blank one on the app's instrument. */
+function initialScore(instrument: string, tuning: string): Score {
   try {
     const raw = JSON.parse(localStorage.getItem(CURRENT_KEY) ?? 'null');
     if (isScore(raw)) return raw;
   } catch {
     /* nothing saved */
   }
-  return emptyScore();
+  return blankFor(instrument, tuning);
+}
+
+function blankFor(instrument: string, tuning: string): Score {
+  const inst = INSTRUMENT_BY_ID.get(instrument as never);
+  if (!inst) return emptyScore();
+  return emptyScore(inst.voice, inst.id, inst.tunings.some((t) => t.id === tuning) ? tuning : inst.tunings[0].id);
 }
 
 const fileName = (s: Score) => s.title.replace(/[^\w\- ]+/g, '').trim() || 'score';
@@ -93,7 +100,7 @@ export function Studio({ incoming, onTaken }: { incoming: { score: Score; n: num
   const [surface, setSurface] = useState<Surface>('notes');
 
   useEffect(() => {
-    const s = initialScore();
+    const s = initialScore(state.instrument, state.tuning);
     setScoreState(s);
     setTrackId(s.tracks[0].id);
     setSaved(loadScores());

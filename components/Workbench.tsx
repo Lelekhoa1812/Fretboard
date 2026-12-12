@@ -61,7 +61,7 @@ function Shell() {
   // The wide layout's main column: the fretboard explorer or the Playground.
   const [mainView, setMainView] = useState<'explore' | 'playground'>('explore');
   const [heard, setHeard] = useState<string | undefined>();
-  const [prefill, setPrefill] = useState<{ text: string; n: number } | undefined>();
+  const [prefill, setPrefill] = useState<{ text: string; n: number; send?: boolean } | undefined>();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Engaged-time accounting: activity marks, a half-minute credit every 30 s.
@@ -114,10 +114,11 @@ function Shell() {
     openPanel('coach');
     setPrefill((p) => ({ text: 'Make me a one-week practice plan, about 20 minutes a day, for ', n: (p?.n ?? 0) + 1 }));
   }, [openPanel]);
+  // A request the learner has already made in full (Teach me) goes straight to the coach.
   const askCoach = useCallback(
     (text: string) => {
       openPanel('coach');
-      setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1 }));
+      setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1, send: true }));
     },
     [openPanel],
   );
