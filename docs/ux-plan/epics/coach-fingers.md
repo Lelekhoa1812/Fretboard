@@ -13,7 +13,7 @@ Verify: on cello ask "Teach me the D major scale on the D string": the answer gi
 Depends on: none
 
 
-## Story S-coach-fingers-3: A bowed chord's fingers and double stops come from the app
+## Story S-coach-3: A bowed chord's fingers and double stops come from the app
 Status: built
 Verify: on violin, Chords, C, ask the coach "How do I play C as double stops?". The answer pairs C (finger 3, G string) with E (finger 1, D string), or G (finger 3, D string) with C (low 2, A string), and never names a note outside the chord. The show_on_fretboard result for a chord on a bowed instrument carries firstPosition and doubleStops; on guitar it carries neither (tests/instrument-fit.test.ts).
 Depends on: none
