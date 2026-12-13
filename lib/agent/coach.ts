@@ -5,7 +5,9 @@ import { coachModelChain, describe, fallbackModel } from './models';
 import { cutGuard, findIssue, gateGuard, givesFingers, leakGuard, markupGuard, numeralsIn, reviewAnswer, stopNote, type Gate } from './guards';
 import { buildTools } from './tools';
 
-export const MAX_STEPS = 6;
+export const MAX_STEPS = 7;
+/** Tool calls one answer may make before it must be written. */
+export const TOOL_BUDGET = 4;
 
 export interface CoachRunOptions {
   messages: UIMessage[];
@@ -45,11 +47,14 @@ export async function runCoach(opts: CoachRunOptions) {
   let gaveFingers = false;
   const numerals: string[] = [];
   const urls: string[] = [];
+  let sourcedRights = false;
+  let warnedLast = false;
+  let budgetSpent = false;
   const instructions = buildInstructions();
   // Each answer is read a sentence ahead of the user: what the app finds wrong is held back, never shown and then corrected.
   const gate: Gate = {
     active: () => reviews < 2,
-    check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls }, workspace, final),
+    check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights }, workspace, final),
     onIssue: (issue, held) => {
       reviewed = true;
       reviews++;
@@ -73,7 +78,19 @@ export async function runCoach(opts: CoachRunOptions) {
     // The last allowed step must write the answer rather than call more tools.
     // Some models still emit a tool call under toolChoice none (a provider error, then no answer), so the
     // last step is also offered no tools at all.
-    prepareStep: ({ stepNumber }) => {
+    prepareStep: ({ stepNumber, steps }) => {
+      // A turn gets a budget of tool calls, not only of steps: after it, the next step writes the answer.
+      const calls = steps.reduce((n, s) => n + s.toolCalls.length, 0);
+      if (calls >= TOOL_BUDGET && !budgetSpent) {
+        budgetSpent = true;
+        void steering.queue('[App check, not from the user] You have used your tool calls for this answer. Write the answer now from the results you have, as your instructions describe, and say plainly what you could not check.');
+      }
+      if (calls >= TOOL_BUDGET) return { toolChoice: 'none' as const, activeTools: [] };
+      // One step before the last, say so: a run that spends its steps on lookups must still end with the answer.
+      if (stepNumber === MAX_STEPS - 2 && !warnedLast) {
+        warnedLast = true;
+        void steering.queue('[App check, not from the user] This is your last step. Do not look anything up and do not narrate. Write the answer now from the tool results you have, and say plainly what you could not check.');
+      }
       if (stepNumber >= MAX_STEPS - 1) return { toolChoice: 'none' as const, activeTools: [] };
       if (forceTool) {
         forceTool = false;
@@ -94,6 +111,8 @@ export async function runCoach(opts: CoachRunOptions) {
       // A card the app could not check against a source: the answer has to say so.
       if (step.toolResults?.some((r) => givesFingers(r.toolName, r.output))) gaveFingers = true;
       for (const r of step.toolResults ?? []) numerals.push(...numeralsIn(r.output));
+      // Only the library search says a work's rights: a tool that echoes the model's own source (show_tab) does not check it.
+      if (step.toolResults?.some((r) => r.toolName === 'find_piece' && Array.isArray((r.output as { pieces?: unknown } | undefined)?.pieces) && ((r.output as { pieces: unknown[] }).pieces.length > 0))) sourcedRights = true;
       for (const call of step.toolCalls) {
         const url = (call.input as { url?: unknown } | undefined)?.url;
         if (typeof url === 'string') urls.push(url);
@@ -107,7 +126,7 @@ export async function runCoach(opts: CoachRunOptions) {
       }
       // The words were reviewed as they went (gateGuard); an answer with no words at all is caught here.
       if (reviewed || step.toolCalls.length || said.trim()) return;
-      const note = reviewAnswer({ text: said, called, fromMemory, noFingering, gaveFingers, numerals, urls }, workspace);
+      const note = reviewAnswer({ text: said, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights }, workspace);
       if (!note) return;
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });

@@ -1353,7 +1353,7 @@ const guitarTabs = tabs.length
           return {
             searched: true,
             pieces: [],
-            note: 'Nothing in the library matched those words. You may search once more with other words (the composer surname alone, the catalogue or opus number, another spelling or language of the title). If it is still missing, say the library does not have it; copyrighted music is never in it.',
+            note: 'Nothing in the library matched those words. You may search once more with other words (the composer surname alone, the catalogue or opus number, another spelling or language of the title). If it is still missing, say only that the app’s library does not have it. Do not say why, and do not call the piece copyrighted or public domain: the app has not checked that.',
           };
         return {
           searched: true,
@@ -1475,7 +1475,7 @@ const guitarTabs = tabs.length
         section: z.string().max(40).optional().describe('Which part this card covers, e.g. "Theme, bars 1-8"'),
         kind: z.enum(['fingerstyle', 'melody', 'chord-melody', 'pasted']),
         source: z.enum(['public-domain', 'traditional', 'composed-exercise', 'user-supplied', 'chords-only']).optional().describe('Where the notes come from: chords-only for fingerstyle, user-supplied for pasted or linked tab. Required for melody and chord-melody.'),
-        composerDied: z.number().int().min(1000).max(2100).optional().describe('For source public-domain: the year the composer died. Required; works stay protected for 70 years after it.'),
+        composerDied: z.number().int().min(1000).max(2100).optional().describe('For source public-domain: the year the composer died, not the year of the song. Required; works stay protected for 70 years after it. Give it only from a known fact about the composer or from find_piece; a song from the twentieth century is protected, so give its chords, not a written melody.'),
         level: z.enum(levelIds).describe('The user\'s level (practice.level in the workspace) unless they asked for another: a hard tab stays at their level, and the card then offers its easier version.'),
         bpm: z.number().int().min(30).max(220),
         meter: z.enum(['4/4', '3/4', '6/8', '12/8']).optional(),

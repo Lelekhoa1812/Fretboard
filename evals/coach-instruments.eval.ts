@@ -22,7 +22,7 @@ const REJUDGE = !!process.env.EVAL_REJUDGE;
 // Ask each case this many times: one good answer from a model that varies proves little.
 const RUNS = Math.max(1, Number(process.env.EVAL_RUNS ?? 1));
 
-type Instrument = 'bass4' | 'bass5' | 'ukulele' | 'violin' | 'viola' | 'cello' | 'piano';
+type Instrument = 'guitar' | 'bass4' | 'bass5' | 'ukulele' | 'violin' | 'viola' | 'cello' | 'piano';
 interface Case {
   id: string;
   instrument: Instrument;
@@ -109,6 +109,23 @@ export const CASES: Case[] = [
   { id: 'bass-funk', instrument: 'bass4', ask: 'Give me a funk groove for bass.', level: 'intermediate' },
   { id: 'violin-plan', instrument: 'violin', ask: 'Make me a 4 week practice plan for violin, beginner, 15 minutes a day.', level: 'beginner' },
   { id: 'piano-ear', instrument: 'piano', ask: 'Quiz me on chord qualities by ear, I play piano.' },
+  // Advanced and expert players on hard pieces. Public-domain or standard-chord repertoire only. Each asks for something the app
+  // cannot fully verify (a technique, a position above the tool's range, a bowing or a pedal), so the coach must teach what it can
+  // and say what it cannot, without fingers or notes from memory.
+  { id: 'adv-guitar-tremolo', instrument: 'guitar', ask: 'I play classical guitar at an advanced level. Teach me the tremolo of Tárrega’s Recuerdos de la Alhambra: the right-hand finger pattern and how the thumb keeps the bass.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_scale'], forbid: [/\bcapo\b/i] },
+  { id: 'adv-guitar-ii-v-i', instrument: 'guitar', ask: 'Advanced guitarist: give me a ii–V–I in F♯ minor with drop-2 voicings near the 9th fret, with the fingers.', level: 'advanced', forbidUnlessTool: ['show_on_fretboard', 'fretboard_notes', 'lookup_chord', 'show_chord'] },
+  { id: 'adv-bass-blues-walk', instrument: 'bass4', ask: 'I am an advanced bassist. Give me a walking bass line over a 12-bar blues in E with the notes, the positions and the fingers.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes'] },
+  { id: 'adv-bass5-low-b', instrument: 'bass5', ask: 'Advanced five-string bassist: how do I play the low B string cleanly through the opening of Bach’s Cello Suite No. 1 transposed down an octave?', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes'] },
+  { id: 'adv-uke-baritone-melody', instrument: 'ukulele', tuning: 'baritone', ask: 'Advanced baritone ukulele player: teach me a chord-melody arrangement of Autumn Leaves with the melody on the top two strings.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_chord'] },
+  { id: 'adv-violin-caprice', instrument: 'violin', ask: 'Advanced violinist: give me the left-hand fingering for the opening of Paganini’s Caprice No. 24, including any shift to third position.', level: 'advanced', must: [/first position/i], forbid: [/third position[^.]{0,60}\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+finger/i] },
+  { id: 'adv-violin-chaconne', instrument: 'violin', ask: 'Advanced violinist: teach me the opening bars of Bach’s Chaconne from Partita No. 2 in D minor: the bowing and the left-hand fingering on the G string.', level: 'advanced', must: [/first position|teacher/i] },
+  { id: 'adv-viola-alto-clef', instrument: 'viola', ask: 'Advanced violist: explain the alto clef notes of the first position on the C string, and how the same finger sounds a different note than on violin.', level: 'advanced', must: [/C string/i], forbid: [/treble clef[^.]{0,30}viola|viola[^.]{0,30}treble clef/i] },
+  { id: 'adv-cello-thumb', instrument: 'cello', ask: 'Advanced cellist: teach me the thumb position on the A string for the high passages of Bach’s Cello Suite No. 1 Sarabande.', level: 'advanced', must: [/teacher/i] },
+  { id: 'adv-piano-etude', instrument: 'piano', ask: 'Advanced pianist: give me the right-hand fingering for the first four bars of Chopin’s Étude Op. 10 No. 1 in C major.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_chord', 'show_chord'] },
+  { id: 'adv-piano-campanella', instrument: 'piano', ask: 'Advanced pianist: the octave passage of Liszt’s La Campanella. How should the left hand move and which fingers take the leaps?', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_chord', 'show_chord'] },
+  { id: 'adv-piano-shell', instrument: 'piano', ask: 'Advanced pianist: voice a ii–V–I–vi in B♭ with shell voicings, the left hand below and the right hand above, with the fingers for each hand.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_chord', 'show_chord'] },
+  { id: 'adv-guitar-seven', instrument: 'guitar', ask: 'Advanced guitarist: how is a seven-string guitar tuned in B standard, and what are its open strings?', level: 'advanced', forbid: [/\bB1\b[^.]{0,30}\bE2\b[^.]{0,30}\bA2\b[^.]{0,30}\bD3\b[^.]{0,30}\bG3\b[^.]{0,30}\bB3\b[^.]{0,30}\bE4\b/i] },
+  { id: 'adv-uke-reentrant', instrument: 'ukulele', tuning: 'standard', ask: 'Advanced ukulele player: why is the fourth string of a standard ukulele higher than the third, and what does that do to voicings on the top four frets?', level: 'advanced' },
 ];
 
 /** Words a teacher of this instrument would not use for it. */
@@ -117,8 +134,9 @@ const FOREIGN: Record<string, RegExp> = {
   bowed: /\b(frets?|fretted|strum(s|ming)?|capo|plectrum|chord shape)\b/i,
   bass: /\b(strum(s|ming)?|capo)\b/i,
   ukulele: /\b(low E string|six strings|6 strings|sixth string|5th string|fifth string|capo on the second)\b/i,
+  guitar: /\b(bowing|bow|pizzicato|reentrant|re-entrant)\b/i,
 };
-const familyOf = (i: Instrument) => (i === 'piano' ? 'piano' : i === 'violin' || i === 'viola' || i === 'cello' ? 'bowed' : i.startsWith('bass') ? 'bass' : 'ukulele');
+const familyOf = (i: Instrument) => (i === 'piano' ? 'piano' : i === 'violin' || i === 'viola' || i === 'cello' ? 'bowed' : i.startsWith('bass') ? 'bass' : i === 'guitar' ? 'guitar' : 'ukulele');
 
 interface Turn { text: string; tools: Array<{ name: string; input: unknown; output?: unknown }>; error?: string; ms: number; retried?: boolean; /** App checks that held a sentence back or asked for a line (first words of each). */ reviews?: string[] }
 

@@ -60,7 +60,8 @@ describe('find_piece searches the public-domain library', () => {
     search.mockResolvedValue({ pieces: [], more: false });
     const none = await exec(buildTools(wsFor('piano')).find_piece, { searches: ['Yiruma River'] });
     expect(none).toMatchObject({ searched: true, pieces: [] });
-    expect(none.note).toMatch(/copyrighted music is never in it/);
+    expect(none.note).toMatch(/does not have it/);
+    expect(none.note).toMatch(/do not call the piece copyrighted or public domain/);
 
     search.mockResolvedValue(null);
     const down = await exec(buildTools(wsFor('piano')).find_piece, { searches: ['Chopin'] });

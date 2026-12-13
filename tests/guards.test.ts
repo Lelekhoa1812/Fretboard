@@ -364,3 +364,66 @@ describe('a guitar tab is not called a bass arrangement', () => {
     expect(reviewAnswer({ text: 'This is a bass arrangement of Stand By Me.', called: ['show_tab'], urls: ['https://www.songsterr.com/a/wsa/stand-by-me-bass-s9'] }, bass)).toBeNull();
   });
 });
+
+describe('a rights claim needs a tool that checked it', () => {
+  const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+  it('stops a copyright claim no tool made, and lets it through when one did', () => {
+    expect(reviewAnswer({ text: 'The melody is copyrighted, so I cannot give the fingering.', called: ['find_piece'] }, piano)).toMatch(/no tool checked a piece's rights/);
+    expect(reviewAnswer({ text: 'The library does not have this piece.', called: ['find_piece'] }, piano)).toBeNull();
+    expect(findIssue({ text: 'Chopin’s étude is still protected by copyright.', called: ['find_piece'], sourcedRights: true }, piano, true)).toBeNull();
+  });
+});
+
+describe('a note given in brackets with its string and fret', () => {
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('reads "C♯ (G string, fret 1)" as the wrong note and passes the right one', () => {
+    expect(reviewAnswer({ text: 'Bar 5: C♯ (G string, fret 1), then F♯ (D string, 4th fret).', called: ['fretboard_notes'] }, bass)).toMatch(/is G♯, not C♯/);
+    expect(reviewAnswer({ text: 'Bar 5: G♯ (G string, fret 1), then F♯ (D string, 4th fret).', called: ['fretboard_notes'] }, bass)).toBeNull();
+    expect(reviewAnswer({ text: 'Bar 6: B (A string, fret 3).', called: ['fretboard_notes'] }, bass)).toMatch(/is C, not B/);
+    expect(reviewAnswer({ text: 'Bar 6: B (A string, fret 2).', called: ['fretboard_notes'] }, bass)).toBeNull();
+  });
+});
+
+describe('an answer that ends on a promise', () => {
+  const viola = workspaceSchema.parse({ instrument: 'viola', tuning: 'standard' });
+  it('stops an answer that ends with "I\'ll look up", and lets a closing "Let me know" pass', () => {
+    expect(reviewAnswer({ text: 'The C string holds D3 at finger 1.\n\nI’ll look up the exact notes on the viola’s C string.', called: ['fretboard_notes'] }, viola)).toMatch(/ends on a promise/);
+    expect(reviewAnswer({ text: 'The C string holds D3 at finger 1.\n\nLet me know which string you want next.', called: ['fretboard_notes'] }, viola)).toBeNull();
+  });
+});
+
+describe('a rights claim is checked only by the library search', () => {
+  const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+  it('stops "in the public domain" when only show_tab (which echoes the model) ran', () => {
+    expect(findIssue({ text: 'I can teach it: it is in the public domain.', called: ['show_tab'], sourcedRights: false }, piano, true)).toMatchObject({ problem: expect.stringMatching(/rights/) });
+    expect(findIssue({ text: 'The melody is still under copyright.', called: ['show_tab'], sourcedRights: false }, piano, true)).toMatchObject({ problem: expect.stringMatching(/rights/) });
+  });
+});
+
+describe('promises, higher positions and rights in the repaired guards', () => {
+  const cello = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
+  const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+  it('holds a final "Now let me show…:" line and a mid-answer list lead-in', () => {
+    expect(reviewAnswer({ text: 'The top four frets are a fifth apart.\n\nNow let me show you some voicings in the top four frets to illustrate the effect:', called: ['fretboard_notes'] }, cello)).toMatch(/ends on a promise/);
+    expect(findIssue({ text: 'Here are the fingerings for the first four bars:', called: ['show_tab'] }, cello, false)).toBeNull();
+  });
+  it('holds a higher position on a bowed instrument unless first position and a teacher are both named', () => {
+    expect(reviewAnswer({ text: 'The thumb position sits above fourth position. The app will show the fingers.', called: ['find_piece'] }, cello)).toMatch(/first position only/);
+    expect(reviewAnswer({ text: 'The app checks first position only. For the thumb position, a teacher will show the shift.', called: ['find_piece'] }, cello)).toBeNull();
+  });
+  it('counts a rights claim as checked only when the search returned pieces', () => {
+    expect(findIssue({ text: 'It is in the public domain.', called: ['find_piece'], sourcedRights: false }, piano, true)).toMatchObject({ problem: expect.stringMatching(/rights/) });
+  });
+});
+
+describe('the last sentence of an answer can be a promise', () => {
+  const viola = workspaceSchema.parse({ instrument: 'viola', tuning: 'standard' });
+  it('stops a promise that comes after a finished sentence on the last line', () => {
+    expect(reviewAnswer({ text: 'The app has the piece in its library. Let me open it to get the exact pattern and show you the fingers.', called: ['find_piece'] }, viola)).toMatch(/ends on a promise/);
+    expect(reviewAnswer({ text: 'The app has the piece in its library. The pattern is 1-2-3-4 on the A string.', called: ['find_piece'] }, viola)).toBeNull();
+  });
+  it('holds finger numbers a piano answer gives with no tool, even on a line without a note name', () => {
+    const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'For the octaves, use fingers 1 and 5, or fingers 2 and 5.', called: ['find_piece'] }, piano)).toMatch(/finger/);
+  });
+});

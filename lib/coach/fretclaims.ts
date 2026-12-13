@@ -49,9 +49,28 @@ const NOTE_AT_FRET_ON_STRING = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|
 /** "G on the E string, 3rd fret", "F♯ on the D string at the 4th fret": a note, then the string and the fret. */
 const NOTE_ON_STRING_AT_FRET = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|♯|b|♭)?)(?![\w#♯♭])\s+(?:is\s+)?(?:on|at)\s+(?:the\s+)?(?:(low|high)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+string\s*,?\s*(?:(?:at|on)\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s+fret\b`, 'gi');
 
+/** "C♯ (G string, fret 1)", "B (A string, 2nd fret)": a note, then its string and fret in brackets. */
+const NOTE_IN_BRACKETS = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|♯|b|♭)?)(?![\w#♯♭])\s*\(\s*(?:(low|high)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+string\s*,?\s*(?:(?:at\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s+fret|fret\s+(\d{1,2}))\s*\)`, 'gi');
+
 export function findFretClaims(text: string, tuning: Tuning): FretClaim[] {
   const out: FretClaim[] = [];
-  for (const m of text.matchAll(NOTE_ON_STRING_AT_FRET)) {
+  for (const m of text.matchAll(NOTE_IN_BRACKETS)) {
+    const fret = Number(m[4] ?? m[5]);
+    const sideLetter = /^[1-6]/.test(m[3]!) ? undefined : m[3];
+    const num = /^[1-6]/.test(m[3]!) ? m[3]![0] : undefined;
+    const strs = stringsFor(tuning, m[2], sideLetter, num);
+    const claimedNote = parseNote(m[1]!);
+    if (!strs.length || !claimedNote || !(fret >= 0 && fret <= 24)) continue;
+    const pcs = strs.map((s) => mod12(tuning.strings[s] + fret));
+    out.push({
+      start: m.index ?? 0,
+      string: `${m[2] ? `${m[2]} ` : ''}${m[3]}`,
+      fret,
+      claimed: noteLabel(claimedNote),
+      actual: noteLabel(noteFromPc(pcs[0], claimedNote.acc < 0 ? 'flats' : 'sharps')),
+      verdict: pcs.includes(pc(claimedNote)) ? 'ok' : 'mismatch',
+    });
+  }  for (const m of text.matchAll(NOTE_ON_STRING_AT_FRET)) {
     const fret = Number(m[4]);
     const sideLetter = /^[1-6]/.test(m[3]!) ? undefined : m[3];
     const num = /^[1-6]/.test(m[3]!) ? m[3]![0] : undefined;

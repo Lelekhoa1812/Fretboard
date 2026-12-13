@@ -100,6 +100,8 @@ export interface StepView {
   numerals?: string[];
   /** Web addresses of the tabs and sheets this turn loaded (a tool's url input). */
   urls?: string[];
+  /** A tool this turn said a work's copyright or public-domain status. */
+  sourcedRights?: boolean;
 }
 
 /** The Roman numerals a tool result carries: find_song's map of chord to numeral, a progression's "I V vi IV", a key's chord list. */
@@ -210,6 +212,11 @@ export function stopNote(i: Issue, held: string): string {
  * cannot be judged until the step ends (a claim that a card is on screen is right if a display tool runs in the
  * same step), so the sentence is held back until then. With `final` set the step has ended and nothing is deferred.
  */
+/** A piano fingering given as a pair of fingers ("fingers 1 and 5"), anywhere in the text (a line need not name a note). */
+const PIANO_FINGER_PAIR = /\bfingers?\s+[1-5]\s*(?:and|or|,|&|-|–)\s*[1-5]\b/i;
+/** A run of four or more finger numbers, such as 1-2-3-4 (a single "finger 1" is not a run). */
+const PIANO_FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b/;
+
 export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 'defer' | null {
   const text = step.text;
   const tuning = getTuning(ws.instrument, ws.tuning);
@@ -285,7 +292,7 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       says: 'takes the wrong fingers back, gives the right finger for any note it lists, and says the app has no verified fingering for the rest (a second octave, a higher position, a shift): the learner should ask a teacher or use a scale book',
     };
   }
-  if (ws.instrument !== 'guitar' && !step.gaveFingers && notedFingers(text) >= 3) {
+  if (ws.instrument !== 'guitar' && !step.gaveFingers && (notedFingers(text) >= 3 || (ws.instrument === 'piano' && !step.noFingering && !step.called.includes('lookup_scale') && (PIANO_FINGER_PAIR.test(text) || PIANO_FINGER_RUN.test(text))))) {
     const hint = ws.instrument === 'piano' ? 'lookup_chord returns the keys and fingers of a piano chord' : 'lookup_chord, fretboard_notes or show_on_fretboard return the fingers';
     return {
       mode: 'stop',
@@ -329,6 +336,24 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       needsTool: true,
       append: 'If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If what the tools returned agrees with what you wrote, add nothing at all: no "Correction", no restating the notes, no extra octaves. Never say that your answer is accurate, correct or checked.',
     };
+  }
+  // An answer whose last line promises a lookup ("I'll look up the notes") has not taught anything yet.
+  const lastLine = (text.trim().split(/\n+/).pop() ?? '').split(/(?<=[.!?…])\s+/).pop() ?? '';
+  const promise = /^\s*(?:(?:now|next|okay|ok|first|so),?\s+)?(?:I['’]ll|I will|let me(?! know)|I['’]m going to|I am going to)\b/i.test(lastLine) && /\b(look up|check|find|search|pull up|get|show|open|play)\b/i.test(lastLine);
+  // A lead-in with a colon ends an answer only when it is the last thing written.
+  const leadIn = /:\s*$/.test(lastLine) && /\b(show|look|check|find|search|open|play|here)\b/i.test(lastLine);
+  if (promise || (final && leadIn)) {
+    return { mode: 'stop', problem: 'Your answer ends on a promise to look something up, so it teaches nothing yet.', says: 'gives the teaching from the tool output instead of saying it will look it up' };
+  }
+  // Bowed instruments: the app checks first position only. Talk of positions, shifts or fingers must say so and point to a teacher; judged on the whole answer.
+  if (BOWED.has(ws.instrument) && /\b(?:positions?|shifts?|shifting)\b/i.test(text) && !(/first position/i.test(text) && /\b(teacher|teach)\b/i.test(text))) {
+    if (!final) return 'defer';
+    return { mode: 'stop', problem: 'Your answer teaches positions, shifts or fingers on a bowed instrument, and the app checks first position only.', says: 'says the app checks first position only, and points to a teacher for higher positions and shifts' };
+  }
+  // A rights claim about a piece is a fact the app checks, not the coach: only a tool may say a work is protected or free.
+  const rights = /\b(?:is|it['’]?s|it is|are|stays?|remains?)\s+(?:still\s+)?(?:copyrighted|protected|under copyright|in the public domain|public domain)\b|\b(?:in|into|under)\s+(?:the\s+)?public[- ]domain\b|\bstill under copyright\b/i.exec(text);
+  if (rights && !step.sourcedRights) {
+    return { mode: 'stop', problem: `Your answer says "${rights[0]}", but no tool checked a piece's rights.`, says: "says only that the app's library does not have the piece, and gives no reason" };
   }
   if (final && step.fromMemory && !/\b(memory|unchecked|unverified|not checked|haven't checked|have not checked)\b/i.test(text)) {
     return { mode: 'add', problem: 'The card was written from memory, not from a checked source, and your answer does not say so.', says: 'says the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording', append: 'Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.' };
@@ -415,7 +440,8 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
     // The step has ended (or is about to call a tool): what is left goes out, or is judged now.
     const settle = (c: TransformStreamDefaultController, endOfStep: boolean) => {
       if (!stopped && pending) {
-        const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : null;
+        // A step's last words are checked as a whole answer when nothing follows them; before a tool call they are checked as they stand.
+        const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : gate.check(shown + pending, false);
         if (r && r !== 'defer') {
           if (r.mode === 'add') { send(c, pending); pending = ''; gate.onIssue(r, ''); }
           else stop(r, pending);
