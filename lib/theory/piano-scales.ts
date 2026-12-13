@@ -19,6 +19,20 @@ const MAJOR: Record<number, { rh: number[]; lh: number[] }> = {
   11: { rh: [1, 2, 3, 1, 2, 3, 4, 5], lh: [4, 3, 2, 1, 4, 3, 2, 1] }, // B
 };
 
+/**
+ * The white-key natural minors whose method-book fingering is the same as the same-named major's
+ * (A, E, D, G, C and F minor). The others (B, and every black-key minor) differ, so none is stored.
+ */
+const MINOR_LIKE_MAJOR = new Set([0, 2, 4, 5, 7, 9]);
+
+/** One octave of a natural minor scale, for the keys where it is stored; null for any other. */
+export function pianoMinorFingering(tonicPc: number, labels: string[]): { rightHand: string; leftHand: string; rule: string } | null {
+  const pcs = ((tonicPc % 12) + 12) % 12;
+  if (!MINOR_LIKE_MAJOR.has(pcs)) return null;
+  const f = pianoMajorFingering(pcs, labels);
+  return f && { ...f, rule: `This is the natural minor scale; its fingers are the same as the major scale of the same name. ${f.rule}` };
+}
+
 /** One octave of a major scale with its fingers for each hand, or null when this is not a major scale. */
 export function pianoMajorFingering(tonicPc: number, labels: string[]): { rightHand: string; leftHand: string; rule: string } | null {
   const f = MAJOR[((tonicPc % 12) + 12) % 12];

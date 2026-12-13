@@ -87,3 +87,17 @@ describe('sung lines', () => {
     expect(piece.chordLines).toBe(4);
   });
 });
+
+describe('a header line that names the strings is not a chord line', () => {
+  it('leaves "Tuning: G C E A" out of the chords, sections and key', () => {
+    const s = readChordSheet('Tuning: G C E A\nCapo: 0\nKey: Am\n\n[Intro]\nAm G C\n\n[Verse 1]\nAm G C F\nWords go here');
+    expect(s.tuning).toBe('G C E A');
+    expect(s.sections.map((x) => x.name)).toEqual(['Intro', 'Verse 1']);
+    expect(s.chords).toEqual(['Am', 'G', 'C', 'F']);
+    // A guitar sheet's standard-tuning line is the same trap.
+    expect(readChordSheet('Tuning: E A D G B E\n[Chorus]\nG D Em C').chords).toEqual(['G', 'D', 'Em', 'C']);
+  });
+  it('still reads a chord line that merely starts with a chord named like a header word', () => {
+    expect(readChordSheet('[Intro]\nC G Am F').chords).toEqual(['C', 'G', 'Am', 'F']);
+  });
+});

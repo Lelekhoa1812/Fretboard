@@ -251,7 +251,9 @@ describe('piano scale fingering comes from the app', () => {
       expect(r.rightHand.match(/ 1(?=,|$)/g)?.length).toBeGreaterThanOrEqual(2);
       expect(r.leftHand.split(', ')).toHaveLength(8);
     }
-    expect(typeof (await look('G', 'minor')).pianoFingering).toBe('string');
+    // A minor key with no stored fingering says so; the white-key natural minors that match their major now have one.
+    expect(typeof (await look('B', 'minor')).pianoFingering).toBe('string');
+    expect(typeof (await look('G', 'minor')).pianoFingering).toBe('object');
   });
 });
 
@@ -463,7 +465,7 @@ describe('what a non-guitar teacher is given to say', () => {
     const q = GROOVE_BY_ID.get('quarters')!;
     expect(groovePlayed(q, 'bass4')).toEqual({ name: 'Quarter notes', how: expect.stringMatching(/^One note on every beat/) });
     expect(groovePlayed(q, 'guitar').name).toBe('Quarter-note downstrums');
-    const fold = groovePlayed(GROOVE_BY_ID.get('folk-strum')!, 'cello');
+    const fold = groovePlayed(GROOVE_BY_ID.get('blues-shuffle')!, 'cello');
     expect(fold.note).toMatch(/never say strum/);
     expect(describePattern('D-D-D-D-', '4/4', 2, true)).toBe('1 note, 2 note, 3 note, 4 note');
     expect(describePattern('D-D-D-D-', '4/4', 2)).toMatch(/1 down/);
@@ -475,5 +477,23 @@ describe('what a non-guitar teacher is given to say', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = await (t as any).create_quiz.execute({ topic: 'neck_notes', count: 3, level: 'easy', root: 'F#' }, { toolCallId: 'q', messages: [] });
     expect(r.applied).toBe(true);
+  });
+});
+
+describe('a groove is described in the words of the instrument that plays it', () => {
+  it('never tells a bass, piano or bowed player to strum, pick or stroke', async () => {
+    const { GROOVES, groovePlayed } = await import('../lib/theory/rhythm');
+    for (const instrument of ['bass4', 'bass5', 'piano', 'violin', 'viola', 'cello']) {
+      for (const g of GROOVES) {
+        const p = groovePlayed(g, instrument);
+        expect(`${p.name}. ${p.how}`, `${g.id} on ${instrument}`).not.toMatch(/\bstrum|\bstroke|\bdownstroke|\bupstroke|palm-mut|\bthumb\b|\bfingers pluck|\bstring[s]?\b/i);
+      }
+    }
+  });
+  it('keeps the guitar wording for a guitar and a ukulele', async () => {
+    const { GROOVE_BY_ID, groovePlayed } = await import('../lib/theory/rhythm');
+    const g = GROOVE_BY_ID.get('funk-sixteenths')!;
+    expect(groovePlayed(g, 'guitar').how).toMatch(/ghost strums/);
+    expect(groovePlayed(g, 'ukulele').how).toMatch(/ghost strums/);
   });
 });

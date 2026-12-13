@@ -2,7 +2,7 @@ import { convertToModelMessages, experimental_createSteering, isStepCount, prune
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
-import { cutGuard, leakGuard, markupGuard, reviewAnswer } from './guards';
+import { cutGuard, givesFingers, leakGuard, markupGuard, reviewAnswer } from './guards';
 import { buildTools } from './tools';
 
 export const MAX_STEPS = 6;
@@ -39,6 +39,7 @@ export async function runCoach(opts: CoachRunOptions) {
   let reviewed = false;
   let fromMemory = false;
   let noFingering = false;
+  let gaveFingers = false;
   const instructions = buildInstructions();
   const result = streamText({
     model,
@@ -64,6 +65,7 @@ export async function runCoach(opts: CoachRunOptions) {
       called.push(...step.toolCalls.map((c) => c.toolName));
       said += step.text;
       // A card the app could not check against a source: the answer has to say so.
+      if (step.toolResults?.some((r) => givesFingers(r.toolName, r.output))) gaveFingers = true;
       if (step.toolResults?.some((r) => r.toolName === 'lookup_scale' && typeof (r.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'string')) noFingering = true;
       if (step.toolResults?.some((r) => (r.toolName === 'show_tab' || r.toolName === 'show_song') && (r.output as { fromMemory?: unknown } | undefined)?.fromMemory === true)) fromMemory = true;
       // Chips came with cards but no words: ask for the answer itself, without more chips.
@@ -72,7 +74,7 @@ export async function runCoach(opts: CoachRunOptions) {
         return;
       }
       if (reviewed || step.toolCalls.length) return;
-      const note = reviewAnswer({ text: said, called, fromMemory, noFingering }, workspace);
+      const note = reviewAnswer({ text: said, called, fromMemory, noFingering, gaveFingers }, workspace);
       if (!note) return;
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });

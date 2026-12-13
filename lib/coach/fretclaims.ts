@@ -1,4 +1,4 @@
-import type { Tuning } from '../theory/instruments';
+import { INSTRUMENT_BY_ID, type Tuning } from '../theory/instruments';
 import { mod12, noteFromPc, noteLabel, parseNote, pc } from '../theory/notes';
 
 /**
@@ -153,14 +153,77 @@ export function findOpenStringClaims(text: string, tuning: Tuning): OpenStringCl
     if (!/\b(open strings?|tuned|tuning|tune[sd]?\s+to|strings? (?:are|is))\b/i.test(sentence)) continue;
     const tokens = [...sentence.matchAll(TOKEN)];
     if (tokens.length < 3) continue;
+    const wrong: OpenStringClaim[] = [];
+    let exact = 0;
     for (const t of tokens) {
       const note = parseNote(`${t[1]}${t[2]}`);
       if (!note) continue;
       const midi = 12 * (Number(t[3]) + 1) + pc(note);
-      if (open.has(midi) || !openPcs.has(pc(note))) continue;
+      if (open.has(midi)) { exact++; continue; }
+      if (!openPcs.has(pc(note))) continue;
       const real = tuning.strings.filter((m) => mod12(m) === pc(note));
-      out.push({ claimed: t[0], expected: real.map(nameOf).join(' or ') });
+      wrong.push({ claimed: t[0], expected: real.map(nameOf).join(' or ') });
     }
+    // A list of open strings is mostly open strings. "The open string is A3, then B3, C4, D♭4, D4" lists the
+    // fingered notes after it: C4 and D4 share a name with open strings but nobody called them open.
+    if (exact >= 2 && exact + wrong.length >= tokens.length * 0.75) out.push(...wrong);
+  }
+  return out;
+}
+
+/** A bowed answer's "A2 (G string, finger 1)": the note, the finger the answer gives it, and what first position really says. */
+export interface BowedFingerClaim {
+  claimed: string;
+  finger: number;
+  /** What first position gives for that note: "finger 1 on the G string", or why there is nothing. */
+  actual: string;
+}
+
+/** Which fingers stop each pitch in first position: the open strings, then each tape and the shifted fingers (low 1, low 2, high 3; a cello's stretched-back 1). */
+function bowedFingerTable(instrument: string, tuning: Tuning): Map<number, Array<{ finger: number | 'open'; string: number }>> | null {
+  const inst = INSTRUMENT_BY_ID.get(instrument as Parameters<typeof INSTRUMENT_BY_ID.get>[0]);
+  if (inst?.family !== 'bowed' || !inst.tapes) return null;
+  const extra: Record<number, number> = instrument === 'cello' ? { 1: 1 } : { 1: 1, 3: 2, 6: 3 };
+  const top = Math.max(...inst.tapes.map((t) => t.fret));
+  const table = new Map<number, Array<{ finger: number | 'open'; string: number }>>();
+  tuning.strings.forEach((open, string) => {
+    for (let fret = 0; fret <= top; fret++) {
+      const finger = fret === 0 ? 'open' : (inst.tapes!.find((t) => t.fret === fret)?.finger ?? extra[fret]);
+      if (finger === undefined) continue;
+      table.set(open + fret, [...(table.get(open + fret) ?? []), { finger, string }]);
+    }
+  });
+  return table;
+}
+
+const BOWED_NOTE = String.raw`([A-G])([#♯b♭]?)(-?\d)(?![\w#♯♭])`;
+/** "A2 (finger 1)", "A2 (G string, finger 1)", "A2: finger 1". A finger after a comma is the next note's, so a comma is not a link. */
+const NOTE_THEN_FINGER = new RegExp(String.raw`\b${BOWED_NOTE}\s*[(:–-]\s*(?:[A-G][#♯b♭]?\s+string,?\s*)?(?:the\s+)?(?:(?:low|high)\s+)?fingers?\s*([0-4])\b`, 'g');
+/** "finger 1 on A2", "finger 3 for the note B2". */
+const FINGER_THEN_NOTE = new RegExp(String.raw`\b(?:(?:low|high)\s+)?fingers?\s*([0-4])\s+(?:on|for|plays?)\s+(?:the\s+)?(?:note\s+)?${BOWED_NOTE}`, 'g');
+
+/**
+ * Notes an answer gives a finger ("C2 (finger 1)", "A2: finger 1"), checked against first position, the only
+ * place the app knows. A note the instrument cannot play there, or played with another finger, is a mismatch.
+ */
+export function findBowedFingerClaims(text: string, instrument: string, tuning: Tuning): BowedFingerClaim[] {
+  const table = bowedFingerTable(instrument, tuning);
+  if (!table) return [];
+  const name = (m: number) => `${MIDI_NAMES_SHARP[mod12(m)]}${Math.floor(m / 12) - 1}`;
+  const out: BowedFingerClaim[] = [];
+  const claims: Array<{ letter: string; acc: string; oct: string; finger: number; at: number }> = [
+    ...[...text.matchAll(NOTE_THEN_FINGER)].map((m) => ({ letter: m[1]!, acc: m[2]!, oct: m[3]!, finger: Number(m[4]), at: m.index! })),
+    ...[...text.matchAll(FINGER_THEN_NOTE)].map((m) => ({ letter: m[2]!, acc: m[3]!, oct: m[4]!, finger: Number(m[1]), at: m.index! })),
+  ].sort((a, b) => a.at - b.at);
+  for (const m of claims) {
+    const note = parseNote(`${m.letter}${m.acc}`);
+    if (!note) continue;
+    const midi = 12 * (Number(m.oct) + 1) + pc(note);
+    const finger = m.finger;
+    const at = table.get(midi);
+    if (at?.some((x) => x.finger === finger)) continue;
+    const strings = (list: typeof at) => (list ?? []).map((x) => `${x.finger === 'open' ? 'open' : `finger ${x.finger}`} on the ${name(tuning.strings[x.string]!).replace(/\d+$/, '')} string`).join(' or ');
+    out.push({ claimed: `${m.letter}${m.acc}${m.oct} with finger ${finger}`, finger, actual: at?.length ? strings(at) : `${name(midi)} is not played in first position on this ${instrument}` });
   }
   return out;
 }

@@ -112,6 +112,12 @@ describe('a title that belongs to more than one artist', () => {
       const tools = buildTools(ws) as any;
       const guessed = await tools.find_song.execute({ title: 'Song', artist: 'Singer A' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song' }] });
       expect(guessed.needsChoice).toBe(true);
+      // A song the coach chose itself (the user asked for songs in general) is not put to the user.
+      const chosen = await tools.find_song.execute({ title: 'Song', artist: 'Singer A', suggested: true }, { toolCallId: 't', messages: [{ role: 'user', content: 'Name three easy songs' }] });
+      expect(chosen.needsChoice).toBeUndefined();
+      // Even with no artist given: the coach picked the song, so there is nothing to ask.
+      const bare = await tools.find_song.execute({ title: 'Song', suggested: true }, { toolCallId: 't', messages: [{ role: 'user', content: 'Name three easy songs' }] });
+      expect(bare.needsChoice).toBeUndefined();
       const typed = await tools.find_song.execute({ title: 'Song', artist: 'Singer A' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song by singer a' }] });
       expect(typed.needsChoice).toBeUndefined();
       const picked = await tools.find_song.execute({ title: 'Song', artist: 'Singer A' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song' }, { role: 'tool', content: [{ type: 'tool-result', toolName: 'ask_user', toolCallId: 'q', output: { type: 'json', value: { answers: [{ header: 'Song', question: 'Which?', picked: ['Song by Singer A'] }] } } }] }] });

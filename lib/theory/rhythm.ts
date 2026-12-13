@@ -160,6 +160,19 @@ const AS_NOTES: Record<string, { name: string; how: string }> = {
   eighths: { name: 'Straight eighths', how: 'A note on each number and on each "&": count "1 & 2 & 3 & 4 &" and keep them even.' },
   'rock-downs': { name: 'Driving eighths', how: 'An even note on every eighth. Keep the notes short and punchy, and lean on beats 2 and 4 to lock with the snare.' },
   waltz: { name: 'Waltz', how: 'Three beats in a bar: the root on 1, then a note on 2 and on 3. Count "1 2 3".' },
+  'folk-strum': { name: 'Folk rhythm (D-DU-UDU)', how: 'Eight even slots a bar, counted "1 & 2 & 3 & 4 &": a note on 1, 2, the "&" of 2, the "&" of 3, 4 and the "&" of 4, and a rest on the "&" of 1 and on beat 3. Keep the gaps even.' },
+  'ballad-arpeggio': { name: 'Ballad arpeggio', how: 'Eight even notes a bar: the root on 1, the chord\'s other notes one at a time on the next three eighths, then a lower bass note on 3 (often the fifth) and the same run of notes again. Let every note ring.' },
+  'boom-chick': { name: 'Boom-chick', how: 'Root on 1, a short chord note on 2, the fifth (or another bass note) on 3, a short chord note on 4. The low notes walk; the others stay short and bright.' },
+  'reggae-skank': { name: 'Reggae offbeats', how: 'Short, dry notes on beats 2 and 4 only; stop each one dead straight after it sounds.' },
+  'ska-upbeats': { name: 'Ska offbeats', how: 'Every "&" gets a short note and every number is silent. Count "1 & 2 & 3 & 4 &" and play only on the "&"s.' },
+  'six-eight-strum': { name: '6/8 pulse', how: 'Two big beats in a bar, each split into three. Count "1 2 3 4 5 6" with weight on 1 and 4, and play on 1, 3, 4 and 6.' },
+  'six-eight-arpeggio': { name: '6/8 arpeggio', how: 'A low note on 1 and 4, the chord\'s other notes on the rest, for a rocking ballad feel.' },
+  gallop: { name: 'Gallop', how: 'An eighth note then two sixteenths: "da-da-da", repeating through the bar. Keep every note short and even, and build speed slowly.' },
+  'funk-sixteenths': { name: 'Funk sixteenths', how: 'The line moves on every sixteenth without stopping. Play the root on the beat, light ghost notes in between and a short, muted note on 2 and 4 with the snare. Keep every note short.' },
+  travis: { name: 'Alternating-bass pattern', how: 'The low note alternates between the root and a nearby chord note on every beat, with a higher note between each. Get the low notes steady on their own first.' },
+  'freddie-green': { name: 'Swing four-to-the-bar', how: 'Short, even notes on every beat, light on 1 and 3 and a touch heavier on 2 and 4.' },
+  charleston: { name: 'Charleston rhythm', how: 'Two short notes: one on beat 1 and one on the "&" of 2, then space. Keep them short and crisp.' },
+  bossa: { name: 'Bossa nova (simplified)', how: 'A steady root on 1 and the fifth on 3, with a syncopated rhythm of shorter notes around them. Learn the steady notes alone first, then add the rest slowly.' },
 };
 
 /** The groove's name and how-to in words that fit the instrument: no strums for a bass, a bow or a keyboard. */

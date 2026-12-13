@@ -81,6 +81,8 @@ export function readChordSheet(input: unknown): ChordSheet {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/ /g, ' ').trimEnd();
     if (!line.trim()) continue;
+    // "Tuning: G C E A" is a label and four letters, which look like chords: it names the strings, not the song.
+    if (/^\s*(?:tuning|tuned|capo|key|tempo|bpm)\b\s*[:=-]/i.test(line)) continue;
     const sec = SECTION.exec(line);
     if (sec && line.trim().length < 60) {
       const name = (sec[1][0].toUpperCase() + sec[1].slice(1).toLowerCase() + (sec[2] ?? '')).replace(/\s+/g, ' ').trim();

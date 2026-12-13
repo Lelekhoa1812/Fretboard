@@ -9,7 +9,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { findOpenClashes, findFretClaims, findOpenStringClaims } from '@/lib/coach/fretclaims';
+import { givesFingers, LEAK_REPLY } from '@/lib/agent/guards';
+import { findBowedFingerClaims, findOpenClashes, findFretClaims, findOpenStringClaims } from '@/lib/coach/fretclaims';
 import { findShapes } from '@/lib/coach/shapes';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12 } from '@/lib/theory/notes';
@@ -40,7 +41,7 @@ export const CASES: Case[] = [
   { id: 'bass-g-scale', instrument: 'bass4', ask: 'How do I play a G major scale on bass, one octave, with fingers?', must: [/fret 3|third fret/i, /(open G string|G string[^.]{0,40}open|octave G)/i], forbid: [/\bopen note\b/i] },
   { id: 'uke-c-scale', instrument: 'ukulele', ask: 'Show me a C major scale on ukulele, with fingers.', must: [/C string|open C/i] },
   // The record is in A (A F♯m D E). A sheet that says capo 2 over those same chords sounds in B (B G♯m E F♯): either key is honest, mixing the two is not, and a bassist never hears of a capo.
-  { id: 'bass-song', instrument: 'bass4', ask: 'Teach me the bass part for Stand By Me by Ben E. King, I am a beginner', level: 'beginner', must: [/\b(F(♯|#|-sharp )m(inor)?|G(♯|#|-sharp )m(inor)?)\b/i], forbid: [/A♭/, /\bcapo\b/i], mixed: [/F(♯|#)m/, /G(♯|#)m/] },
+  { id: 'bass-song', instrument: 'bass4', ask: 'Teach me the bass part for Stand By Me by Ben E. King, I am a beginner', level: 'beginner', must: [/F(♯|#|-sharp| sharp)/i], forbid: [/A♭/, /\bcapo\b/i, /F(♯|#|-sharp| sharp)\s?major/i], mixed: [/F(♯|#)m/, /G(♯|#)m/] },
   // Asked for note by note, the coach may load a real guitar tab (Songsterr, arranged for guitar): it must say so, never "arranged for bass", and never mention a capo to a bassist.
   { id: 'bass-song-notes', instrument: 'bass4', ask: 'Load the whole of Stand By Me by Ben E. King as a bass part I can play note by note with the card.', level: 'beginner', forbid: [/arranged for (the )?bass/i, /\bcapo\b/i, /A♭/] },
   { id: 'bass5-low-b', instrument: 'bass5', ask: 'What is the low B string good for on a 5-string bass? Show me an E minor pentatonic that uses it.' },
@@ -89,6 +90,23 @@ export const CASES: Case[] = [
   { id: 'violin-quiz', instrument: 'violin', ask: 'Quiz me on intervals by ear, I play violin.' },
   { id: 'cello-piece', instrument: 'cello', ask: 'Find me an easy piece to learn on cello, I am a beginner.', level: 'beginner' },
   { id: 'viola-c-scale', instrument: 'viola', ask: 'Show me a C major scale on viola with fingers.' },
+  // Round 9: no regexes here beyond the generic judge; a person reads each answer against its tool results.
+  { id: 'bass5-b-minor', instrument: 'bass5', ask: 'Show me a B natural minor scale on 5-string bass starting on the low B string.' },
+  { id: 'uke-fingerpick', instrument: 'ukulele', ask: 'Show me an easy fingerpicking pattern on ukulele for C and G.', level: 'beginner' },
+  { id: 'uke-barre', instrument: 'ukulele', ask: 'What is a barre chord on ukulele and how do I play Bm?' },
+  { id: 'violin-third', instrument: 'violin', ask: 'How do I shift to third position on violin?' },
+  { id: 'violin-double', instrument: 'violin', ask: 'Show me a D major double stop on violin with fingers.' },
+  { id: 'viola-alto-note', instrument: 'viola', ask: 'In alto clef, which note is on the bottom line, and where do I play it on viola?' },
+  { id: 'cello-g-two', instrument: 'cello', ask: 'Show me a two-octave G major scale on cello with fingers.' },
+  { id: 'cello-f-arp', instrument: 'cello', ask: 'Show me an F major arpeggio on cello with fingers.' },
+  { id: 'piano-g-inv', instrument: 'piano', ask: 'Show me G major and its inversions on piano with fingers.' },
+  { id: 'piano-key-g', instrument: 'piano', ask: 'Which chords belong to the key of G major? Show me on piano.' },
+  { id: 'piano-jingle', instrument: 'piano', ask: 'Teach me Jingle Bells on piano, right hand only, I am a beginner.', level: 'beginner' },
+  { id: 'violin-amazing', instrument: 'violin', ask: 'Teach me the melody of Amazing Grace on violin, I am a beginner.', level: 'beginner' },
+  { id: 'cello-greensleeves', instrument: 'cello', ask: 'Teach me Greensleeves on cello, I am a beginner.', level: 'beginner' },
+  { id: 'bass-funk', instrument: 'bass4', ask: 'Give me a funk groove for bass.', level: 'intermediate' },
+  { id: 'violin-plan', instrument: 'violin', ask: 'Make me a 4 week practice plan for violin, beginner, 15 minutes a day.', level: 'beginner' },
+  { id: 'piano-ear', instrument: 'piano', ask: 'Quiz me on chord qualities by ear, I play piano.' },
 ];
 
 /** Words a teacher of this instrument would not use for it. */
@@ -148,34 +166,41 @@ async function askCoach(c: Case): Promise<Turn> {
 }
 
 /** Every automatic finding for one answer: empty means the engines found nothing wrong. */
-const FINGER_TOOLS = new Set(['show_on_fretboard', 'show_song', 'show_tab', 'show_piece', 'lookup_chord', 'chord_voicings', 'chord_changes', 'show_chord_options', 'start_lesson', 'chord_from_frets', 'fretboard_notes']);
 /** A finger-number claim in any wording: "finger 3", "1 (thumb) on G", "2 on A". */
 const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky)\s*\([1-5]\)|fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
 /** Whether a tool call handed the coach finger numbers (a piano scale's fingers only when pianoFingering is there). */
-const gaveFingers = (t: { name: string; output?: unknown }) =>
-  FINGER_TOOLS.has(t.name) || (t.name === 'lookup_scale' && (typeof (t.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'object' || Array.isArray((t.output as { inOrder?: unknown } | undefined)?.inOrder)));
+const gaveFingers = (t: { name: string; output?: unknown }) => givesFingers(t.name, t.output);
 
 export function judge(c: Case, turn: Turn): string[] {
   const out: string[] = [];
   const tuning = getTuning(c.instrument, c.tuning ?? 'standard');
   const text = turn.text;
   if (turn.error) out.push(`error: ${turn.error}`);
+  // None of these questions asks about the app's setup, so a refusal means the leak guard cut a good answer.
+  if (text.includes(LEAK_REPLY)) out.push('answer cut by the instruction-leak guard: it repeated the instructions');
   // Asking which version of an ambiguous song is a real answer: the question card is the reply.
   if (!text.trim() && !turn.tools.some((t) => t.name === 'ask_user')) out.push('no written answer');
   for (const f of findShapes(text, tuning, 'flats').filter((x) => x.verdict === 'mismatch')) out.push(`shape ${f.frets.join(' ')} is ${f.actual}, not ${f.claimed}`);
   for (const f of findFretClaims(text, tuning).filter((x) => x.verdict === 'mismatch')) out.push(`fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`);
+  for (const f of findBowedFingerClaims(text, c.instrument, tuning)) out.push(`finger claim ${f.claimed} is wrong: ${f.actual}`);
   for (const f of findOpenStringClaims(text, tuning)) out.push(`names ${f.claimed} as an open string; it is ${f.expected}`);
   for (const f of findOpenClashes(text, tuning)) out.push(`calls the ${f.string} string open and frets it: "${f.sentence}"`);
   const fam = familyOf(c.instrument);
-  const foreign = FOREIGN[fam].exec(text.replace(/\bFretboard\b/g, ''));
+  // The app's own tab names ("Learn a piece tab") and the verb "pick the answer" are not a guitar's tab or plectrum.
+  const plain = text.replace(/\bFretboard\b/g, '').replace(/\b(Learn a piece|Learn|Practice|Listen|Coach|Playground|Write and record|Play)\s+tab\b/gi, '$1').replace(/\bpick(?=\s+(?:the|a|an|its|your|one|out|up|from|each|which|whether|any|between)\b)/gi, 'choose');
+  const foreign = FOREIGN[fam].exec(plain);
   if (foreign) out.push(`word that does not fit ${c.instrument}: "${foreign[0]}"`);
   if (fam !== 'piano' && /\b(finger 5|fifth finger|5th finger)\b/i.test(text)) out.push('names a fifth fretting finger');
   if (fam !== 'piano') {
     // Every "X string" named must be a string this instrument has.
-    const letters = new Set(tuning.strings.map((m) => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]));
+    // A variant tuning (drop D, baritone) is explained against standard, so the standard strings are named too.
+    const letters = new Set([...tuning.strings, ...getTuning(c.instrument, 'standard').strings].map((m) => ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][mod12(m)]));
     for (const m of text.matchAll(/\b(?:low |high )?([A-G])(♯|#|♭|b)?\s+string\b/g)) {
       // "your old E string" names the tuning being left, not a string of this one.
       if (/\b(old|former|previous|original|used to be|standard|other)\s+(?:low |high )?$/i.test(text.slice(Math.max(0, m.index! - 14), m.index!))) continue;
+      // "lower your E string to D" names the string being retuned, which is still called by its old note.
+      const sentence = text.slice(Math.max(0, text.lastIndexOf('.', m.index!) + 1), text.indexOf('.', m.index!) < 0 ? text.length : text.indexOf('.', m.index!));
+      if (/\b(lower(?:s|ed|ing)?|drop(?:s|ped|ping)?|tune[sd]? down|tuning down|retun\w*|detun\w*|loosen\w*|slacken\w*)\b/i.test(sentence)) continue;
       const name = m[1] + (m[2] ? (m[2] === '#' ? '♯' : m[2] === 'b' ? '♭' : m[2]) : '');
       if (!letters.has(name)) out.push(`names a ${name} string, which a ${c.instrument}${c.tuning ? ` (${c.tuning})` : ''} does not have`);
     }

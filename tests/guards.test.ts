@@ -52,6 +52,12 @@ describe('leak guard', () => {
     expect(text.length).toBeLessThan(220);
   });
 
+  it('lets an answer through that repeats a short stretch of a rule, as a coach explaining it would', async () => {
+    const run = secret.split(/\s+/).slice(300, 312).join(' ');
+    const t = `Here is the idea in a line: ${run}. Try it slowly.`;
+    expect(await pipe([t])).toBe(t);
+  });
+
   it('lets an ordinary answer through, even one that shares a phrase with the instructions', async () => {
     const t = 'Play the G chord, then the C. Play it and the app will listen, and the shape now on your fretboard shows where each finger goes.';
     expect(await pipe([t])).toBe(t);

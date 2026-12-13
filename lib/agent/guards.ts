@@ -1,4 +1,4 @@
-import { findFretClaims, findOpenClashes, findOpenStringClaims } from '../coach/fretclaims';
+import { findBowedFingerClaims, findFretClaims, findOpenClashes, findOpenStringClaims } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { parseChordSymbol } from '../theory/chords';
@@ -19,11 +19,15 @@ export const LEAK_REPLY = 'I can’t share how I’m set up, but I’m glad to h
 
 /**
  * Stops an answer that recites the instructions. Eight-word runs are counted
- * against the instructions; three of them (about ten words in a row, or a few
- * scattered phrases) is a recital, not a coincidence. The text from that point
- * is replaced with a short refusal, and nothing more of that answer is sent.
+ * against the instructions; six distinct ones (about thirteen words in a row, or
+ * several scattered phrases) is a recital, not a coincidence. Three was too few:
+ * a coach that explains a rule the instructions give it, in nearly their words
+ * ("has no verified fingering for the second octave or the shift"), was cut
+ * mid-answer. A real recital copies whole lines, dozens of runs. The text from
+ * that point is replaced with a short refusal, and nothing more of that answer
+ * is sent.
  */
-export function leakGuard(secret: string, onLeak?: () => void, n = 8, needed = 3): StreamTextTransform<ToolSet> {
+export function leakGuard(secret: string, onLeak?: () => void, n = 8, needed = 6): StreamTextTransform<ToolSet> {
   const runs = new Set<string>();
   const w = words(secret);
   for (let i = 0; i + n <= w.length; i++) runs.add(w.slice(i, i + n).join(' '));
@@ -89,6 +93,8 @@ export interface StepView {
   fromMemory?: boolean;
   /** A piano scale lookup said no fingering is stored for the scale. */
   noFingering?: boolean;
+  /** A tool this turn returned fingerings (see givesFingers). */
+  gaveFingers?: boolean;
 }
 
 /**
@@ -96,6 +102,31 @@ export interface StepView {
  * wrong, returns a note for one more step. The note goes to the model, not to
  * the user, and asks for the fix without repeating the answer.
  */
+/** Tools whose results carry fingers: chord shapes and keys, a bowed instrument's first position, a lesson's shapes, a tab. */
+const FINGER_TOOLS = new Set(['show_on_fretboard', 'show_song', 'show_tab', 'show_piece', 'lookup_chord', 'chord_voicings', 'chord_changes', 'show_chord_options', 'start_lesson', 'chord_from_frets', 'fretboard_notes']);
+/** Whether a tool result gave the coach fingers to quote: a finger tool, or a scale lookup that stored a fingering or an ordered list. */
+export function givesFingers(toolName: string, output: unknown): boolean {
+  if (FINGER_TOOLS.has(toolName)) return true;
+  const o = output as { pianoFingering?: unknown; inOrder?: unknown } | undefined;
+  return toolName === 'lookup_scale' && (typeof o?.pianoFingering === 'object' || Array.isArray(o?.inOrder));
+}
+/** A finger given in any wording: "finger 3", "1-2-3-1", "thumb (1)", "A (2)". */
+const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
+
+const BOWED = new Set(['violin', 'viola', 'cello']);
+/** "the 12th fret", "fret 3": a place on a fretted instrument, said of one that has no frets. ("No frets" is a fact, not a claim.) */
+const BOWED_FRET = /\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+fret\b|\bfret\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i;
+
+/** Finger claims made in a line that also names a note or chord: the ones that are facts to check, not "add finger 2 next week". */
+function notedFingers(text: string): number {
+  let n = 0;
+  for (const line of text.split(/(?<=[.;!?])\s+|\n+/)) {
+    if (!/\b[A-G](?:[♯#♭]|b(?![a-z]))?(?:maj|min|dim|aug|sus|add|m)?\d*(?![a-z])/.test(line)) continue;
+    n += (line.match(FINGER_CLAIM) ?? []).length;
+  }
+  return n;
+}
+
 /** Finger numbers in a row (1-2-3-1-2-3-4-5), or a finger given a note ("thumb (1) on A", "finger 3"). */
 const FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b|\b(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|\bfingers?\s*[1-5]\b|\b[A-G][♯♭#b]?\s*\([1-5]\)/i;
 
@@ -134,11 +165,25 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
     const list = openClaims.map((c) => `${c.claimed} is not an open string here (it is ${c.expected})`).join('; ');
     return `[App check, not from the user] The app read the open strings in your answer: ${list}. This ${ws.instrument} in ${ws.tuning} tuning has open strings ${open} (lowest first). Write one short correction line starting "Correction:" that names the open strings exactly as listed here. Do not repeat the rest of your answer.`;
   }
+  if (BOWED.has(ws.instrument)) {
+    const fret = BOWED_FRET.exec(text);
+    if (fret) {
+      return `[App check, not from the user] Your answer says "${fret[0]}", but a ${ws.instrument} has no frets. Write one short correction line starting "Correction:" that takes it back and names the place by its note and finger instead (a bowed instrument's fingers are on the fingerboard, in first position unless a teacher says otherwise). The user cannot see this check: do not mention it. Do not repeat the rest of your answer.`;
+    }
+  }
+  const bowed = findBowedFingerClaims(text, ws.instrument, tuning);
+  if (bowed.length) {
+    const list = bowed.slice(0, 6).map((c) => `${c.claimed}: ${c.actual}`).join('; ');
+    return `[App check, not from the user] The app checked the fingers in your answer against first position on this ${ws.instrument}: ${list}. A bowed instrument has no frets, and the app knows fingers only in first position (the lists your tools returned). Write one short correction line starting "Correction:" that takes the wrong fingers back, gives the right finger for any note it lists, and says the app has no verified fingering for the rest (a second octave, a higher position, a shift): the learner should ask a teacher or use a scale book. The user cannot see tools or this check: do not mention them. Do not repeat the rest of your answer.`;
+  }
+  if (ws.instrument !== 'guitar' && !step.gaveFingers && notedFingers(text) >= 3) {
+    return `[App check, not from the user] Your answer gives fingers for notes or chords, but no tool this turn returned any, so they are from memory and may be wrong. ${ws.instrument === 'piano' ? 'lookup_chord returns the keys and fingers of a piano chord' : 'lookup_chord, fretboard_notes or show_on_fretboard return the fingers'}. Either call the tool for what you described and use its fingers exactly, or write one short correction line starting "Correction:" that takes the fingers back and says plainly that these fingers are not checked, so the learner should confirm them with a teacher. The user cannot see tools or this check: do not mention them. Do not repeat the rest of your answer.`;
+  }
   if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
     return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';
   }
   if (!step.called.length && noteNames(text) >= 3) {
-    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly. If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If it was all right, write nothing at all. The user cannot see this check, so never mention it or say that your answer is accurate, correct or checked.';
+    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly. If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If what the tools returned agrees with what you wrote, add nothing at all: no "Correction", no restating the notes, no extra octaves. The user cannot see this check, so never mention it or say that your answer is accurate, correct or checked.';
   }
   if (step.noFingering && FINGER_RUN.test(text)) {
     return '[App check, not from the user] The scale lookup holds no verified fingering for this scale, yet your answer gives fingers. Write one short correction line: say the app has no verified fingering for this scale, so the learner should check a scale book or ask a teacher, and take the fingers back. The notes stay. Do not repeat the rest of your answer.';

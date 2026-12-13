@@ -107,3 +107,54 @@ describe('a piano lesson names the keys and fingers of its chords', () => {
     expect(violin.note).toMatch(/Do not give a chord fingering/);
   });
 });
+
+describe('fretboard_notes gives each open string its octave', () => {
+  it('names a drop D bass string D1 and a standard 4-string bass E1', async () => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const drop = await (buildTools(workspaceSchema.parse({ instrument: 'bass4', tuning: 'dropD' })) as any).fretboard_notes.execute({ string: 4, fromFret: 0, toFret: 5 }, { toolCallId: 'f', messages: [] });
+    expect(drop.strings[0]).toMatchObject({ open: 'D', pitch: 'D1' });
+    expect(drop.strings[0].frets).toMatch(/5:G/);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const std = await (buildTools(workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' })) as any).fretboard_notes.execute({ fromFret: 0, toFret: 0 }, { toolCallId: 'f', messages: [] });
+    expect(std.strings.map((x: { pitch: string }) => x.pitch)).toEqual(['G2', 'D2', 'A1', 'E1']);
+  });
+});
+
+describe('piano natural minor scales with a stored fingering', () => {
+  const lookup = async (root: string, scale: string, instrument = 'piano') => {
+    const { buildTools } = await import('../lib/agent/tools');
+    const { workspaceSchema } = await import('../lib/agent/context');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (buildTools(workspaceSchema.parse({ instrument, tuning: 'standard' })) as any).lookup_scale.execute({ root, scale }, { toolCallId: 's', messages: [] });
+  };
+  it('gives A, E, D, G, C and F minor the fingers of the major of the same name', async () => {
+    const a = await lookup('A', 'minor');
+    expect(a.pianoFingering.rightHand).toBe('going up: A 1, B 2, C 3, D 1, E 2, F 3, G 4, A 5');
+    expect(a.pianoFingering.leftHand).toBe('going up: A 5, B 4, C 3, D 2, E 1, F 3, G 2, A 1');
+    expect(a.pianoFingering.rule).toMatch(/natural minor/);
+    const f = await lookup('F', 'minor');
+    expect(f.pianoFingering.rightHand).toBe('going up: F 1, G 2, A♭ 3, B♭ 4, C 1, D♭ 2, E♭ 3, F 4');
+    for (const r of ['E', 'D', 'G', 'C']) expect((await lookup(r, 'minor')).pianoFingering.rightHand).toMatch(/^going up: /);
+  });
+  it('stores nothing for the other minors and still says so, and leaves other instruments alone', async () => {
+    for (const r of ['B', 'F#', 'C#', 'E♭']) expect((await lookup(r, 'minor')).pianoFingering).toMatch(/none stored/);
+    expect((await lookup('A', 'dorian')).pianoFingering).toMatch(/none stored/);
+    expect((await lookup('A', 'minor', 'guitar')).pianoFingering).toBeUndefined();
+  });
+});
+
+describe('open-string claims are made only about a list of open strings', () => {
+  it('flags a wrong octave in a list of open strings, but not fingered notes after an open one', async () => {
+    const { findOpenStringClaims } = await import('../lib/coach/fretclaims');
+    const { getTuning } = await import('../lib/theory/instruments');
+    const cello = getTuning('cello', 'standard');
+    expect(findOpenStringClaims('The open strings are C2, G2, D3 and A4.', cello).map((c) => c.claimed)).toEqual(['A4']);
+    expect(findOpenStringClaims('The open strings are C2, G2, D3 and A3.', cello)).toEqual([]);
+    // The cello A string: the open string, then fingered notes that share a name with other open strings.
+    expect(findOpenStringClaims('On the A string you play the open string A3, then B3, C4, D♭4 and D4.', cello)).toEqual([]);
+    const bari = getTuning('ukulele', 'baritone');
+    expect(findOpenStringClaims('A baritone ukulele is tuned to D3, G3, B3 and E3.', bari).map((c) => c.claimed)).toEqual(['E3']);
+  });
+});

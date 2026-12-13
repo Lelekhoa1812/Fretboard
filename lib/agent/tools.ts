@@ -2,7 +2,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
 import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
-import { pianoMajorFingering } from '../theory/piano-scales';
+import { pianoMajorFingering, pianoMinorFingering } from '../theory/piano-scales';
 import { parsePitch, READS, staffFacts } from '../theory/staff';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
 import { SCALE_BY_ID, SCALE_TYPES, buildScale, diatonicChords, relatedKeys } from '../theory/scales';
@@ -554,7 +554,7 @@ export function buildTools(initial: Workspace) {
         if ('error' in r) return r;
         const s = buildScale(r, SCALE_BY_ID.get(scale)!);
         // On piano the standard fingers for each hand come from here, never from memory.
-        const piano = ws.instrument === 'piano' && scale === 'major' ? pianoMajorFingering(pc(r), s.degrees.map((d) => d.label)) : null;
+        const piano = ws.instrument !== 'piano' ? null : scale === 'major' ? pianoMajorFingering(pc(r), s.degrees.map((d) => d.label)) : scale === 'minor' ? pianoMinorFingering(pc(r), s.degrees.map((d) => d.label)) : null;
         return {
           name: s.label,
           notes: s.degrees.map((d) => ({ note: d.id, degree: d.interval })),
@@ -694,6 +694,8 @@ export function buildTools(initial: Workspace) {
           strings: indices.map((i) => ({
             string: n - i,
             open: noteId(noteFromPc(mod12(t.strings[i]), ws.accidentals)),
+            // The open string's octave (C4 is middle C; a bass sounds an octave below where it is written), so the coach never guesses it.
+            pitch: octaveOf(noteId(noteFromPc(mod12(t.strings[i]), ws.accidentals)), t.strings[i]),
             frets: Array.from({ length: b - a + 1 }, (_, k) => `${a + k}:${noteId(noteFromPc(mod12(t.strings[i] + a + k), ws.accidentals))}`).join(' '),
           })),
         };
@@ -1101,11 +1103,12 @@ export function buildTools(initial: Workspace) {
         title: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.string().min(1).max(120)).describe('The song\'s name only, as it is published (e.g. "Endless Love", "Always With Me"), without the artist, film, album or "fingerstyle"'),
         artist: z.preprocess((v) => (Array.isArray(v) ? v.filter(Boolean).join(', ') || undefined : v), z.string().max(80).optional()).describe('Only an artist, or the film, game, show or album, that the user named, now or earlier in this conversation ("from Spirited Away" counts). Leave it out otherwise, even if you think you know it: the app then checks whether the title belongs to more than one song.'),
         aka: z.array(z.string().min(1).max(120)).max(3).optional().describe('Other titles the song is known by, when you know them: its English title, its romanised title, its title in its own script (e.g. for "Itsumo Nando Demo": ["Always With Me", "いつも何度でも"]). Tab sites file songs under any of these.'),
+        suggested: z.boolean().optional().describe('True only when you chose this song yourself, because the user asked for songs in general and did not name this one: the artist you give is then used as given, so a title with several recordings is not put to the user. Never true for a song the user named.'),
         standard: z.boolean().optional().describe('True when the title is a jazz standard, a classical piece or a traditional tune (Autumn Leaves, Fly Me to the Moon, Canon in D, Greensleeves): its many recordings are one composition, so the app does not ask which one. False or left out for pop, rock and other songs.'),
       }),
-      execute: async ({ title, artist: given, standard, aka }, opts) => {
-        // An artist the model supplied from its own memory does not settle which song the user means.
-        const artist = userNamed(given, opts?.messages) ? given : undefined;
+      execute: async ({ title, artist: given, standard, aka, suggested }, opts) => {
+        // An artist the model supplied from its own memory does not settle which song the user means; one it gave for a song it chose itself does.
+        const artist = suggested || userNamed(given, opts?.messages) ? given : undefined;
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
         // A note-for-note guitar tab, looked for at the same time as the chord sheets.
         // Asked to fingerpick it: search deeper (other titles, Songsterr's pages on the web), and load the best
@@ -1185,7 +1188,8 @@ const guitarTabs = tabs.length
           ? ` Several arrangements of "${title}" exist; the first guitarTabs entry is the one most players use. Name it in one clause (title and who it is by), so the user can say if they meant another.`
           : '';
         // No artist named and the title belongs to more than one: the user decides which, before any teaching.
-        if (!artist && !standard && !wantsTab && !namedVersion) {
+        // A song the coach chose itself is never put to the user: the most played version stands.
+        if (!artist && !standard && !wantsTab && !namedVersion && !suggested) {
           const fromWeb = new Map<string, number>();
           for (const h of hits) {
             const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
@@ -2041,7 +2045,7 @@ const guitarTabs = tabs.length
         const bad = plan.days.flatMap((d) => d.items).filter((i) => i.show?.chord && !parseChordSymbol(i.show.chord));
         if (bad.length) return { error: `Unreadable chord symbols in plan: ${bad.map((b) => b.show!.chord).join(', ')}` };
         // The client reads the plan from the call's input; echoing it back would double it in the history.
-        return { applied: true, title: plan.title, days: plan.days.length, items: plan.days.reduce((a, d) => a + d.items.length, 0) };
+        return { applied: true, title: plan.title, days: plan.days.length, items: plan.days.reduce((a, d) => a + d.items.length, 0), note: 'The plan card is on screen with every day and item. Reply in two or three lines that introduce it and say how to start it; do not list or summarise the items again, and give no finger numbers.' };
       },
     }),
   };
