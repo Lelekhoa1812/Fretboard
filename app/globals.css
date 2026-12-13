@@ -5175,6 +5175,28 @@ tspan.acc {
   fill: #111;
 }
 
+/* The computer key (top-left) is a quiet hint; the note (bottom-right) is the reading. */
+.playneck__key {
+  fill: var(--ink-3);
+  font-family: var(--font-num);
+  font-size: 9.5px;
+  font-weight: 650;
+  pointer-events: none;
+}
+
+.playneck__note {
+  fill: var(--ink-2);
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  font-weight: 750;
+  pointer-events: none;
+}
+
+.playneck__key--lit,
+.playneck__note--lit {
+  fill: #111;
+}
+
 .key__cap {
   fill: #5a5f6e;
   font-family: var(--font-num);

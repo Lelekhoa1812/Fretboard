@@ -12,8 +12,12 @@ interface Props {
   accidentals: AccidentalPreference;
   /** Positions sounding now ("string:fret") with a colour each. */
   lit?: Map<string, string>;
-  /** Text on a pad ("string:fret"): a finger number, or the computer key that plays it. */
+  /** Text in the middle of a pad ("string:fret"): a finger number. */
   labels?: Map<string, string>;
+  /** The computer key that plays a pad ("string:fret"), printed in its top-left corner. */
+  keyCaps?: Map<string, string>;
+  /** Print each pad's note name in its bottom-right corner. */
+  noteNames?: boolean;
   /** Width of one pad; smaller on a card. */
   cellWidth?: number;
   /** Height of one string's row; taller to play by touch. */
@@ -26,7 +30,7 @@ interface Props {
  * A neck to play on: every string and fret is a pad. Press to sound the note, slide along a
  * string to change it, let go to stop it. High string on top, as in tab.
  */
-export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, labels, cellWidth = 44, rowHeight = 34, onPress, onRelease }: Props) {
+export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, labels, keyCaps, noteNames = false, cellWidth = 44, rowHeight = 34, onPress, onRelease }: Props) {
   const t = getTuning(instrument, tuning);
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   const n = t.strings.length;
@@ -102,11 +106,33 @@ export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, lab
             })}
             {Array.from({ length: frets + 1 }, (_, f) => {
               const label = labels?.get(`${s}:${f}`);
-              return label ? (
-                <text key={`l${f}`} x={nameW + f * cellW + cellW / 2} y={rowOf(s) * rowH + rowH / 2 + 4} textAnchor="middle" className={`playneck__label${lit?.has(`${s}:${f}`) ? ' playneck__label--lit' : ''}`} aria-hidden>
-                  {label}
-                </text>
-              ) : null;
+              const key = keyCaps?.get(`${s}:${f}`);
+              const isLit = lit?.has(`${s}:${f}`) ?? false;
+              const left = nameW + f * cellW + 1;
+              const right = nameW + (f + 1) * cellW - 1;
+              const top = rowOf(s) * rowH + 1;
+              const bottom = rowOf(s) * rowH + rowH - 1;
+              if (!label && !key && !noteNames) return null;
+              // The computer key sits top-left and the note bottom-right, so the middle stays free for a finger.
+              return (
+                <g key={`l${f}`} aria-hidden>
+                  {key && (
+                    <text x={left + 4} y={top + 11} textAnchor="start" className={`playneck__key${isLit ? ' playneck__key--lit' : ''}`}>
+                      {key}
+                    </text>
+                  )}
+                  {noteNames && (
+                    <text x={right - 4} y={bottom - 5} textAnchor="end" className={`playneck__note${isLit ? ' playneck__note--lit' : ''}`}>
+                      {noteLabel(noteFromPc(mod12(midiOf(s, f)), accidentals))}
+                    </text>
+                  )}
+                  {label && (
+                    <text x={nameW + f * cellW + cellW / 2} y={rowOf(s) * rowH + rowH / 2 + 4} textAnchor="middle" className={`playneck__label${isLit ? ' playneck__label--lit' : ''}`}>
+                      {label}
+                    </text>
+                  )}
+                </g>
+              );
             })}
           </g>
         ))}

@@ -291,7 +291,9 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
               frets={nFrets}
               accidentals={accidentals}
               lit={allNeck}
-              labels={neckLabels ?? (fine && surface === 'notes' ? input.neckCaps : undefined)}
+              labels={neckLabels}
+              keyCaps={fine && surface === 'notes' ? input.neckCaps : undefined}
+              noteNames={surface === 'notes'}
               cellWidth={cell}
               rowHeight={compact ? 34 : w < 520 ? 40 : 44}
               onPress={(m, s, f) => input.press(m, { string: s, fret: f })}
