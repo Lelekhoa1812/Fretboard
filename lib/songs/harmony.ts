@@ -140,6 +140,29 @@ export function keysMatch(a: { tonic: number; mode: 'major' | 'minor' }, b: { to
 
 const SYMBOL = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
+// Degrees by semitones from the tonic. A minor key counts its own scale (III, VI, VII), a major one flats the rest.
+const NUMERAL_MAJOR = ['I', '♭II', 'II', '♭III', 'III', 'IV', '♭V', 'V', '♭VI', 'VI', '♭VII', 'VII'];
+const NUMERAL_MINOR = ['I', '♭II', 'II', 'III', '♯III', 'IV', '♭V', 'V', 'VI', '♯VI', 'VII', '♯VII'];
+
+/**
+ * Each chord of a song as a Roman numeral in its key ("G" in D major is IV, "Am" in C is vi). The key is the
+ * one the sheet's shapes sit in, so a capo does not change a numeral. Lower case is a minor or diminished
+ * chord; a seventh or other extension is kept ("A7" is V7). The coach copies these rather than working them out.
+ */
+export function numeralsOf(chords: string[], key: { tonic: number; minor: boolean }): Record<string, string> {
+  const table = key.minor ? NUMERAL_MINOR : NUMERAL_MAJOR;
+  const out: Record<string, string> = {};
+  for (const symbol of chords) {
+    const c = core(symbol);
+    if (!c || symbol in out) continue;
+    let n = table[mod12(c.root - key.tonic)];
+    if (c.kind === 'm' || c.kind === 'dim') n = n.replace(/[IV]+/, (r) => r.toLowerCase());
+    const rest = symbol.replace(/\/.*$/, '').replace(/^[A-G][#b♯♭]?/, '').replace(/^(?:m(?!aj)|min)/, '');
+    out[symbol] = n + (c.kind === 'dim' ? '°' : '') + rest.replace(/^dim/, '');
+  }
+  return out;
+}
+
 /**
  * The key a song sounds in, as a chord symbol ("F#m"). Sheets name the key either as it sounds or as the
  * shapes under the capo, so with a capo it is worked out from the chords when they sit clearly in one key.

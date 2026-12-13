@@ -101,3 +101,26 @@ describe('a header line that names the strings is not a chord line', () => {
     expect(readChordSheet('[Intro]\nC G Am F').chords).toEqual(['C', 'G', 'Am', 'F']);
   });
 });
+
+describe('numeralsOf', () => {
+  it('writes each chord as a numeral in the key, lower case for minor, extensions kept', async () => {
+    const { numeralsOf } = await import('../lib/songs/harmony');
+    expect(numeralsOf(['D', 'G', 'A', 'A7', 'Bm', 'Dsus4'], { tonic: 2, minor: false })).toEqual({ D: 'I', G: 'IV', A: 'V', A7: 'V7', Bm: 'vi', Dsus4: 'Isus4' });
+    expect(numeralsOf(['Am', 'G', 'C', 'F', 'E7'], { tonic: 9, minor: true })).toEqual({ Am: 'i', G: 'VII', C: 'III', F: 'VI', E7: 'V7' });
+    expect(numeralsOf(['C', 'Bb', 'F'], { tonic: 0, minor: false })).toEqual({ C: 'I', Bb: '♭VII', F: 'IV' });
+    expect(numeralsOf(['Bdim', 'G/B'], { tonic: 0, minor: false })).toEqual({ Bdim: 'vii°', 'G/B': 'V' });
+  });
+});
+
+describe('numerals from the key the chords themselves sit in', () => {
+  it('gives the same numerals whatever key or capo a sheet states', async () => {
+    const { keyOfChords, numeralsOf } = await import('../lib/songs/harmony');
+    const of = (chords: string[]) => {
+      const k = keyOfChords(chords)!;
+      return numeralsOf(chords, { tonic: k.tonic, minor: k.mode === 'minor' });
+    };
+    expect(of(['D', 'G', 'A', 'A7'])).toEqual({ D: 'I', G: 'IV', A: 'V', A7: 'V7' });
+    expect(of(['Am', 'G', 'C', 'F'])).toMatchObject({ Am: 'i', G: 'VII', C: 'III', F: 'VI' });
+    expect(of(['C', 'G', 'Am', 'F'])).toEqual({ C: 'I', G: 'V', Am: 'vi', F: 'IV' });
+  });
+});

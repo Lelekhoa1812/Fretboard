@@ -78,3 +78,54 @@ describe('a bowed answer that places a note on a fret', () => {
     expect(reviewAnswer({ text: 'Press the 3rd fret on the A string.', called: ['lookup_chord'], gaveFingers: true }, workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' }))).toBeNull();
   });
 });
+
+describe('a bowed answer that words the finger after the string', () => {
+  const cello = getTuning('cello', 'standard');
+  it('reads "A2 on the G string, finger 1" as a claim and checks it', () => {
+    expect(findBowedFingerClaims('A2 on the G string, finger 1', 'cello', cello)).toEqual([]);
+    expect(findBowedFingerClaims('A2 on the G string, finger 4', 'cello', cello)).toHaveLength(1);
+    expect(findBowedFingerClaims('A2 is played on the G string using finger 3', 'cello', cello)).toHaveLength(1);
+  });
+});
+
+describe('there is no finger 5 outside the piano', () => {
+  const cws = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
+  it('is asked to use fingers 1 to 4', () => {
+    for (const t of ['A3 on the D string, finger 5.', 'Use your 5th finger here.', 'Then the fifth finger comes down.', 'Fingers 6 and 7 follow.']) {
+      expect(reviewAnswer({ text: t, called: ['fretboard_notes'], gaveFingers: true }, cws), t).toMatch(/fingers 1 to 4/);
+    }
+    expect(reviewAnswer({ text: 'Press fret 5 with finger 1.', called: ['lookup_chord'], gaveFingers: true }, workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' }))).toBeNull();
+  });
+  it('leaves the piano alone, where the thumb is 1 and the little finger is 5', () => {
+    expect(reviewAnswer({ text: 'Right hand: C with finger 1, then G with finger 5.', called: ['lookup_chord'], gaveFingers: true }, workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' }))).toBeNull();
+  });
+});
+
+describe('a bowed answer that words the finger as an ordinal', () => {
+  const violin = getTuning('violin', 'standard');
+  it('reads "first finger: D4" and "3rd finger on G4" as claims', () => {
+    // D4 is the open D string on a violin, not a first-finger note.
+    expect(findBowedFingerClaims('- **First finger**: D4 (same pitch as the open D)', 'violin', violin)).toHaveLength(1);
+    expect(findBowedFingerClaims('Your third finger on G4 lands in tune.', 'violin', violin)).toEqual([]);
+    expect(findBowedFingerClaims('Your second finger on G4 lands in tune.', 'violin', violin)).toHaveLength(1);
+    expect(findBowedFingerClaims('E4 with the 1st finger, then F♯4 with the 2nd finger', 'violin', violin)).toEqual([]);
+  });
+});
+
+describe('a finger is not linked to a note on the line above', () => {
+  const violin = getTuning('violin', 'standard');
+  it('keeps each bullet apart', () => {
+    const list = 'G string, low finger 2: B♭3\n- G string, finger 3: C4 (middle C)\n- D string, open: D4\n- D string, low finger 1: E♭4';
+    expect(findBowedFingerClaims(list, 'violin', violin)).toEqual([]);
+    expect(findBowedFingerClaims('B♭3\n- G string, finger 3', 'violin', violin)).toEqual([]);
+    expect(findBowedFingerClaims('B♭3 - G string, finger 3', 'violin', violin)).toHaveLength(1);
+  });
+});
+
+describe('finger 0 is the open string', () => {
+  it('accepts "G2 with finger 0" on the cello G string and refuses a wrong one', () => {
+    const cello = getTuning('cello', 'standard');
+    expect(findBowedFingerClaims('G2 with finger 0 on the G string', 'cello', cello)).toEqual([]);
+    expect(findBowedFingerClaims('G2 with finger 2 on the G string', 'cello', cello)).toHaveLength(1);
+  });
+});

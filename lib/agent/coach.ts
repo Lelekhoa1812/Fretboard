@@ -2,7 +2,7 @@ import { convertToModelMessages, experimental_createSteering, isStepCount, prune
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
-import { cutGuard, givesFingers, leakGuard, markupGuard, reviewAnswer } from './guards';
+import { cutGuard, findIssue, gateGuard, givesFingers, leakGuard, markupGuard, numeralsIn, reviewAnswer, stopNote, type Gate } from './guards';
 import { buildTools } from './tools';
 
 export const MAX_STEPS = 6;
@@ -37,10 +37,29 @@ export async function runCoach(opts: CoachRunOptions) {
   const called: string[] = [];
   let said = '';
   let reviewed = false;
+  // Two reviews at most: the first stops a wrong sentence, the second the next time the same answer goes wrong.
+  let reviews = 0;
+  let forceTool = false;
   let fromMemory = false;
   let noFingering = false;
   let gaveFingers = false;
+  const numerals: string[] = [];
+  const urls: string[] = [];
   const instructions = buildInstructions();
+  // Each answer is read a sentence ahead of the user: what the app finds wrong is held back, never shown and then corrected.
+  const gate: Gate = {
+    active: () => reviews < 2,
+    check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls }, workspace, final),
+    onIssue: (issue, held) => {
+      reviewed = true;
+      reviews++;
+      // A fix that needs a tool is not left to the model's goodwill: the next step has to call one.
+      if (issue.needsTool && issue.mode === 'stop' && held) forceTool = true;
+      const note = stopNote(issue, held);
+      opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });
+      void steering.queue(note);
+    },
+  };
   const result = streamText({
     model,
     // Tools that read the web get their own allowance (each has inner deadlines shorter than this).
@@ -54,10 +73,18 @@ export async function runCoach(opts: CoachRunOptions) {
     // The last allowed step must write the answer rather than call more tools.
     // Some models still emit a tool call under toolChoice none (a provider error, then no answer), so the
     // last step is also offered no tools at all.
-    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: 'none' as const, activeTools: [] } : undefined),
+    prepareStep: ({ stepNumber }) => {
+      if (stepNumber >= MAX_STEPS - 1) return { toolChoice: 'none' as const, activeTools: [] };
+      if (forceTool) {
+        forceTool = false;
+        return { toolChoice: 'required' as const };
+      }
+      return undefined;
+    },
     experimental_steering: steering,
     experimental_transform: [
       leakGuard(instructions, () => opts.onEvent?.({ type: 'guard', detail: 'instructions recited; answer cut' })),
+      gateGuard(gate),
       cutGuard((err) => opts.onEvent?.({ type: 'guard', detail: `stream cut after the answer began: ${describe(err)}` })),
       markupGuard((what) => opts.onEvent?.({ type: 'guard', detail: what === 'markup' ? 'tool call written as text; removed' : 'tools ran but no answer was written; note added' })),
     ],
@@ -66,6 +93,11 @@ export async function runCoach(opts: CoachRunOptions) {
       said += step.text;
       // A card the app could not check against a source: the answer has to say so.
       if (step.toolResults?.some((r) => givesFingers(r.toolName, r.output))) gaveFingers = true;
+      for (const r of step.toolResults ?? []) numerals.push(...numeralsIn(r.output));
+      for (const call of step.toolCalls) {
+        const url = (call.input as { url?: unknown } | undefined)?.url;
+        if (typeof url === 'string') urls.push(url);
+      }
       if (step.toolResults?.some((r) => r.toolName === 'lookup_scale' && typeof (r.output as { pianoFingering?: unknown } | undefined)?.pianoFingering === 'string')) noFingering = true;
       if (step.toolResults?.some((r) => (r.toolName === 'show_tab' || r.toolName === 'show_song') && (r.output as { fromMemory?: unknown } | undefined)?.fromMemory === true)) fromMemory = true;
       // Chips came with cards but no words: ask for the answer itself, without more chips.
@@ -73,8 +105,9 @@ export async function runCoach(opts: CoachRunOptions) {
         void steering.queue('[App check, not from the user] You offered follow-ups but wrote no answer, so the user sees only cards. Write the answer now from your tool results, as your instructions describe. Do not call offer_followups or any other tool again.');
         return;
       }
-      if (reviewed || step.toolCalls.length) return;
-      const note = reviewAnswer({ text: said, called, fromMemory, noFingering, gaveFingers }, workspace);
+      // The words were reviewed as they went (gateGuard); an answer with no words at all is caught here.
+      if (reviewed || step.toolCalls.length || said.trim()) return;
+      const note = reviewAnswer({ text: said, called, fromMemory, noFingering, gaveFingers, numerals, urls }, workspace);
       if (!note) return;
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });

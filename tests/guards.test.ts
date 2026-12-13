@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { simulateReadableStream, streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { CUT_NOTE, cutGuard, LEAK_REPLY, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
+import { CUT_NOTE, cutGuard, findIssue, LEAK_REPLY, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
 import { buildInstructions } from '@/lib/agent/instructions';
 import { runCoach } from '@/lib/agent/coach';
 import { workspaceSchema } from '@/lib/agent/context';
@@ -26,14 +26,16 @@ const toolStep = (toolName: string, input: object): LanguageModelV4StreamPart[] 
 /** A scripted model: each call returns the next step. */
 function scripted(steps: LanguageModelV4StreamPart[][]) {
   const prompts: unknown[] = [];
+  const choices: unknown[] = [];
   let i = 0;
   const model = new MockLanguageModelV4({
-    doStream: (async (o: { prompt: unknown }) => {
+    doStream: (async (o: { prompt: unknown; toolChoice?: { type: string } }) => {
       prompts.push(o.prompt);
+      choices.push(o.toolChoice?.type);
       return { stream: simulateReadableStream({ chunks: steps[Math.min(i++, steps.length - 1)] }) };
     }) as never,
   });
-  return { model, prompts, calls: () => i };
+  return { model, prompts, choices, calls: () => i };
 }
 
 describe('leak guard', () => {
@@ -113,7 +115,7 @@ describe('the loop acts on a review', () => {
     const s = scripted([
       textStep(['I have put the C major scale on your fretboard.']),
       toolStep('show_on_fretboard', { kind: 'scale', root: 'C', scale: 'major' }),
-      textStep(['']),
+      textStep(['The scale is on your fretboard now.']),
       textStep(['I have put it on your fretboard again.']),
     ]);
     const events: string[] = [];
@@ -128,6 +130,28 @@ describe('the loop acts on a review', () => {
     expect(events.filter((e) => e === 'guard')).toHaveLength(1);
     expect(s.calls()).toBe(3);
     expect(JSON.stringify(s.prompts[1])).toContain('App check');
+    // The first claim was never shown: the user reads only the answer written after the tool ran.
+    expect(steps.map((x) => x.text).join('')).toBe('The scale is on your fretboard now.');
+    // The fix needs a tool, so the step after the stop has to call one.
+    expect(s.choices[1]).toBe('required');
+    expect(s.choices[2]).not.toBe('required');
+  });
+  it('gives the user a plain sentence when the held answer is never rewritten', async () => {
+    const s = scripted([
+      textStep(['I have put the C major scale on your fretboard.']),
+      toolStep('show_on_fretboard', { kind: 'scale', root: 'C', scale: 'major' }),
+      textStep(['']),
+    ]);
+    const events: string[] = [];
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Show me C major' }] }],
+      workspace: ws,
+      model: s.model,
+      onEvent: (e) => events.push(e.type),
+    });
+    const text = (await result.steps).map((x) => x.text).join('');
+    expect(text).toMatch(/ran out of steps/);
+    expect(events.filter((e) => e === 'guard')).toHaveLength(2);
   });
 });
 
@@ -253,5 +277,90 @@ describe('fingers given where the app has none stored', () => {
   it('is quiet when the answer gives no fingers, or when the lookup stored them', () => {
     expect(reviewAnswer({ text: 'The notes are A B C D E F G A. I have no verified fingering for this scale; check a scale book.', called: ['lookup_scale'], noFingering: true }, ws)).toBeNull();
     expect(reviewAnswer({ text: 'Right hand: 1-2-3-1-2-3-4-5.', called: ['lookup_scale'] }, ws)).toBeNull();
+  });
+});
+
+describe('a Roman numeral progression must use the degrees the lookups gave', () => {
+  const ws = workspaceSchema.parse({ instrument: 'ukulele', tuning: 'standard' });
+  const given = ['I', 'IV', 'V', 'V7'];
+  it('flags a progression with a degree no lookup gave', () => {
+    const note = reviewAnswer({ text: 'Twist and Shout is a simple I-V-vi-IV pattern in D.', called: ['find_song'], numerals: given }, ws);
+    expect(note).toMatch(/I-V-vi-IV/);
+    expect(note).toMatch(/Correction:/);
+  });
+  it('lets the lookup\'s own degrees through, in any case or dash, and ignores a lone I or V', () => {
+    expect(reviewAnswer({ text: 'It is I–IV–V all the way, with a V7 at the end.', called: ['find_song'], numerals: given }, ws)).toBeNull();
+    expect(reviewAnswer({ text: 'I think it is a I → IV → V song, and V7 turns it round.', called: ['find_song'], numerals: given }, ws)).toBeNull();
+  });
+  it('says nothing when no lookup gave numerals', () => {
+    expect(reviewAnswer({ text: 'A I-V-vi-IV pattern is common.', called: ['find_song'] }, ws)).toBeNull();
+  });
+  it('reads the numerals a tool result carries', async () => {
+    const { numeralsIn } = await import('../lib/agent/guards');
+    expect(numeralsIn({ numerals: { D: 'I', G: 'IV', A7: 'V7' } })).toEqual(['I', 'IV', 'V7']);
+    expect(numeralsIn({ numerals: 'I V vi IV' })).toEqual(['I', 'V', 'vi', 'IV']);
+    expect(numeralsIn({ chords: [{ roman: 'ii' }, { roman: 'V7' }] })).toEqual(['ii', 'V7']);
+    expect(numeralsIn(null)).toEqual([]);
+  });
+});
+
+describe('facts the app can check without a tool', () => {
+  const at = (instrument: string, tuning = 'standard') => workspaceSchema.parse({ instrument, tuning });
+  const note = (text: string, instrument: string, tuning?: string) => findIssue({ text, called: ['fretboard_notes'], gaveFingers: true }, at(instrument, tuning), true);
+  it('counts the octaves of C from middle C', () => {
+    expect(note('Play C3 (two octaves below middle C) with your thumb.', 'piano')).toMatchObject({ mode: 'stop' });
+    expect(note('Play C3 (one octave below middle C) with your thumb.', 'piano')).toBeNull();
+    expect(note('C6 is two octaves above middle C.', 'piano')).toBeNull();
+    expect(note('Middle C is C4, and C2 is two octaves below middle C.', 'piano')).toBeNull();
+  });
+  it('knows which strings a bowed instrument has', () => {
+    expect(note('Bow the E string of the cello.', 'cello')).toMatchObject({ mode: 'stop' });
+    expect(note('Bow the E string of the viola.', 'viola')).toMatchObject({ mode: 'stop' });
+    expect(note('Bow the C string of the violin.', 'violin')).toMatchObject({ mode: 'stop' });
+    expect(note('Bow the A string of the cello.', 'cello')).toBeNull();
+    expect(note('Bow the high E string of the violin.', 'violin')).toBeNull();
+    expect(note('The low E string on a guitar is thicker than the cello’s C string.', 'cello')).toBeNull();
+  });
+  it('does not say a bowed instrument is fretted', () => {
+    expect(note('Land your finger on the fretted D string.', 'violin')).toMatchObject({ mode: 'stop' });
+    expect(note('A violin has no frets, so the finger is placed by ear.', 'violin')).toBeNull();
+    expect(note('The string is unfretted when it rings open.', 'violin')).toBeNull();
+  });
+  it('compares a stated list of strings with the app’s tunings', () => {
+    expect(note('High G tuning: G4-B4-E5-A5.', 'ukulele')).toMatchObject({ mode: 'stop' });
+    expect(note('Standard ukulele tuning is G4-C4-E4-A4.', 'ukulele')).toBeNull();
+    expect(note('Low G tuning is G3-C4-E4-A4.', 'ukulele')).toBeNull();
+    expect(note('The four strings are E2-A2-D3-G3-B3-E4 on a guitar.', 'guitar')).toBeNull();
+    expect(note('A C major chord is C4-E4-G4.', 'ukulele')).toBeNull();
+    expect(note('Tune the piano to G4-B4-E5.', 'piano')).toBeNull();
+  });
+});
+
+describe('a note given with its fret and its string, in one sentence', () => {
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('catches a note placed on the wrong string or fret, and passes the right one', () => {
+    expect(reviewAnswer({ text: 'G on 3rd fret, A string (finger 3) is the next note.', called: ['fretboard_notes'] }, bass)).toMatch(/is C, not G/);
+    expect(reviewAnswer({ text: 'The C is at the 3rd fret of the A string.', called: ['fretboard_notes'] }, bass)).toBeNull();
+    expect(reviewAnswer({ text: 'Play F♯ on the 1st fret, G string.', called: ['fretboard_notes'] }, bass)).toMatch(/is G♯, not F♯/);
+    expect(reviewAnswer({ text: 'G is open on the G string.', called: ['fretboard_notes'] }, bass)).toBeNull();
+  });
+});
+
+describe('a note given with its string and its fret, in the other order', () => {
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('catches the wrong fret and passes the right one', () => {
+    expect(reviewAnswer({ text: 'F♯ on the D string, 6th fret is next.', called: ['fretboard_notes'] }, bass)).toMatch(/is G♯, not F♯/);
+    expect(reviewAnswer({ text: 'G on the G string, 4th fret is the top note.', called: ['fretboard_notes'] }, bass)).toMatch(/fret 4 on the G string is B, not G/);
+    expect(reviewAnswer({ text: 'G on the E string, 3rd fret is the first note.', called: ['fretboard_notes'] }, bass)).toBeNull();
+    expect(reviewAnswer({ text: 'E on the D string at the 2nd fret.', called: ['fretboard_notes'] }, bass)).toBeNull();
+  });
+});
+
+describe('a guitar tab is not called a bass arrangement', () => {
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('is stopped when the loaded tab is a guitar tab', () => {
+    const url = 'https://www.songsterr.com/a/wsa/stand-by-me-fingerstyle-guitar-tab-s7';
+    expect(reviewAnswer({ text: 'This is a bass arrangement of Stand By Me.', called: ['show_tab'], urls: [url] }, bass)).toMatch(/guitar tab/);
+    expect(reviewAnswer({ text: 'This is a bass arrangement of Stand By Me.', called: ['show_tab'], urls: ['https://www.songsterr.com/a/wsa/stand-by-me-bass-s9'] }, bass)).toBeNull();
   });
 });

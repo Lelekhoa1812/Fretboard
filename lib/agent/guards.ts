@@ -3,7 +3,8 @@ import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { parseChordSymbol } from '../theory/chords';
 import { commonVoicing } from '../theory/voicings';
-import { getTuning } from '../theory/instruments';
+import { getTuning, INSTRUMENT_BY_ID } from '../theory/instruments';
+import { parseNote, pc } from '../theory/notes';
 import type { Workspace } from './context';
 
 /**
@@ -95,6 +96,39 @@ export interface StepView {
   noFingering?: boolean;
   /** A tool this turn returned fingerings (see givesFingers). */
   gaveFingers?: boolean;
+  /** Roman numerals the song lookups and key tools returned this turn (see numeralsIn). */
+  numerals?: string[];
+  /** Web addresses of the tabs and sheets this turn loaded (a tool's url input). */
+  urls?: string[];
+}
+
+/** The Roman numerals a tool result carries: find_song's map of chord to numeral, a progression's "I V vi IV", a key's chord list. */
+export function numeralsIn(output: unknown): string[] {
+  const o = output as { numerals?: unknown; roman?: unknown; chords?: unknown } | null;
+  if (!o || typeof o !== 'object') return [];
+  const out: string[] = [];
+  if (o.numerals && typeof o.numerals === 'object') out.push(...Object.values(o.numerals as Record<string, unknown>).map(String));
+  else if (typeof o.numerals === 'string') out.push(...o.numerals.split(/[\s,]+/));
+  if (typeof o.roman === 'string') out.push(o.roman);
+  if (Array.isArray(o.chords)) for (const c of o.chords) if (c && typeof (c as { roman?: unknown }).roman === 'string') out.push((c as { roman: string }).roman);
+  return out;
+}
+
+const NUMERAL = String.raw`[♭♯]?(?:VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(?:°|maj7|sus[24]|7|5|9)?`;
+const NUMERAL_RUN = new RegExp(String.raw`(?<![\w♭♯°])${NUMERAL}(?:\s*[-–—→]\s*${NUMERAL}){2,}(?![\w°])`, 'g');
+/** A numeral with its quality and extension taken off, in upper case: "ii7" and "II" are the same degree. */
+const degreeOf = (n: string) => n.replace(/(?:°|maj7|sus[24]|7|5|9)$/, '').toUpperCase();
+
+/** Progressions the answer writes in Roman numerals ("I–V–vi–IV") that use a degree the lookups never gave. */
+function strayNumerals(text: string, given: string[]): string[] {
+  const known = new Set(given.flatMap((g) => g.match(new RegExp(NUMERAL, 'g')) ?? []).map(degreeOf));
+  if (!known.size) return [];
+  const stray: string[] = [];
+  for (const run of text.matchAll(NUMERAL_RUN)) {
+    const used = run[0].match(new RegExp(NUMERAL, 'g')) ?? [];
+    if (used.some((n) => !known.has(degreeOf(n)))) stray.push(run[0]);
+  }
+  return stray;
 }
 
 /**
@@ -114,8 +148,19 @@ export function givesFingers(toolName: string, output: unknown): boolean {
 const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
 
 const BOWED = new Set(['violin', 'viola', 'cello']);
+/** "finger 5", "6th finger", "fifth finger": a number a hand playing frets or strings never has. */
+const FINGER_ABOVE_FOUR = /\bfingers?\s*[5-9]\b|\b[5-9](?:th)?\s+finger\b|\bfifth\s+finger\b/i;
 /** "the 12th fret", "fret 3": a place on a fretted instrument, said of one that has no frets. ("No frets" is a fact, not a claim.) */
-const BOWED_FRET = /\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+fret\b|\bfret\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i;
+const BOWED_FRET = /\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+fret\b|\bfret\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|(?<!\bun|\bnot\s)\bfretted\b/i;
+/** A string the instrument does not have, by its letter. The cello and viola have no E string, the violin no C string. */
+const NO_SUCH_STRING: Record<string, RegExp> = { violin: /\bC\s+string\b/i, viola: /\bE\s+string\b/i, cello: /\bE\s+string\b/i };
+/** Pitches with octave, joined by hyphens: a tuning or a string list, not a chord written in letters. */
+const PITCH_RUN = /\b[A-G][#♯b♭]?-?\d(?:[ \t]*[-–][ \t]*[A-G][#♯b♭]?-?\d){2,}\b/g;
+const PITCH = /\b([A-G])([#♯b♭]?)(-?\d)\b/g;
+const OCTAVES_OF_MIDDLE_C = /\b(one|two|three|four)\s+octaves?\s+(below|above|under|over)\s+middle\s+C\b/i;
+const WORD_NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+/** Every tuning the app has for an instrument (the list a stated tuning must come from). */
+const TUNINGS_OF = (id: string) => INSTRUMENT_BY_ID.get(id as Parameters<typeof INSTRUMENT_BY_ID.get>[0])?.tunings ?? [];
 
 /** Finger claims made in a line that also names a note or chord: the ones that are facts to check, not "add finger 2 next week". */
 function notedFingers(text: string): number {
@@ -130,13 +175,43 @@ function notedFingers(text: string): number {
 /** Finger numbers in a row (1-2-3-1-2-3-4-5), or a finger given a note ("thumb (1) on A", "finger 3"). */
 const FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b|\b(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|\bfingers?\s*[1-5]\b|\b[A-G][♯♭#b]?\s*\([1-5]\)/i;
 
-export function reviewAnswer(step: StepView, ws: Workspace): string | null {
+const TAG = '[App check, not from the user]';
+const SILENT = 'The user cannot see this check: do not mention it.';
+
+/** What the app found wrong with an answer, in parts, so the same finding can stop an answer or correct one. */
+export interface Issue {
+  /** stop: a wrong claim, caught before the user reads it. add: nothing wrong was said, a line is missing. */
+  mode: 'stop' | 'add';
+  /** What the app found. */
+  problem: string;
+  /** What a right answer says here, as a verb phrase ("gives the usual shape named here"). */
+  says: string;
+  /** What to do before writing on, when a tool has to run first. */
+  tools?: string;
+  /** The instruction for a correction line, where the usual one does not fit. */
+  append?: string;
+  /** A tool has to run before the answer goes on, so the next step must call one. */
+  needsTool?: boolean;
+}
+
+/** A correction written after the wrong answer was already shown. */
+export function correctionNote(i: Issue): string {
+  return `${TAG} ${i.problem} ${i.tools ? `${i.tools} ` : ''}${i.append ?? `Write one short correction line starting "Correction:" that ${i.says}. Do not repeat the rest of your answer.`} ${SILENT}`;
+}
+
+/** The answer was stopped before a wrong sentence reached the user: the model carries on from there. */
+export function stopNote(i: Issue, held: string): string {
+  if (i.mode === 'add' || !held) return correctionNote(i);
+  return `${TAG} Your answer was stopped before this sentence, so the user has not read it: “${held.slice(0, 200)}”. ${i.problem} ${i.tools ? `${i.tools} ` : ''}Then carry on from where it stopped, with this put right: your answer ${i.says}. Do not repeat what the user has already read. The user never saw the stopped sentence: do not say anything was corrected or changed, never write "Correction", and do not mention this check.`;
+}
+
+/**
+ * Looks at an answer (everything said so far) and, if something in it is wrong, says what. "defer" means the answer
+ * cannot be judged until the step ends (a claim that a card is on screen is right if a display tool runs in the
+ * same step), so the sentence is held back until then. With `final` set the step has ended and nothing is deferred.
+ */
+export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 'defer' | null {
   const text = step.text;
-  if (!text.trim()) {
-    // Tools ran but no answer was written: the user sees cards with no explanation.
-    const worked = step.called.filter((t) => t !== 'offer_followups' && t !== 'ask_user');
-    return worked.length ? '[App check, not from the user] Your tools ran but you wrote no answer. Write the answer now from their results, as your instructions describe. Do not call the same tools again.' : null;
-  }
   const tuning = getTuning(ws.instrument, ws.tuning);
   const wrong = findShapes(text, tuning, ws.accidentals === 'sharps' ? 'sharps' : 'flats').filter((f) => f.verdict === 'mismatch');
   if (wrong.length) {
@@ -147,51 +222,268 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
       return v ? `; the usual ${c!.label} here is ${v.frets.map((x) => (x === null ? 'x' : x)).join('-')}` : '';
     };
     const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}${f.claimed ? right(f.claimed) : ''}`).join('; ');
-    return `[App check, not from the user] The app's theory engine read the shapes in your answer (${tuning.strings.length} strings, lowest-listed first): ${list}. Write one short correction line starting "Correction:" that gives the usual shape named here, in the user's language. Do not repeat the rest of your answer.`;
+    return { mode: 'stop', problem: `The app's theory engine read the shapes in your answer (${tuning.strings.length} strings, lowest-listed first): ${list}.`, says: "gives the usual shape named here, in the user's language" };
   }
   const frets = findFretClaims(text, tuning).filter((f) => f.verdict === 'mismatch');
   if (frets.length) {
     const list = frets.map((f) => `fret ${f.fret} on the ${f.string} string is ${f.actual}, not ${f.claimed}`).join('; ');
-    return `[App check, not from the user] The app's fretboard engine read the notes in your answer (${ws.tuning} tuning): ${list}. Check with fretboard_notes if you need to, then write one short correction line starting "Correction:" that says which fret and string really give the note, in the user's language. Do not repeat the rest of your answer.`;
+    return { mode: 'stop', problem: `The app's fretboard engine read the notes in your answer (${ws.tuning} tuning): ${list}.`, tools: 'Check with fretboard_notes if you need to.', says: "says which fret and string really give the note, in the user's language" };
   }
   const clashes = findOpenClashes(text, tuning);
   if (clashes.length) {
     const list = clashes.map((c) => `"${c.sentence}" calls the ${c.string} string open and also frets it at fret ${c.fret}`).join('; ');
-    return `[App check, not from the user] The app read your answer: ${list}. One shape cannot do both. Check the shape with chord_voicings (its byString lists every string), then write one short correction line starting "Correction:" that says which strings are open, in the user's language. Do not repeat the rest of your answer.`;
+    return { mode: 'stop', problem: `The app read your answer: ${list}. One shape cannot do both.`, tools: 'Check the shape with chord_voicings (its byString lists every string).', says: "says which strings are open, in the user's language" };
   }
   const openClaims = findOpenStringClaims(text, tuning);
   if (openClaims.length) {
     const open = tuning.strings.map((m) => `${['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`).join(', ');
     const list = openClaims.map((c) => `${c.claimed} is not an open string here (it is ${c.expected})`).join('; ');
-    return `[App check, not from the user] The app read the open strings in your answer: ${list}. This ${ws.instrument} in ${ws.tuning} tuning has open strings ${open} (lowest first). Write one short correction line starting "Correction:" that names the open strings exactly as listed here. Do not repeat the rest of your answer.`;
+    return { mode: 'stop', problem: `The app read the open strings in your answer: ${list}. This ${ws.instrument} in ${ws.tuning} tuning has open strings ${open} (lowest first).`, says: 'names the open strings exactly as listed here' };
+  }
+  const noSuch = NO_SUCH_STRING[ws.instrument]?.exec(text);
+  if (noSuch && !/guitar|bass|ukulele|banjo|mandolin/i.test(text.slice(Math.max(0, noSuch.index - 40), noSuch.index + noSuch[0].length + 40))) {
+    return { mode: 'stop', problem: `Your answer says "${noSuch[0]}", but a ${ws.instrument} has no such string.`, says: `names the strings of a ${ws.instrument} only as the tool listed them (${getTuning(ws.instrument, ws.tuning).strings.length} strings)` };
+  }
+  const octaves = OCTAVES_OF_MIDDLE_C.exec(text);
+  if (octaves) {
+    const before = [...text.slice(Math.max(0, octaves.index - 30), octaves.index).matchAll(PITCH)].pop();
+    if (before && before[1] === 'C' && !before[2]) {
+      const off = Number(before[3]) - 4;
+      const want = (WORD_NUMBER[octaves[1].toLowerCase()] ?? 0) * (/below|under/i.test(octaves[2]) ? -1 : 1);
+      if (off !== want) {
+        return { mode: 'stop', problem: `Your answer says "${before[0]} (${octaves[0]})", but ${before[0]} is ${Math.abs(off)} octave${Math.abs(off) === 1 ? '' : 's'} ${off < 0 ? 'below' : 'above'} middle C (C4).`, says: 'gives the octave of each note as its name shows it, counting from middle C (C4)' };
+      }
+    }
+  }
+  if (ws.instrument !== 'piano') {
+    const tuned = new Set(TUNINGS_OF(ws.instrument).flatMap((t) => t.strings));
+    for (const run of text.matchAll(PITCH_RUN)) {
+      const pitches = [...run[0].matchAll(PITCH)].map((m) => 12 * (Number(m[3]) + 1) + pc(parseNote(`${m[1]}${m[2]}`)!));
+      if (pitches.some((p) => !tuned.has(p))) {
+        const real = TUNINGS_OF(ws.instrument).map((t) => t.name).join('; ');
+        return { mode: 'stop', problem: `Your answer lists the notes "${run[0]}" as strings, but the app's ${ws.instrument} tunings are ${real}.`, says: 'lists the strings of a tuning exactly as the app gives it (or says it has no verified list)' };
+      }
+    }
+  }
+  if (/\barranged for bass\b|\bbass (?:arrangement|tab)\b/i.test(text) && step.urls?.some((u) => /guitar/i.test(u))) {
+    return { mode: 'stop', problem: 'Your answer calls this a bass arrangement, but the tab the app loaded is a guitar tab.', says: 'calls the tab a guitar fingerstyle arrangement, and teaches only the bass notes the card shows' };
   }
   if (BOWED.has(ws.instrument)) {
     const fret = BOWED_FRET.exec(text);
-    if (fret) {
-      return `[App check, not from the user] Your answer says "${fret[0]}", but a ${ws.instrument} has no frets. Write one short correction line starting "Correction:" that takes it back and names the place by its note and finger instead (a bowed instrument's fingers are on the fingerboard, in first position unless a teacher says otherwise). The user cannot see this check: do not mention it. Do not repeat the rest of your answer.`;
-    }
+    if (fret) return { mode: 'stop', problem: `Your answer says "${fret[0]}", but a ${ws.instrument} has no frets.`, says: "names the place by its note and finger instead (a bowed instrument's fingers are on the fingerboard, in first position unless a teacher says otherwise)" };
+  }
+  const fifth = ws.instrument !== 'piano' ? FINGER_ABOVE_FOUR.exec(text) : null;
+  if (fifth) {
+    return { mode: 'stop', problem: `Your answer says "${fifth[0]}", but the fingering hand of a ${ws.instrument} player uses fingers 1 to 4 (index, middle, ring, little). There is no finger 5 or higher.`, says: 'uses only fingers 1 to 4, and gives no finger for a note it has no verified fingering for' };
   }
   const bowed = findBowedFingerClaims(text, ws.instrument, tuning);
   if (bowed.length) {
     const list = bowed.slice(0, 6).map((c) => `${c.claimed}: ${c.actual}`).join('; ');
-    return `[App check, not from the user] The app checked the fingers in your answer against first position on this ${ws.instrument}: ${list}. A bowed instrument has no frets, and the app knows fingers only in first position (the lists your tools returned). Write one short correction line starting "Correction:" that takes the wrong fingers back, gives the right finger for any note it lists, and says the app has no verified fingering for the rest (a second octave, a higher position, a shift): the learner should ask a teacher or use a scale book. The user cannot see tools or this check: do not mention them. Do not repeat the rest of your answer.`;
+    return {
+      mode: 'stop',
+      problem: `The app checked the fingers in your answer against first position on this ${ws.instrument}: ${list}. A bowed instrument has no frets, and the app knows fingers only in first position (the lists your tools returned).`,
+      says: 'takes the wrong fingers back, gives the right finger for any note it lists, and says the app has no verified fingering for the rest (a second octave, a higher position, a shift): the learner should ask a teacher or use a scale book',
+    };
   }
   if (ws.instrument !== 'guitar' && !step.gaveFingers && notedFingers(text) >= 3) {
-    return `[App check, not from the user] Your answer gives fingers for notes or chords, but no tool this turn returned any, so they are from memory and may be wrong. ${ws.instrument === 'piano' ? 'lookup_chord returns the keys and fingers of a piano chord' : 'lookup_chord, fretboard_notes or show_on_fretboard return the fingers'}. Either call the tool for what you described and use its fingers exactly, or write one short correction line starting "Correction:" that takes the fingers back and says plainly that these fingers are not checked, so the learner should confirm them with a teacher. The user cannot see tools or this check: do not mention them. Do not repeat the rest of your answer.`;
+    const hint = ws.instrument === 'piano' ? 'lookup_chord returns the keys and fingers of a piano chord' : 'lookup_chord, fretboard_notes or show_on_fretboard return the fingers';
+    return {
+      mode: 'stop',
+      problem: 'Your answer gives fingers for notes or chords, but no tool this turn returned any, so they are from memory and may be wrong.',
+      tools: `${hint}: call the tool for what you described and use its fingers exactly. If you cannot, leave the fingers out and say plainly that these fingers are not checked, so the learner should confirm them with a teacher.`,
+      says: 'uses only fingers a tool returned, or none',
+      needsTool: true,
+      append: 'Either call the tool for what you described and use its fingers exactly, or write one short correction line starting "Correction:" that takes the fingers back and says plainly that these fingers are not checked, so the learner should confirm them with a teacher. Do not repeat the rest of your answer.',
+    };
   }
-  if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
-    return '[App check, not from the user] Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing. Call the display tool for what you described now. Write nothing more unless the tool result changes what you said.';
-  }
-  if (!step.called.length && noteNames(text) >= 3) {
-    return '[App check, not from the user] You stated note or chord facts without checking them with a tool. Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly. If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If what the tools returned agrees with what you wrote, add nothing at all: no "Correction", no restating the notes, no extra octaves. The user cannot see this check, so never mention it or say that your answer is accurate, correct or checked.';
+  const stray = step.numerals?.length ? strayNumerals(text, step.numerals) : [];
+  if (stray.length) {
+    return {
+      mode: 'stop',
+      problem: `Your answer writes the progression "${stray[0]}" in Roman numerals, but the lookups this turn gave only these numerals: ${[...new Set(step.numerals)].slice(0, 12).join(', ')}. Numerals you recalled or worked out yourself may be wrong.`,
+      says: "gives the progression with the numerals the lookup returned (or drops the numerals), in the user's language",
+      append: 'Write one short correction line starting "Correction:" that gives the progression with the numerals the lookup returned (or drops the numerals), in the user\'s language. If you meant a different song or a general idea, write nothing at all.',
+    };
   }
   if (step.noFingering && FINGER_RUN.test(text)) {
-    return '[App check, not from the user] The scale lookup holds no verified fingering for this scale, yet your answer gives fingers. Write one short correction line: say the app has no verified fingering for this scale, so the learner should check a scale book or ask a teacher, and take the fingers back. The notes stay. Do not repeat the rest of your answer.';
+    return { mode: 'stop', problem: 'The scale lookup holds no verified fingering for this scale, yet your answer gives fingers.', says: 'says the app has no verified fingering for this scale, so the learner should check a scale book or ask a teacher, and leaves the fingers out (the notes stay)' };
   }
-  if (step.fromMemory && !/\b(memory|unchecked|unverified|not checked|haven't checked|have not checked)\b/i.test(text)) {
-    return '[App check, not from the user] The card was written from memory, not from a checked source, and your answer does not say so. Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.';
+  if (CLAIMS_DISPLAY.test(text) && !step.called.some((t) => SHOWS.has(t))) {
+    if (!final) return 'defer';
+    return {
+      mode: 'stop',
+      problem: 'Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing.',
+      tools: 'Call the display tool for what you described now.',
+      says: 'describes only what the display tool put on screen',
+      needsTool: true,
+      append: 'Write nothing more unless the tool result changes what you said.',
+    };
+  }
+  if (!step.called.length && noteNames(text) >= 3) {
+    if (!final) return 'defer';
+    return {
+      mode: 'stop',
+      problem: 'You stated note or chord facts without checking them with a tool.',
+      tools: 'Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly.',
+      says: 'gives only the notes and octaves those tools returned',
+      needsTool: true,
+      append: 'If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If what the tools returned agrees with what you wrote, add nothing at all: no "Correction", no restating the notes, no extra octaves. Never say that your answer is accurate, correct or checked.',
+    };
+  }
+  if (final && step.fromMemory && !/\b(memory|unchecked|unverified|not checked|haven't checked|have not checked)\b/i.test(text)) {
+    return { mode: 'add', problem: 'The card was written from memory, not from a checked source, and your answer does not say so.', says: 'says the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording', append: 'Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.' };
   }
   return null;
+}
+
+/**
+ * The note for an answer the model has finished, written after it was shown: one more step with a note that asks
+ * for the fix. Used for an answer with no words at all (the tools ran, nothing was written), and by the tests.
+ */
+export function reviewAnswer(step: StepView, ws: Workspace): string | null {
+  if (!step.text.trim()) {
+    // Tools ran but no answer was written: the user sees cards with no explanation.
+    const worked = step.called.filter((t) => t !== 'offer_followups' && t !== 'ask_user');
+    return worked.length ? `${TAG} Your tools ran but you wrote no answer. Write the answer now from their results, as your instructions describe. Do not call the same tools again.` : null;
+  }
+  const issue = findIssue(step, ws, true);
+  return issue && issue !== 'defer' ? correctionNote(issue) : null;
+}
+
+/** The first end of a sentence or line in the text, as the index just after it, or 0 when none has finished yet. */
+function sentenceEnd(text: string): number {
+  const m = /[.!?…]["'”’)*_\]]*(?=\s)|\n/.exec(text);
+  return m ? m.index + m[0].length : 0;
+}
+
+export interface Gate {
+  /** False once the answer has been reviewed: from then on nothing is held. */
+  active(): boolean;
+  /** Everything the step has said so far (the earlier steps' words are the gate's own business). */
+  check(draft: string, final: boolean): Issue | 'defer' | null;
+  /** The check found something: the sentence it stopped at, and what was wrong. */
+  onIssue(issue: Issue, held: string): void;
+}
+
+/**
+ * Reads each answer one sentence ahead of the user. A sentence goes out once the answer so far passes the checks;
+ * the first sentence that does not is held back with the rest of that step's words, and the model is asked to
+ * carry on from there with it put right (see stopNote). So a wrong shape, fret, finger or numeral is not shown and
+ * then corrected: it is never shown. A claim that depends on what the step goes on to do (that a card is on screen)
+ * waits for the step to end. Streaming is otherwise unchanged. One review per answer: after it, text passes straight through.
+ */
+export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
+  return () => {
+    let passThrough = false;
+    let id = 'text';
+    let open = false; // a text block is open downstream
+    let shown = '';
+    let pending = '';
+    let hasTools = false;
+    let deferred = false;
+    let stopped = false;
+
+    const reset = () => { shown = ''; pending = ''; hasTools = false; deferred = false; stopped = false; open = false; };
+    const send = (c: TransformStreamDefaultController, text: string) => {
+      if (!text) return;
+      if (!open) { c.enqueue({ type: 'text-start', id } as never); open = true; }
+      c.enqueue({ type: 'text-delta', id, text } as never);
+      shown += text;
+    };
+    const close = (c: TransformStreamDefaultController) => {
+      if (open) c.enqueue({ type: 'text-end', id } as never);
+      open = false;
+    };
+    const stop = (issue: Issue, held: string) => {
+      stopped = true;
+      pending = '';
+      gate.onIssue(issue, held.trim());
+    };
+    // Sentences that pass go out; the first that does not stops the step's words.
+    const advance = (c: TransformStreamDefaultController) => {
+      while (!stopped && !deferred) {
+        const end = sentenceEnd(pending);
+        if (!end) return;
+        const sentence = pending.slice(0, end);
+        const r = gate.check(shown + sentence, false);
+        if (r === 'defer') { deferred = true; return; }
+        if (r) { stop(r, sentence); return; }
+        send(c, sentence);
+        pending = pending.slice(end);
+      }
+    };
+    // The step has ended (or is about to call a tool): what is left goes out, or is judged now.
+    const settle = (c: TransformStreamDefaultController, endOfStep: boolean) => {
+      if (!stopped && pending) {
+        const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : null;
+        if (r && r !== 'defer') {
+          if (r.mode === 'add') { send(c, pending); pending = ''; gate.onIssue(r, ''); }
+          else stop(r, pending);
+        } else {
+          send(c, pending);
+          pending = '';
+        }
+      } else if (!stopped && endOfStep && !hasTools) {
+        // Everything already went out; only a check on the whole answer is left (a line the answer lacks).
+        const r = gate.check(shown, true);
+        if (r && r !== 'defer') gate.onIssue(r, '');
+      }
+      close(c);
+    };
+
+    return new TransformStream({
+      transform(part, c) {
+        if (part.type === 'start-step') {
+          reset();
+          passThrough = !gate.active();
+          c.enqueue(part);
+          return;
+        }
+        if (passThrough) { c.enqueue(part); return; }
+        switch (part.type) {
+          case 'text-start':
+            id = part.id;
+            return;
+          case 'text-delta':
+            if (stopped) return;
+            pending += part.text;
+            advance(c);
+            return;
+          case 'text-end':
+            return;
+          case 'tool-input-start':
+          case 'tool-call':
+            if (!hasTools) {
+              hasTools = true;
+              deferred = false;
+              settle(c, false);
+            }
+            c.enqueue(part);
+            return;
+          case 'finish-step':
+            settle(c, true);
+            c.enqueue(part);
+            reset();
+            passThrough = !gate.active();
+            return;
+          case 'error':
+            // A dropped connection: what was held is released, so the cut guard sees the whole answer.
+            if (!stopped && pending) send(c, pending);
+            pending = '';
+            close(c);
+            c.enqueue(part);
+            return;
+          default:
+            c.enqueue(part);
+        }
+      },
+      flush(c) {
+        if (!stopped && pending) send(c, pending);
+        pending = '';
+        close(c);
+      },
+    });
+  };
 }
 
 export const CUT_NOTE = 'The connection to the model dropped before I finished. Say “carry on” and I will pick up from here.';

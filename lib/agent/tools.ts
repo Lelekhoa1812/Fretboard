@@ -14,7 +14,7 @@ import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
 import { findTabs, loadTabPage, songsterrIdOf, tabLinkIn, type FoundTab, type TabPage } from '../songs/tabpage';
 import { analyseTab, creditOf, namesSong, TEXTURE_LABEL } from '../songs/tabqa';
-import { keyOfChords, keyOfNotes, keysMatch, sameHarmony, soundingKey } from '../songs/harmony';
+import { keyOfChords, keyOfNotes, keysMatch, numeralsOf, sameHarmony, soundingKey } from '../songs/harmony';
 import { ugSearch, ugSheet, type UgSheet, type UgStrum } from '../songs/ultimate';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
@@ -1254,6 +1254,10 @@ const guitarTabs = tabs.length
         foundCapo = capoOf ?? 0;
         const strums = ugByUrl.get(best.url)?.strums ?? [];
         sheetStrums = strums.length ? { url: best.url, strums } : null;
+        // The chords as Roman numerals, in the key the sheet's own shapes sit in (so a capo changes nothing).
+        // The key is the one the shapes themselves sit in, found from the chords alone: a stated key may be the sounding one.
+        const shapesKey = best.sheet.chords.length >= 2 ? keyOfChords(best.sheet.chords) : null;
+        const numerals = shapesKey && shapesKey.fit >= 0.75 ? numeralsOf(best.sheet.chords.slice(0, 12), { tonic: shapesKey.tonic, minor: shapesKey.mode === 'minor' }) : null;
         if (tabKey) songCheck.tab = { verdict: tabKey.verdict, line: tabKey.line };
         return {
           ...guitarTabs,
@@ -1271,6 +1275,7 @@ const guitarTabs = tabs.length
           // A stray one-chord "Song" block (a tuning or capo line read as chords) is dropped when real sections exist.
           sections: (foundSections = best.sheet.sections.filter((x, _, all) => !(x.name === 'Song' && all.length > 1 && (new Set(x.chords).size < 2 || isChordLegend(x, all)))).slice(0, 12).map((x) => { const l = loopOf(x.chords.slice(0, 64)); return { name: x.name, chords: l.loop, repeats: l.times }; })),
           chords: best.sheet.chords,
+          ...(numerals ? { numerals } : {}),
           agreement: `${top.agree} of ${sources.length - 1} other sources agree on these chords`,
           ...(tabKey ? { checkedAgainstTab: tabKey.line } : {}),
           ...(strums.length ? { strumming: strums.map((x) => ({ part: x.part, pattern: x.pattern, bpm: x.bpm ?? null })) } : {}),
@@ -1280,7 +1285,7 @@ const guitarTabs = tabs.length
           note:
             'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
             (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
-            ' If sources disagree, say so.' +
+            ' If sources disagree, say so. Name a progression only with the numerals given (they are worked out in the song\'s key); never recall or work out numerals yourself. The others are other sheets\' versions, each with its own capo: do not mix them into one set or call one simpler unless it has fewer different chords.' +
             (strums.length ? ' The sheet\'s transcriber wrote down the strumming (strumming): call show_song with sourceStrum true so the card plays it, and say it is the strumming from the sheet.' : '') +
 
             tabNote +

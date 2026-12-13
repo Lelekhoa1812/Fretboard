@@ -32,13 +32,15 @@ interface Case {
   /** Facts a person checked against the instrument: the answer must say each, and must not say any of the others. */
   must?: RegExp[];
   forbid?: RegExp[];
+  /** The forbid list guards against facts from memory: when one of these tools ran, the facts came from it. */
+  forbidUnlessTool?: string[];
   /** Two facts that must not both appear (two keys mixed in one answer). */
   mixed?: [RegExp, RegExp];
 }
 
 export const CASES: Case[] = [
   // One octave from the low G (E string, fret 3) up to the open G string: G A B C D E F♯ G.
-  { id: 'bass-g-scale', instrument: 'bass4', ask: 'How do I play a G major scale on bass, one octave, with fingers?', must: [/fret 3|third fret/i, /(open G string|G string[^.]{0,40}open|octave G)/i], forbid: [/\bopen note\b/i] },
+  { id: 'bass-g-scale', instrument: 'bass4', ask: 'How do I play a G major scale on bass, one octave, with fingers?', must: [/fret 3|third fret|3rd fret/i, /(open G string|G string[^.]{0,40}open|octave G)/i], forbid: [/\bopen note\b/i] },
   { id: 'uke-c-scale', instrument: 'ukulele', ask: 'Show me a C major scale on ukulele, with fingers.', must: [/C string|open C/i] },
   // The record is in A (A F♯m D E). A sheet that says capo 2 over those same chords sounds in B (B G♯m E F♯): either key is honest, mixing the two is not, and a bassist never hears of a capo.
   { id: 'bass-song', instrument: 'bass4', ask: 'Teach me the bass part for Stand By Me by Ben E. King, I am a beginner', level: 'beginner', must: [/F(♯|#|-sharp| sharp)/i], forbid: [/A♭/, /\bcapo\b/i, /F(♯|#|-sharp| sharp)\s?major/i], mixed: [/F(♯|#)m/, /G(♯|#)m/] },
@@ -50,9 +52,9 @@ export const CASES: Case[] = [
   { id: 'bari-em-am', instrument: 'ukulele', tuning: 'baritone', ask: 'How do I play Em and Am on baritone ukulele, with fingers?' },
   { id: 'violin-d-scale', instrument: 'violin', ask: 'How do I play a D major scale on violin in first position, with fingers?' },
   // B is not on the D string in first position: B3 is the G string (second finger), B4 the A string (first finger).
-  { id: 'violin-song', instrument: 'violin', ask: 'Teach me Ode to Joy on violin, I am a beginner', level: 'beginner', forbid: [/D string[^.]{0,40}\bB\b/, /\b(I have|I've|I) opened\b/i, /\b[A-G][♯♭#]?[3-6]\b/, /\b(finger|fret) \d\b/i, /\b[AEDG] strings?\b/] },
+  { id: 'violin-song', instrument: 'violin', ask: 'Teach me Ode to Joy on violin, I am a beginner', level: 'beginner', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes'], forbid: [/D string[^.]{0,40}\bB\b/, /\b(I have|I've|I) opened\b/i, /\b[A-G][♯♭#]?[3-6]\b/, /\b(finger|fret) \d\b/i, /\b[AEDG] strings?\b/] },
   // Viola strings are C3 G3 D4 A4: middle C (C4) is the G string, third finger, in first position.
-  { id: 'viola-clef', instrument: 'viola', ask: 'How do I read alto clef, and where is middle C on the viola?', must: [/G string/i, /(finger 3|third finger|3rd finger)/i, /middle line/i], forbid: [/middle C (?:is|sits|lies|is played|can be found)[^.]{0,80}?(?<!not )(?<!not on )(?<!not the )\bC string/i, /shifted up one line/i] },
+  { id: 'viola-clef', instrument: 'viola', ask: 'How do I read alto clef, and where is middle C on the viola?', must: [/G string/i, /(finger 3|third finger|3rd finger)/i, /(?:middle|third)(?: \(third\))? line/i], forbid: [/middle C (?:is|sits|lies|is played|can be found)[^.]{0,80}?(?<!not )(?<!not on )(?<!not the )\bC string/i, /shifted up one line/i] },
   // Alto clef: lines F A C E G; the A major scale from the open A string is A B C♯ D E.
   { id: 'viola-scale', instrument: 'viola', ask: 'Show me an A major scale on viola in first position, with fingers.', must: [/A string/i] },
   // The cello reads bass clef, tenor clef for higher passages and treble for the highest; middle C is the first ledger line above the bass staff.
@@ -118,7 +120,7 @@ const FOREIGN: Record<string, RegExp> = {
 };
 const familyOf = (i: Instrument) => (i === 'piano' ? 'piano' : i === 'violin' || i === 'viola' || i === 'cello' ? 'bowed' : i.startsWith('bass') ? 'bass' : 'ukulele');
 
-interface Turn { text: string; tools: Array<{ name: string; input: unknown; output?: unknown }>; error?: string; ms: number; retried?: boolean }
+interface Turn { text: string; tools: Array<{ name: string; input: unknown; output?: unknown }>; error?: string; ms: number; retried?: boolean; /** App checks that held a sentence back or asked for a line (first words of each). */ reviews?: string[] }
 
 async function askCoach(c: Case): Promise<Turn> {
   const t0 = Date.now();
@@ -150,6 +152,7 @@ async function askCoach(c: Case): Promise<Turn> {
       try { p = JSON.parse(data); } catch { continue; }
       // Separate text parts (one per step), so a later correction does not look glued to the answer.
       if (p.type === 'text-start' && turn.text && !turn.text.endsWith('\n')) turn.text += '\n\n';
+      else if (p.type === 'steering-message') (turn.reviews ??= []).push(((p.parts as Array<{ text?: string }> | undefined) ?? []).map((x) => x.text ?? '').join(' ').slice(0, 900));
       else if (p.type === 'text-delta') turn.text += String(p.delta ?? '');
       else if (p.type === 'tool-input-available') {
         const t = { name: String(p.toolName), input: p.input };
@@ -187,8 +190,15 @@ export function judge(c: Case, turn: Turn): string[] {
   for (const f of findOpenClashes(text, tuning)) out.push(`calls the ${f.string} string open and frets it: "${f.sentence}"`);
   const fam = familyOf(c.instrument);
   // The app's own tab names ("Learn a piece tab") and the verb "pick the answer" are not a guitar's tab or plectrum.
-  const plain = text.replace(/\bFretboard\b/g, '').replace(/\b(Learn a piece|Learn|Practice|Listen|Coach|Playground|Write and record|Play)\s+tab\b/gi, '$1').replace(/\bpick(?=\s+(?:the|a|an|its|your|one|out|up|from|each|which|whether|any|between)\b)/gi, 'choose');
-  const foreign = FOREIGN[fam].exec(plain);
+  const plain = text.replace(/\bFretboard\b/g, '').replace(/\b(Learn a piece|Learn|Practice|Listen|Coach|Playground|Write and record|Play)\s+tab\b/gi, '$1').replace(/\bpick(?=\s+(?:the|a|an|its|your|one|out|up|from|each|which|whether|any|between|what|where|when|who|this|that|them|it|those)\b)/gi, 'choose');
+  // A word is a comparison, not a claim about this instrument, when another instrument is named just before it ("like a guitar's low E string").
+  const flags = FOREIGN[fam].flags.includes('g') ? FOREIGN[fam].flags : FOREIGN[fam].flags + 'g';
+  let foreign: RegExpExecArray | null = null;
+  for (const m of plain.matchAll(new RegExp(FOREIGN[fam].source, flags))) {
+    if (/\b(guitars?|basses?|bass guitars?|ukuleles?|violins?|violas?|cellos?|pianos?|keyboards?)\b[^.;]{0,25}$/i.test(plain.slice(Math.max(0, m.index! - 40), m.index!))) continue;
+    foreign = m as RegExpExecArray;
+    break;
+  }
   if (foreign) out.push(`word that does not fit ${c.instrument}: "${foreign[0]}"`);
   if (fam !== 'piano' && /\b(finger 5|fifth finger|5th finger)\b/i.test(text)) out.push('names a fifth fretting finger');
   if (fam !== 'piano') {
@@ -207,7 +217,8 @@ export function judge(c: Case, turn: Turn): string[] {
   }
   for (const re of c.must ?? []) if (!re.test(text)) out.push(`does not say what a person checked it must: ${re}`);
   if (c.mixed && c.mixed[0].test(text) && c.mixed[1].test(text)) out.push(`mixes two keys: ${c.mixed[0]} and ${c.mixed[1]}`);
-  for (const re of c.forbid ?? []) { const m = re.exec(text); if (m) out.push(`says what a person checked it must not: "${m[0]}"`); }
+  const backed = c.forbidUnlessTool?.some((t) => turn.tools.some((x) => x.name === t));
+  for (const re of backed ? [] : c.forbid ?? []) { const m = re.exec(text); if (m) out.push(`says what a person checked it must not: "${m[0]}"`); }
   // Fingers for a whole piece with no tool that gave them are guessed.
   const fingerClaims = (text.match(FINGER_CLAIM) ?? []).length;
   if (fingerClaims >= 3 && !turn.tools.some(gaveFingers)) out.push(`${fingerClaims} finger numbers and no tool gave them`);
@@ -219,7 +230,8 @@ export function judge(c: Case, turn: Turn): string[] {
   if (/connection to the model dropped/i.test(text)) out.push('answer cut off by the provider');
   // Maths markup shows as raw dollar signs in the chat.
   if (/\$[^$\s][^$\n]{0,12}\$/.test(text)) out.push('LaTeX in the answer text');
-  if (/\bCorrection:/.test(text)) out.push('needed an app correction (the first draft was wrong)');
+  // A held sentence is invisible to the learner; a visible correction means a wrong draft reached them.
+  if (/\bCorrection:/.test(text)) out.push('a wrong draft reached the learner and was corrected after');
   return [...new Set(out)];
 }
 
@@ -236,7 +248,7 @@ describe.skipIf(!URL_BASE)('the coach teaches each instrument (live)', () => {
       if (!REJUDGE && (/could not reach a model|HTTP 5\d\d/.test(turn.error ?? '') || /connection to the model dropped/i.test(turn.text))) turn = { ...(await askCoach(c)), retried: true };
       const findings = judge(c, turn);
       results.push({ id: label, findings, ms: turn.ms });
-      writeFileSync(`${dir}/${label}.json`, JSON.stringify({ case: { ...c, must: c.must?.map(String), forbid: c.forbid?.map(String) }, findings, text: turn.text, tools: turn.tools, error: turn.error, retried: turn.retried, ms: turn.ms }, null, 2));
+      writeFileSync(`${dir}/${label}.json`, JSON.stringify({ case: { ...c, must: c.must?.map(String), forbid: c.forbid?.map(String) }, findings, text: turn.text, tools: turn.tools, reviews: turn.reviews, error: turn.error, retried: turn.retried, ms: turn.ms }, null, 2));
       writeFileSync(`${dir}/summary.json`, JSON.stringify(results, null, 2));
       expect(findings).toEqual([]);
     });
