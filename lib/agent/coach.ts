@@ -39,7 +39,7 @@ export async function runCoach(opts: CoachRunOptions) {
   const called: string[] = [];
   let said = '';
   let reviewed = false;
-  // Two reviews at most: the first stops a wrong sentence, the second the next time the same answer goes wrong.
+  // Three reviews at most: the first stops a wrong sentence, the second and third the next times the same answer goes wrong.
   let reviews = 0;
   let forceTool = false;
   let fromMemory = false;
@@ -53,7 +53,7 @@ export async function runCoach(opts: CoachRunOptions) {
   const instructions = buildInstructions();
   // Each answer is read a sentence ahead of the user: what the app finds wrong is held back, never shown and then corrected.
   const gate: Gate = {
-    active: () => reviews < 2,
+    active: () => reviews < 3,
     check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights }, workspace, final),
     onIssue: (issue, held) => {
       reviewed = true;

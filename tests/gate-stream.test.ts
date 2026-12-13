@@ -21,7 +21,7 @@ async function runGate(parts: unknown[], gate: Gate) {
   return out;
 }
 
-function gateFor(instrument: 'viola' | 'piano', held: Array<{ problem: string; held: string }>, called: string[] = []): Gate {
+function gateFor(instrument: 'viola' | 'piano' | 'violin' | 'cello', held: Array<{ problem: string; held: string }>, called: string[] = []): Gate {
   const ws = workspaceSchema.parse({ instrument, tuning: 'standard' });
   return {
     active: () => true,
@@ -64,5 +64,25 @@ describe('the gate reads the last sentence of an answer', () => {
     );
     expect(held).toHaveLength(1);
     expect(held[0].problem).toMatch(/ends on a promise/);
+  });
+  it('judges a sentence that waits for the whole answer when the answer continues after a tool step', async () => {
+    const held: Array<{ problem: string; held: string }> = [];
+    await runGate(
+      [
+        { type: 'start-step' },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', text: 'Shift to third position on the D string.' },
+        { type: 'text-end', id: 't' },
+        { type: 'tool-call', toolCallId: 'x', toolName: 'show_tab', input: {} },
+        { type: 'finish-step' },
+        { type: 'start-step' },
+        { type: 'text-start', id: 'u' },
+        { type: 'text-delta', id: 'u', text: 'The app checks first position only, and a teacher can show the shifts.' },
+        { type: 'text-end', id: 'u' },
+        { type: 'finish-step' },
+      ],
+      gateFor('violin', held, ['show_tab']),
+    );
+    expect(held).toHaveLength(0);
   });
 });

@@ -214,6 +214,15 @@ export function stopNote(i: Issue, held: string): string {
  */
 /** A piano fingering given as a pair of fingers ("fingers 1 and 5"), anywhere in the text (a line need not name a note). */
 const PIANO_FINGER_PAIR = /\bfingers?\s+[1-5]\s*(?:and|or|,|&|-|–)\s*[1-5]\b/i;
+/** Finger numbers in any common form: "finger 1", "fingers 2, 3", "thumb 1", "index (2)", "1st finger". */
+function fingerMentions(text: string): number {
+  let n = 0;
+  for (const m of text.matchAll(/\b(?:fingers?|thumb|index|middle|ring|pinky|pinkie|little)\s*\(?\s*([1-5](?:\s*(?:,|and|or|&|-|–)\s*[1-5])*)/gi)) {
+    n += (m[1].match(/[1-5]/g) ?? []).length;
+  }
+  for (const _ of text.matchAll(/\b[1-5](?:st|nd|rd|th)\s+finger\b/gi)) n++;
+  return n;
+}
 /** A run of four or more finger numbers, such as 1-2-3-4 (a single "finger 1" is not a run). */
 const PIANO_FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b/;
 
@@ -292,7 +301,11 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       says: 'takes the wrong fingers back, gives the right finger for any note it lists, and says the app has no verified fingering for the rest (a second octave, a higher position, a shift): the learner should ask a teacher or use a scale book',
     };
   }
-  if (ws.instrument !== 'guitar' && !step.gaveFingers && (notedFingers(text) >= 3 || (ws.instrument === 'piano' && !step.noFingering && !step.called.includes('lookup_scale') && (PIANO_FINGER_PAIR.test(text) || PIANO_FINGER_RUN.test(text))))) {
+  // Piano has no tab: a piano piece is a score or a card, and the answer says so.
+  if (ws.instrument === 'piano' && /\btabs?\b/i.test(text)) {
+    return { mode: 'stop', problem: 'Your answer calls a piano piece a tab, and piano has no tab.', says: 'calls it a score or a card, not a tab' };
+  }
+  if (ws.instrument !== 'guitar' && !step.gaveFingers && !step.noFingering && !step.called.includes('lookup_scale') && !step.called.includes('save_practice_plan') && (notedFingers(text) >= 3 || fingerMentions(text) >= 2 || (ws.instrument === 'piano' && (PIANO_FINGER_PAIR.test(text) || PIANO_FINGER_RUN.test(text))))) {
     const hint = ws.instrument === 'piano' ? 'lookup_chord returns the keys and fingers of a piano chord' : 'lookup_chord, fretboard_notes or show_on_fretboard return the fingers';
     return {
       mode: 'stop',
@@ -407,6 +420,8 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
     let hasTools = false;
     let deferred = false;
     let stopped = false;
+    // Words that wait for the whole answer carry over a tool step, and are judged with the words that follow.
+    let carry = '';
 
     const reset = () => { shown = ''; pending = ''; hasTools = false; deferred = false; stopped = false; open = false; };
     const send = (c: TransformStreamDefaultController, text: string) => {
@@ -442,7 +457,10 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       if (!stopped && pending) {
         // A step's last words are checked as a whole answer when nothing follows them; before a tool call they are checked as they stand.
         const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : gate.check(shown + pending, false);
-        if (r && r !== 'defer') {
+        if (r === 'defer') {
+          carry = pending;
+          pending = '';
+        } else if (r) {
           if (r.mode === 'add') { send(c, pending); pending = ''; gate.onIssue(r, ''); }
           else stop(r, pending);
         } else {
@@ -462,6 +480,11 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
         if (part.type === 'start-step') {
           reset();
           passThrough = !gate.active();
+          if (carry) {
+            if (passThrough) send(c, carry);
+            else pending = carry;
+            carry = '';
+          }
           c.enqueue(part);
           return;
         }
@@ -494,7 +517,8 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
             return;
           case 'error':
             // A dropped connection: what was held is released, so the cut guard sees the whole answer.
-            if (!stopped && pending) send(c, pending);
+            if (!stopped && (carry || pending)) send(c, carry + pending);
+            carry = '';
             pending = '';
             close(c);
             c.enqueue(part);
@@ -504,7 +528,8 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
         }
       },
       flush(c) {
-        if (!stopped && pending) send(c, pending);
+        if (!stopped && (carry || pending)) send(c, carry + pending);
+        carry = '';
         pending = '';
         close(c);
       },

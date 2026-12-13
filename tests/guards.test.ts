@@ -426,4 +426,15 @@ describe('the last sentence of an answer can be a promise', () => {
     const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
     expect(reviewAnswer({ text: 'For the octaves, use fingers 1 and 5, or fingers 2 and 5.', called: ['find_piece'] }, piano)).toMatch(/finger/);
   });
+  it('holds a piano answer that calls the piece a tab', () => {
+    const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'Paste the score and I will create a playable tab card with the right-hand fingering.', called: ['find_piece'] }, piano)).toMatch(/piano has no tab/);
+    expect(reviewAnswer({ text: 'Paste the score and I will create a playable card for the right hand.', called: ['find_piece'] }, piano)).toBeNull();
+  });
+  it('holds finger numbers in the forms a cello or piano answer uses (fingers 2, 3, 4; thumb 1; 1st finger)', () => {
+    const cello = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'Fingers 2, 3, 4 work primarily above the thumb.', called: ['find_piece'] }, cello)).toMatch(/finger/);
+    expect(reviewAnswer({ text: 'The left hand plays the root with the thumb 1 and the octave with the 5th finger.', called: ['find_piece'] }, workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' }))).toMatch(/finger/);
+    expect(reviewAnswer({ text: 'Fingers 2, 3, 4 work primarily above the thumb.', called: ['lookup_scale'] }, cello)).toBeNull();
+  });
 });
