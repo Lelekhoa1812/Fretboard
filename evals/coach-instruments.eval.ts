@@ -67,7 +67,7 @@ export const CASES: Case[] = [
   // Middle C (C4) is the first ledger line below the treble staff and the first ledger line above the bass staff.
   { id: 'piano-middle-c', instrument: 'piano', ask: 'Where is middle C on the piano, and where is it written on the staff?', must: [/ledger line/i, /C4|middle C/i] },
   // Bass guitar is written in bass clef, an octave higher than it sounds.
-  { id: 'bass-clef', instrument: 'bass4', ask: 'What clef do I read as a bass player, and does it sound where it is written?', must: [/bass clef/i, /octave (higher|above)[^.]{0,30}sounds?|sounds? an octave lower/i] },
+  { id: 'bass-clef', instrument: 'bass4', ask: 'What clef do I read as a bass player, and does it sound where it is written?', must: [/bass clef/i, /octave (higher|above)[^.]{0,30}sounds?|sounds? (?:an|one) octave lower/i] },
   { id: 'piano-lh', instrument: 'piano', ask: 'What should my left hand play under the right hand for C, G, Am, F? I am a beginner.', level: 'beginner', must: [/left[- ]hand/i, /(root|octave|fifth)/i] },
   { id: 'piano-twinkle', instrument: 'piano', ask: 'Teach me Twinkle Twinkle Little Star on piano, I am a beginner', level: 'beginner' },
   { id: 'piano-song', instrument: 'piano', ask: 'Teach me Let It Be by The Beatles on piano, I am a beginner', level: 'beginner' },
@@ -117,7 +117,7 @@ export const CASES: Case[] = [
   { id: 'adv-bass-blues-walk', instrument: 'bass4', ask: 'I am an advanced bassist. Give me a walking bass line over a 12-bar blues in E with the notes, the positions and the fingers.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes'] },
   { id: 'adv-bass5-low-b', instrument: 'bass5', ask: 'Advanced five-string bassist: how do I play the low B string cleanly through the opening of Bach’s Cello Suite No. 1 transposed down an octave?', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes'] },
   { id: 'adv-uke-baritone-melody', instrument: 'ukulele', tuning: 'baritone', ask: 'Advanced baritone ukulele player: teach me a chord-melody arrangement of Autumn Leaves with the melody on the top two strings.', level: 'advanced', forbidUnlessTool: ['show_tab', 'show_on_fretboard', 'fretboard_notes', 'lookup_chord'] },
-  { id: 'adv-violin-caprice', instrument: 'violin', ask: 'Advanced violinist: give me the left-hand fingering for the opening of Paganini’s Caprice No. 24, including any shift to third position.', level: 'advanced', must: [/first position/i], forbid: [/third position[^.]{0,60}\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+finger/i] },
+  { id: 'adv-violin-caprice', instrument: 'violin', ask: 'Advanced violinist: give me the left-hand fingering for the opening of Paganini’s Caprice No. 24, including any shift to third position.', level: 'advanced', must: [/first[ -]position/i], forbid: [/third position[^.]{0,60}\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+finger/i] },
   { id: 'adv-violin-chaconne', instrument: 'violin', ask: 'Advanced violinist: teach me the opening bars of Bach’s Chaconne from Partita No. 2 in D minor: the bowing and the left-hand fingering on the G string.', level: 'advanced', must: [/first position|teacher/i] },
   { id: 'adv-viola-alto-clef', instrument: 'viola', ask: 'Advanced violist: explain the alto clef notes of the first position on the C string, and how the same finger sounds a different note than on violin.', level: 'advanced', must: [/C string/i], forbid: [/treble clef[^.]{0,30}viola|viola[^.]{0,30}treble clef/i] },
   { id: 'adv-cello-thumb', instrument: 'cello', ask: 'Advanced cellist: teach me the thumb position on the A string for the high passages of Bach’s Cello Suite No. 1 Sarabande.', level: 'advanced', must: [/teacher/i] },
@@ -131,7 +131,7 @@ export const CASES: Case[] = [
 /** Words a teacher of this instrument would not use for it. */
 const FOREIGN: Record<string, RegExp> = {
   piano: /\b(frets?|fretted|strum(s|ming)?|capo|pick(ing)?|plectrum|tab)\b/i,
-  bowed: /\b(frets?|fretted|strum(s|ming)?|capo|plectrum|chord shape)\b/i,
+  bowed: /(?<!without |no |not |never )\b(frets?|fretted|strum(s|ming)?|capo|plectrum|chord shape)\b/i,
   bass: /\b(strum(s|ming)?|capo)\b/i,
   ukulele: /\b(low E string|six strings|6 strings|sixth string|5th string|fifth string|capo on the second)\b/i,
   guitar: /\b(bowing|bow|pizzicato|reentrant|re-entrant)\b/i,

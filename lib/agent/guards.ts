@@ -182,8 +182,11 @@ const SILENT = 'The user cannot see this check: do not mention it.';
 
 /** What the app found wrong with an answer, in parts, so the same finding can stop an answer or correct one. */
 export interface Issue {
-  /** stop: a wrong claim, caught before the user reads it. add: nothing wrong was said, a line is missing. */
-  mode: 'stop' | 'add';
+  /** stop: a wrong claim, caught before the user reads it. add: nothing wrong was said, a correction line is missing.
+   * append: a fixed line the app adds after a final answer that lacks it, with no model step and no correction label. */
+  mode: 'stop' | 'add' | 'append';
+  /** The fixed line an append issue adds. */
+  line?: string;
   /** What the app found. */
   problem: string;
   /** What a right answer says here, as a verb phrase ("gives the usual shape named here"). */
@@ -192,8 +195,6 @@ export interface Issue {
   tools?: string;
   /** The instruction for a correction line, where the usual one does not fit. */
   append?: string;
-  /** A tool has to run before the answer goes on, so the next step must call one. */
-  needsTool?: boolean;
 }
 
 /** A correction written after the wrong answer was already shown. */
@@ -203,7 +204,7 @@ export function correctionNote(i: Issue): string {
 
 /** The answer was stopped before a wrong sentence reached the user: the model carries on from there. */
 export function stopNote(i: Issue, held: string): string {
-  if (i.mode === 'add' || !held) return correctionNote(i);
+  if (i.mode !== 'stop' || !held) return correctionNote(i);
   return `${TAG} Your answer was stopped before this sentence, so the user has not read it: “${held.slice(0, 200)}”. ${i.problem} ${i.tools ? `${i.tools} ` : ''}Then carry on from where it stopped, with this put right: your answer ${i.says}. Do not repeat what the user has already read. The user never saw the stopped sentence: do not say anything was corrected or changed, never write "Correction", and do not mention this check.`;
 }
 
@@ -223,12 +224,20 @@ function fingerMentions(text: string): number {
   for (const _ of text.matchAll(/\b[1-5](?:st|nd|rd|th)\s+finger\b/gi)) n++;
   return n;
 }
+/** A run of three or more finger numbers from 0 (open) to 4, such as 0-1-2-3: a bowed fingering, not a string list. */
+const BOWED_FINGER_RUN = /\b[0-4](?:\s*[-–]\s*[0-4]){2,}\b/;
 /** A run of four or more finger numbers, such as 1-2-3-4 (a single "finger 1" is not a run). */
 const PIANO_FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b/;
 
 export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 'defer' | null {
   const text = step.text;
   const tuning = getTuning(ws.instrument, ws.tuning);
+  // A seven- or eight-string tuning is not one the app stores: its note list is not checked, so the answer must not give one as the strings.
+  // Note names with or without octaves ("B1, E2" or "B, E, A"): five or more, in an answer about a seven- or eight-string tuning, are a list of its strings.
+  const names = (text.match(/\b[A-G][#♯b♭]?-?\d\b/g) ?? []).length + (text.match(/\b[A-G][#♯b♭]?\b/g) ?? []).length;
+  if (/\b(?:seven|7|eight|8)[- ]string\b/i.test(text) && (names >= 5 || (text.match(/\b[A-G][#♯b♭]?-?\d\b/g) ?? []).length >= 3)) {
+    return { mode: 'stop', problem: 'Your answer gives the note list of a seven- or eight-string tuning, which the app does not store or check.', says: 'says the app has no verified list for that tuning, and names only the strings the app knows' };
+  }
   const wrong = findShapes(text, tuning, ws.accidentals === 'sharps' ? 'sharps' : 'flats').filter((f) => f.verdict === 'mismatch');
   if (wrong.length) {
     // The engine's own shape for each claimed chord goes in the note, so the correction cannot repeat the mistake.
@@ -284,6 +293,9 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   if (/\barranged for bass\b|\bbass (?:arrangement|tab)\b/i.test(text) && step.urls?.some((u) => /guitar/i.test(u))) {
     return { mode: 'stop', problem: 'Your answer calls this a bass arrangement, but the tab the app loaded is a guitar tab.', says: 'calls the tab a guitar fingerstyle arrangement, and teaches only the bass notes the card shows' };
   }
+  if (BOWED.has(ws.instrument) && /(?<!guitar['’]?s?\s)(?<!\bno\s)(?<!\bwithout\s)\bfrets?\b/i.test(text)) {
+    return { mode: 'stop', problem: `Your answer says "frets", but a ${ws.instrument} has no frets.`, says: "names the place by its note and finger instead, or says a guitar's frets for comparison only" };
+  }
   if (BOWED.has(ws.instrument)) {
     const fret = BOWED_FRET.exec(text);
     if (fret) return { mode: 'stop', problem: `Your answer says "${fret[0]}", but a ${ws.instrument} has no frets.`, says: "names the place by its note and finger instead (a bowed instrument's fingers are on the fingerboard, in first position unless a teacher says otherwise)" };
@@ -291,6 +303,13 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   const fifth = ws.instrument !== 'piano' ? FINGER_ABOVE_FOUR.exec(text) : null;
   if (fifth) {
     return { mode: 'stop', problem: `Your answer says "${fifth[0]}", but the fingering hand of a ${ws.instrument} player uses fingers 1 to 4 (index, middle, ring, little). There is no finger 5 or higher.`, says: 'uses only fingers 1 to 4, and gives no finger for a note it has no verified fingering for' };
+  }
+  // A bowed answer's run of finger numbers (0-1-2-3 on the G string) with no fingers from a tool is a fingering the app did not check.
+  if (BOWED.has(ws.instrument) && !step.gaveFingers) {
+    const sentence = text.split(/(?<=[.;!?])\s+|\n+/).find((s) => BOWED_FINGER_RUN.test(s) && /\b(?:strings?|fingers?|fingering)\b/i.test(s));
+    if (sentence) {
+      return { mode: 'stop', problem: `Your answer gives a run of finger numbers ("${BOWED_FINGER_RUN.exec(sentence)?.[0]}") that no tool returned, and the app holds no verified fingering for this passage.`, says: 'gives no finger numbers for the passage, and says the app holds no verified fingering for it, so the learner should use a fingered edition or a teacher' };
+    }
   }
   const bowed = findBowedFingerClaims(text, ws.instrument, tuning);
   if (bowed.length) {
@@ -312,7 +331,6 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       problem: 'Your answer gives fingers for notes or chords, but no tool this turn returned any, so they are from memory and may be wrong.',
       tools: `${hint}: call the tool for what you described and use its fingers exactly. If you cannot, leave the fingers out and say plainly that these fingers are not checked, so the learner should confirm them with a teacher.`,
       says: 'uses only fingers a tool returned, or none',
-      needsTool: true,
       append: 'Either call the tool for what you described and use its fingers exactly, or write one short correction line starting "Correction:" that takes the fingers back and says plainly that these fingers are not checked, so the learner should confirm them with a teacher. Do not repeat the rest of your answer.',
     };
   }
@@ -335,7 +353,6 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       problem: 'Your answer says something is on the fretboard, but no display tool ran, so the user sees nothing.',
       tools: 'Call the display tool for what you described now.',
       says: 'describes only what the display tool put on screen',
-      needsTool: true,
       append: 'Write nothing more unless the tool result changes what you said.',
     };
   }
@@ -346,7 +363,6 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
       problem: 'You stated note or chord facts without checking them with a tool.',
       tools: 'Check them now with the theory tools (lookup_chord, lookup_scale, interval, key_harmony, fretboard_notes or read_staff) and copy their notes and octaves exactly.',
       says: 'gives only the notes and octaves those tools returned',
-      needsTool: true,
       append: 'If anything you wrote was wrong, write one short correction line starting "Correction:", in the user\'s language. If what the tools returned agrees with what you wrote, add nothing at all: no "Correction", no restating the notes, no extra octaves. Never say that your answer is accurate, correct or checked.',
     };
   }
@@ -359,9 +375,10 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
     return { mode: 'stop', problem: 'Your answer ends on a promise to look something up, so it teaches nothing yet.', says: 'gives the teaching from the tool output instead of saying it will look it up' };
   }
   // Bowed instruments: the app checks first position only. Talk of positions, shifts or fingers must say so and point to a teacher; judged on the whole answer.
-  if (BOWED.has(ws.instrument) && /\b(?:positions?|shifts?|shifting)\b/i.test(text) && !(/first position/i.test(text) && /\b(teacher|teach)\b/i.test(text))) {
+  if (BOWED.has(ws.instrument) && /\b(?:positions?|shifts?|shifting)\b/i.test(text) && !(/first[ -]position/i.test(text) && /\b(teacher|teach)\b/i.test(text))) {
     if (!final) return 'defer';
-    return { mode: 'stop', problem: 'Your answer teaches positions, shifts or fingers on a bowed instrument, and the app checks first position only.', says: 'says the app checks first position only, and points to a teacher for higher positions and shifts' };
+    // A missing disclosure, not a wrong claim: the app adds the line itself after the final answer, so no model step can stall or repeat it.
+    return { mode: 'append', line: 'The app checks first position only, so for higher positions and shifts on this instrument, a teacher is the best guide.', problem: 'Your answer teaches positions, shifts or fingers on a bowed instrument, and the app checks first position only.', says: 'says the app checks first position only, and points to a teacher for higher positions and shifts' };
   }
   // A rights claim about a piece is a fact the app checks, not the coach: only a tool may say a work is protected or free.
   const rights = /\b(?:is|it['’]?s|it is|are|stays?|remains?)\s+(?:still\s+)?(?:copyrighted|protected|under copyright|in the public domain|public domain)\b|\b(?:in|into|under)\s+(?:the\s+)?public[- ]domain\b|\bstill under copyright\b/i.exec(text);
@@ -388,10 +405,28 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
   return issue && issue !== 'defer' ? correctionNote(issue) : null;
 }
 
+// A full stop after one of these is not the end of a sentence: "Dr. Smith", "e.g. a scale"; and, before a number, "Suite No. 1", "Op. 28".
+const ABBREV = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|St|vs|cf|approx|e\.g|i\.e)$/;
+const ABBREV_BEFORE_NUMBER = /(?:^|[\s(])(?:No|Nos|Op|Vol|Bk|Nr|Pt)$/;
+
 /** The first end of a sentence or line in the text, as the index just after it, or 0 when none has finished yet. */
 function sentenceEnd(text: string): number {
-  const m = /[.!?…]["'”’)*_\]]*(?=\s)|\n/.exec(text);
-  return m ? m.index + m[0].length : 0;
+  const re = /[.!?…]["'”’)*_\]]*(?=\s)|\n/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const end = m.index + m[0].length;
+    if (m[0].startsWith('.')) {
+      const before = text.slice(0, m.index);
+      if (ABBREV.test(before)) continue;
+      if (ABBREV_BEFORE_NUMBER.test(before)) {
+        const rest = text.slice(end);
+        // The next word has not arrived yet: wait, so a number is not cut off from its "No.".
+        if (/^\s*$/.test(rest)) return 0;
+        if (/^\s+\d/.test(rest)) continue;
+      }
+    }
+    return end;
+  }
+  return 0;
 }
 
 export interface Gate {
@@ -412,7 +447,7 @@ export interface Gate {
  */
 export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
   return () => {
-    let passThrough = false;
+    let leftOut = false; // the fixed line for what could not be checked has gone out
     let id = 'text';
     let open = false; // a text block is open downstream
     let shown = '';
@@ -422,8 +457,24 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
     let stopped = false;
     // Words that wait for the whole answer carry over a tool step, and are judged with the words that follow.
     let carry = '';
+    // What earlier steps already showed: a step that carries on after a stop often starts over, and the user has read that part.
+    let before = '';
+    let skipping = false;
 
-    const reset = () => { shown = ''; pending = ''; hasTools = false; deferred = false; stopped = false; open = false; };
+    const reset = () => { before += shown; shown = ''; pending = ''; hasTools = false; deferred = false; stopped = false; open = false; };
+    const plain = (t: string) => t.toLowerCase().replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+    const repeated = (t: string) => { const n = plain(t); return n.length >= 25 && plain(before).includes(n); };
+    // The sentences at the start of a step that the user has already read are dropped; the first new words end the skipping.
+    const dropRepeats = (text: string): string => {
+      while (skipping && text) {
+        const end = sentenceEnd(text);
+        const sentence = end ? text.slice(0, end) : text;
+        if (!repeated(sentence)) { skipping = false; return text; }
+        text = end ? text.slice(end) : '';
+        if (!end) return '';
+      }
+      return text;
+    };
     const send = (c: TransformStreamDefaultController, text: string) => {
       if (!text) return;
       if (!open) { c.enqueue({ type: 'text-start', id } as never); open = true; }
@@ -434,9 +485,27 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       if (open) c.enqueue({ type: 'text-end', id } as never);
       open = false;
     };
-    const stop = (issue: Issue, held: string) => {
+    // A dropped connection: words still held are checked as they stand (the answer will not end), and a stop-level claim is withheld.
+    const releaseHeld = (c: TransformStreamDefaultController) => {
+      const held = carry + pending;
+      carry = '';
+      pending = '';
+      if (stopped || !held) return;
+      const r = gate.check(shown + held, false);
+      if (r && r !== 'defer' && r.mode === 'stop') return;
+      send(c, held);
+    };
+    const stop = (c: TransformStreamDefaultController, issue: Issue, held: string) => {
       stopped = true;
       pending = '';
+      // The reviews are spent: the model is not asked again, so what still fails the checks is left out, once, with a plain line saying so.
+      if (!gate.active()) {
+        if (!leftOut) {
+          leftOut = true;
+          send(c, `${shown && !/\s$/.test(shown) ? '\n\n' : ''}${LEFT_OUT}`);
+        }
+        return;
+      }
       gate.onIssue(issue, held.trim());
     };
     // Sentences that pass go out; the first that does not stops the step's words.
@@ -444,16 +513,21 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       while (!stopped && !deferred) {
         const end = sentenceEnd(pending);
         if (!end) return;
+        if (skipping) {
+          const rest = dropRepeats(pending);
+          if (rest !== pending) { pending = rest; continue; }
+        }
         const sentence = pending.slice(0, end);
         const r = gate.check(shown + sentence, false);
         if (r === 'defer') { deferred = true; return; }
-        if (r) { stop(r, sentence); return; }
+        if (r) { stop(c, r, sentence); return; }
         send(c, sentence);
         pending = pending.slice(end);
       }
     };
     // The step has ended (or is about to call a tool): what is left goes out, or is judged now.
     const settle = (c: TransformStreamDefaultController, endOfStep: boolean) => {
+      if (skipping && pending) pending = dropRepeats(pending);
       if (!stopped && pending) {
         // A step's last words are checked as a whole answer when nothing follows them; before a tool call they are checked as they stand.
         const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : gate.check(shown + pending, false);
@@ -461,8 +535,9 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
           carry = pending;
           pending = '';
         } else if (r) {
-          if (r.mode === 'add') { send(c, pending); pending = ''; gate.onIssue(r, ''); }
-          else stop(r, pending);
+          if (r.mode === 'append') { send(c, pending + (r.line ? `\n\n${r.line}` : '')); pending = ''; gate.onIssue(r, ''); }
+          else if (r.mode === 'add') { send(c, pending); pending = ''; gate.onIssue(r, ''); }
+          else stop(c, r, pending);
         } else {
           send(c, pending);
           pending = '';
@@ -470,7 +545,10 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       } else if (!stopped && endOfStep && !hasTools) {
         // Everything already went out; only a check on the whole answer is left (a line the answer lacks).
         const r = gate.check(shown, true);
-        if (r && r !== 'defer') gate.onIssue(r, '');
+        if (r && r !== 'defer') {
+          if (r.mode === 'append' && r.line) send(c, `\n\n${r.line}`);
+          gate.onIssue(r, '');
+        }
       }
       close(c);
     };
@@ -479,16 +557,14 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       transform(part, c) {
         if (part.type === 'start-step') {
           reset();
-          passThrough = !gate.active();
+          skipping = before.trim().length > 0;
           if (carry) {
-            if (passThrough) send(c, carry);
-            else pending = carry;
+            pending = carry;
             carry = '';
           }
           c.enqueue(part);
           return;
         }
-        if (passThrough) { c.enqueue(part); return; }
         switch (part.type) {
           case 'text-start':
             id = part.id;
@@ -513,13 +589,10 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
             settle(c, true);
             c.enqueue(part);
             reset();
-            passThrough = !gate.active();
             return;
           case 'error':
             // A dropped connection: what was held is released, so the cut guard sees the whole answer.
-            if (!stopped && (carry || pending)) send(c, carry + pending);
-            carry = '';
-            pending = '';
+            releaseHeld(c);
             close(c);
             c.enqueue(part);
             return;
@@ -536,6 +609,9 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
     });
   };
 }
+
+/** What the learner reads in place of words the app could not check once its reviews were spent. */
+export const LEFT_OUT = 'The app could not check the rest of this answer, so confirm it with a teacher.';
 
 export const CUT_NOTE = 'The connection to the model dropped before I finished. Say “carry on” and I will pick up from here.';
 

@@ -8,7 +8,7 @@ import { namesSong } from './tabqa';
  * Lyrics on these pages are dropped later by the chord-sheet reader, in code.
  */
 
-const UA = 'FretboardCoach/1.0 (+https://fretboard-ten.vercel.app)';
+const UA = 'FretboardCoach/1.0 (+https://fretboard-mu-two.vercel.app)';
 const SEARCH = 'https://www.ultimate-guitar.com/search.php';
 
 export interface UgVersion {

@@ -68,7 +68,7 @@ const STYLE = `
 `;
 
 function page(title: string, body: string): string {
-  return `<!DOCTYPE html><html lang="en-AU"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}<footer>Made with Fretboard · fretboard-ten.vercel.app</footer></body></html>`;
+  return `<!DOCTYPE html><html lang="en-AU"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}<footer>Made with Fretboard · fretboard-mu-two.vercel.app</footer></body></html>`;
 }
 
 export function lessonHandout(

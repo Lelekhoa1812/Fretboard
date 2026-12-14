@@ -24,7 +24,7 @@ const SONGSTERR = /(^|\.)songsterr\.com$/i;
 /** Where Songsterr serves each part's note data (fixed, so no address comes from the page). */
 const SONGSTERR_DATA = 'https://dqsljvtekg760.cloudfront.net';
 const MAX_BYTES = 3_000_000;
-const UA = 'FretboardCoach/1.0 (+https://fretboard-ten.vercel.app)';
+const UA = 'FretboardCoach/1.0 (+https://fretboard-mu-two.vercel.app)';
 
 /** A tab-site link in the user's text, if any. */
 export function tabLinkIn(text: string): string | null {

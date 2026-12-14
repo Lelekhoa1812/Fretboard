@@ -41,7 +41,6 @@ export async function runCoach(opts: CoachRunOptions) {
   let reviewed = false;
   // Four reviews at most: the first stops a wrong sentence, the rest the next times the same answer goes wrong; the step cap still bounds the run.
   let reviews = 0;
-  let forceTool = false;
   let fromMemory = false;
   let noFingering = false;
   let gaveFingers = false;
@@ -49,17 +48,21 @@ export async function runCoach(opts: CoachRunOptions) {
   const urls: string[] = [];
   let sourcedRights = false;
   let warnedLast = false;
+  // The last allowed step cannot be rewritten, so a sentence that fails its checks there is left out with a plain line, not held for a step that never comes.
+  let lastStep = false;
   let budgetSpent = false;
   const instructions = buildInstructions();
   // Each answer is read a sentence ahead of the user: what the app finds wrong is held back, never shown and then corrected.
   const gate: Gate = {
-    active: () => reviews < 4,
+    active: () => reviews < 4 && !lastStep,
     check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights }, workspace, final),
     onIssue: (issue, held) => {
+      // An appended line is the app's own words after the answer: nothing for the model to fix, so no note and no review.
+      if (issue.mode === 'append') return;
+      // Once the reviews are spent, nothing more is asked of the model (the gate leaves out what still fails and says so).
+      if (!gate.active()) return;
       reviewed = true;
       reviews++;
-      // A fix that needs a tool is not left to the model's goodwill: the next step has to call one.
-      if (issue.needsTool && issue.mode === 'stop' && held) forceTool = true;
       const note = stopNote(issue, held);
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });
       void steering.queue(note);
@@ -91,10 +94,9 @@ export async function runCoach(opts: CoachRunOptions) {
         warnedLast = true;
         void steering.queue('[App check, not from the user] This is your last step. Do not look anything up and do not narrate. Write the answer now from the tool results you have, and say plainly what you could not check.');
       }
-      if (stepNumber >= MAX_STEPS - 1) return { toolChoice: 'none' as const, activeTools: [] };
-      if (forceTool) {
-        forceTool = false;
-        return { toolChoice: 'required' as const };
+      if (stepNumber >= MAX_STEPS - 1) {
+        lastStep = true;
+        return { toolChoice: 'none' as const, activeTools: [] };
       }
       return undefined;
     },

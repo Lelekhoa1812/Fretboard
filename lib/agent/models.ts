@@ -77,6 +77,27 @@ function noteFailure(modelId: string, err: unknown) {
   if (unavailable(err)) recordFailure(modelId, { retryAfterMs: Math.max(retryAfterMs(err) ?? 0, isQuota(err) ? QUOTA_COOLDOWN_MS : 0) });
 }
 
+/**
+ * Under tool choice none, a model that calls a tool anyway ends the whole answer in an SDK error ("could not reach a model").
+ * Its tool-call parts are dropped and the step ends as a plain stop, so the app can ask again for the words.
+ */
+export function dropToolCalls(): TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart> {
+  let dropped = false;
+  return new TransformStream({
+    transform(part, controller) {
+      if (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-input-end' || part.type === 'tool-call') {
+        dropped = true;
+        return;
+      }
+      if (part.type === 'finish' && dropped && part.finishReason.unified === 'tool-calls') {
+        controller.enqueue({ ...part, finishReason: { ...part.finishReason, unified: 'stop' } });
+        return;
+      }
+      controller.enqueue(part);
+    },
+  });
+}
+
 export function fallbackModel(
   modelIds: string[],
   opts: { firstContentMs?: number; contentMs?: number; resolve?: (id: string) => LanguageModelV4 } & FallbackEvents = {},
@@ -196,7 +217,8 @@ export function fallbackModel(
           });
           // A tool call some upstreams write into the text is turned back into a real one.
           const names = new Set((options.tools ?? []).flatMap((t) => (t.type === 'function' ? [t.name] : [])));
-          return { ...result, stream: names.size ? stream.pipeThrough(recoverTextToolCalls(names)) : stream };
+          const recovered = names.size ? stream.pipeThrough(recoverTextToolCalls(names)) : stream;
+          return { ...result, stream: options.toolChoice?.type === 'none' ? recovered.pipeThrough(dropToolCalls()) : recovered };
         } catch (err) {
           detach();
           if (options.abortSignal?.aborted) throw err;

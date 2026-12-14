@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findIssue, gateGuard, stopNote, type Gate, type Issue } from '../lib/agent/guards';
+import { findIssue, gateGuard, LEFT_OUT, stopNote, type Gate, type Issue } from '../lib/agent/guards';
 import { workspaceSchema } from '../lib/agent/context';
 
 type Part = { type: string; [k: string]: unknown };
@@ -102,14 +102,38 @@ describe('gateGuard reads an answer a sentence ahead of the user', () => {
     expect(issues[0].issue.mode).toBe('add');
   });
 
-  it('passes everything straight through once the answer has been reviewed', async () => {
+  it('leaves out what still fails once the reviews are spent, says so once, and asks nothing more of the model', async () => {
     const { gate, issues } = make();
     const first = await run(step(...words('a', 'Press the 12th fret of the E string. ')), gate);
     expect(first.text).toBe('');
     expect(issues).toHaveLength(1);
-    const second = await run(step(...words('b', 'Take the 12th fret back. ', 'Use finger two.')), gate);
-    expect(second.text).toBe('Take the 12th fret back. Use finger two.');
+    // One answer, two steps: the line for what was left out is said once, however many sentences go.
+    const second = await run([...step(...words('b', 'A violin has four strings. ', 'Take the 12th fret back. ', 'Use finger two.')), ...step(...words('c', 'Take the 12th fret back. '))], gate);
+    expect(second.text).toBe(`A violin has four strings.\n\n${LEFT_OUT}`);
     expect(issues).toHaveLength(1);
+  });
+
+  it('still lets a clean answer through once the reviews are spent', async () => {
+    const { gate, issues } = make();
+    await run(step(...words('a', 'Press the 12th fret of the E string. ')), gate);
+    const second = await run(step(...words('b', 'A violin has four strings. They are tuned in fifths.')), gate);
+    expect(second.text).toBe('A violin has four strings. They are tuned in fifths.');
+    expect(issues).toHaveLength(1);
+  });
+
+  it('does not end a sentence at "No." before a number, or at an abbreviation', async () => {
+    const seen: string[] = [];
+    const gate: Gate = { active: () => true, check: (d) => { seen.push(d); return null; }, onIssue: () => {} };
+    const { text } = await run(step(...words('a', 'The Sarabande from Suite No', '.', ' ', '1 is slow, e.g. in the ', 'opening. Play it gently.')), gate);
+    expect(text).toBe('The Sarabande from Suite No. 1 is slow, e.g. in the opening. Play it gently.');
+    expect(seen.some((d) => /No\.\s*$/.test(d) || /e\.g\.\s*$/.test(d))).toBe(false);
+  });
+
+  it('still ends a sentence at "No." when no number follows', async () => {
+    const seen: string[] = [];
+    const gate: Gate = { active: () => true, check: (d) => { seen.push(d); return null; }, onIssue: () => {} };
+    await run(step(...words('a', 'Is it hard? No. It is slow.')), gate);
+    expect(seen.some((d) => d.endsWith('No.'))).toBe(true);
   });
 
   it('counts the words said in earlier steps', async () => {

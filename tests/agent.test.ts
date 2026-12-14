@@ -46,6 +46,36 @@ async function run(models: Record<string, MockLanguageModelV4>, order: string[],
 describe('fallback model', () => {
   beforeEach(() => resetHealth());
 
+  it('ends the step as a plain stop when a model calls a tool under tool choice none', async () => {
+    const toolOnly: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'tool-input-start', id: 'c1', toolName: 'show_on_fretboard' },
+      { type: 'tool-input-delta', id: 'c1', delta: '{"kind":"chords"}' },
+      { type: 'tool-input-end', id: 'c1' },
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'show_on_fretboard', input: '{"kind":"chords"}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage } as LanguageModelV4StreamPart,
+    ];
+    const m = fallbackModel(['a'], { resolve: () => model('a', async () => ({ stream: stream(toolOnly) })) });
+    const r = streamText({ model: m, prompt: 'hi', toolChoice: 'none', maxRetries: 0 });
+    // Without the drop the SDK throws a tool choice violation here and the answer is lost.
+    expect(await r.text).toBe('');
+    expect(await r.finishReason).toBe('stop');
+    expect((await r.steps).flatMap((s) => s.toolCalls)).toHaveLength(0);
+  });
+  it('keeps the words a model wrote before a tool call it was not allowed to make', async () => {
+    const mixed: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: 'Here is the answer.' },
+      { type: 'text-end', id: '1' },
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'show_on_fretboard', input: '{}' },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage } as LanguageModelV4StreamPart,
+    ];
+    const m = fallbackModel(['a'], { resolve: () => model('a', async () => ({ stream: stream(mixed) })) });
+    const r = streamText({ model: m, prompt: 'hi', toolChoice: 'none', maxRetries: 0 });
+    expect(await r.text).toBe('Here is the answer.');
+  });
+
   it('moves to the next model when one fails before content, and cools the failed one', async () => {
     const out = await run({ a: model('a', failing(503)), b: model('b', async () => ({ stream: stream(textParts('ok')) })) }, ['a', 'b']);
     expect(out).toMatchObject({ text: 'ok', served: ['b'], failed: ['a'] });

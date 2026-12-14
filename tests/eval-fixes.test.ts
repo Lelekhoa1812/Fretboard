@@ -157,4 +157,14 @@ describe('open-string claims are made only about a list of open strings', () => 
     const bari = getTuning('ukulele', 'baritone');
     expect(findOpenStringClaims('A baritone ukulele is tuned to D3, G3, B3 and E3.', bari).map((c) => c.claimed)).toEqual(['E3']);
   });
+  it('does not read a sentence about another tuning, hyphenated or not, as a claim about this one', async () => {
+    const { findOpenStringClaims } = await import('../lib/coach/fretclaims');
+    const { getTuning } = await import('../lib/theory/instruments');
+    const uke = getTuning('ukulele', 'standard');
+    const lowG = 'In low-G tuning, that same string is dropped down an octave to G3 (using a thicker wound string), putting the strings in strict low-to-high pitch order (G3, C4, E4, A4).';
+    expect(findOpenStringClaims(lowG, uke)).toEqual([]);
+    expect(findOpenStringClaims(lowG.replace('low-G', 'low G'), uke)).toEqual([]);
+    // The same list with no tuning named is still a claim about this ukulele, and G3 is wrong for it.
+    expect(findOpenStringClaims('The ukulele is tuned to G3, C4, E4 and A4.', uke).map((c) => c.claimed)).toEqual(['G3']);
+  });
 });

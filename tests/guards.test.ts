@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { simulateReadableStream, streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { CUT_NOTE, cutGuard, findIssue, LEAK_REPLY, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
+import { CUT_NOTE, cutGuard, findIssue, LEAK_REPLY, LEFT_OUT, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
 import { buildInstructions } from '@/lib/agent/instructions';
 import { runCoach } from '@/lib/agent/coach';
 import { workspaceSchema } from '@/lib/agent/context';
@@ -132,9 +132,41 @@ describe('the loop acts on a review', () => {
     expect(JSON.stringify(s.prompts[1])).toContain('App check');
     // The first claim was never shown: the user reads only the answer written after the tool ran.
     expect(steps.map((x) => x.text).join('')).toBe('The scale is on your fretboard now.');
-    // The fix needs a tool, so the step after the stop has to call one.
-    expect(s.choices[1]).toBe('required');
-    expect(s.choices[2]).not.toBe('required');
+    // The step after a stop is never forced to call a tool: a model that answers in words would end the whole answer in an error.
+    expect(s.choices.some((c) => c === 'required')).toBe(false);
+  });
+  it('keeps the clean part and says what was left out when the last step still fails the checks', async () => {
+    const cello = { ...ws, instrument: 'cello' as const };
+    const bad = textStep(['A cello is read note by note. Press the 12th fret of the A string. Then relax.']);
+    const tool = toolStep('show_on_fretboard', { kind: 'scale', root: 'C', scale: 'major' });
+    // Three tool steps, then four drafts that each fail: the fourth is the last step, with none left to rewrite it.
+    const s = scripted([tool, tool, tool, bad, bad, bad, bad]);
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Teach me the A string' }] }],
+      workspace: cello,
+      model: s.model,
+    });
+    const text = (await result.steps).map((x) => x.text).join('');
+    expect(text).toContain('A cello is read note by note.');
+    expect(text).not.toContain('12th fret');
+    expect(text).toContain(LEFT_OUT);
+    expect(text.split(LEFT_OUT)).toHaveLength(2);
+  });
+  it('lets the answer carry on in words after a stop, even when no tool fits', async () => {
+    const cello = { ...ws, instrument: 'cello' as const };
+    const s = scripted([
+      textStep(['In thumb position, finger 1 plays A4, finger 2 plays B4 and finger 3 plays C5. The thumb acts as a movable nut.']),
+      textStep(['Thumb position puts the side of the thumb across the strings as a movable nut. These fingers are not checked, so confirm them with a teacher.']),
+    ]);
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Teach me thumb position' }] }],
+      workspace: cello,
+      model: s.model,
+    });
+    const text = (await result.steps).map((x) => x.text).join('');
+    expect(s.choices.some((c) => c === 'required')).toBe(false);
+    expect(text).toContain('confirm them with a teacher');
+    expect(text).not.toContain('finger 1 plays A4');
   });
   it('gives the user a plain sentence when the held answer is never rewritten', async () => {
     const s = scripted([
@@ -404,7 +436,7 @@ describe('promises, higher positions and rights in the repaired guards', () => {
   const cello = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
   const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
   it('holds a final "Now let me show…:" line and a mid-answer list lead-in', () => {
-    expect(reviewAnswer({ text: 'The top four frets are a fifth apart.\n\nNow let me show you some voicings in the top four frets to illustrate the effect:', called: ['fretboard_notes'] }, cello)).toMatch(/ends on a promise/);
+    expect(reviewAnswer({ text: 'The top four notes are a fifth apart.\n\nNow let me show you some voicings on the top four strings to illustrate the effect:', called: ['fretboard_notes'] }, cello)).toMatch(/ends on a promise/);
     expect(findIssue({ text: 'Here are the fingerings for the first four bars:', called: ['show_tab'] }, cello, false)).toBeNull();
   });
   it('holds a higher position on a bowed instrument unless first position and a teacher are both named', () => {
@@ -420,7 +452,7 @@ describe('the last sentence of an answer can be a promise', () => {
   const viola = workspaceSchema.parse({ instrument: 'viola', tuning: 'standard' });
   it('stops a promise that comes after a finished sentence on the last line', () => {
     expect(reviewAnswer({ text: 'The app has the piece in its library. Let me open it to get the exact pattern and show you the fingers.', called: ['find_piece'] }, viola)).toMatch(/ends on a promise/);
-    expect(reviewAnswer({ text: 'The app has the piece in its library. The pattern is 1-2-3-4 on the A string.', called: ['find_piece'] }, viola)).toBeNull();
+    expect(reviewAnswer({ text: 'The app has the piece in its library. The pattern is 1-2-3-4 on the A string.', called: ['find_piece', 'show_tab'], gaveFingers: true }, viola)).toBeNull();
   });
   it('holds finger numbers a piano answer gives with no tool, even on a line without a note name', () => {
     const piano = workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' });
@@ -436,5 +468,22 @@ describe('the last sentence of an answer can be a promise', () => {
     expect(reviewAnswer({ text: 'Fingers 2, 3, 4 work primarily above the thumb.', called: ['find_piece'] }, cello)).toMatch(/finger/);
     expect(reviewAnswer({ text: 'The left hand plays the root with the thumb 1 and the octave with the 5th finger.', called: ['find_piece'] }, workspaceSchema.parse({ instrument: 'piano', tuning: 'standard' }))).toMatch(/finger/);
     expect(reviewAnswer({ text: 'Fingers 2, 3, 4 work primarily above the thumb.', called: ['lookup_scale'] }, cello)).toBeNull();
+  });
+  it('holds a seven-string note list and a bare "frets" on a bowed instrument', () => {
+    const g = workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'A seven-string guitar has a low B. The open strings are: low B (B1), E (E2), A (A2), D (D3), G (G3), B (B3) and high E (E4).', called: ['fretboard_notes'] }, g)).toMatch(/seven- or eight-string/);
+    expect(reviewAnswer({ text: 'A seven-string guitar adds a low string, so the lowest string is a low B.', called: ['fretboard_notes'] }, g)).toBeNull();
+    const v = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'Keep the first finger close to the frets on the D string.', called: ['find_piece'] }, v)).toMatch(/has no frets/);
+    expect(reviewAnswer({ text: 'Keep the first finger on the D string, relaxed and curved.', called: ['find_piece'] }, v)).toBeNull();
+  });
+  it('holds a bowed finger run no tool gave, and accepts a hyphenated first-position line', () => {
+    const v = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'Left-hand fingering: 0-1-2-3 on the G string gives you D-A-F-D.', called: ['find_piece'] }, v)).toMatch(/run of finger numbers/);
+    expect(reviewAnswer({ text: 'The app checks first-position fingers only. A teacher can show the shifts.', called: ['find_piece'] }, v)).toBeNull();
+  });
+  it('holds a seven-string list given as note letters', () => {
+    const g = workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' });
+    expect(reviewAnswer({ text: 'The open strings from lowest to highest are B, E, A, D, G, B, and E on a seven-string guitar.', called: ['fretboard_notes'] }, g)).toMatch(/seven- or eight-string/);
   });
 });

@@ -2,7 +2,7 @@
 
 A practice workbench for guitar, bass, ukulele, violin, viola, cello and piano. See any chord, scale or key on the neck or keyboard, hear it, pick a playable fingering, tune up, let the microphone name the chord you are strumming, and ask a coach that answers by putting things on the fretboard.
 
-Live: https://fretboard-ten.vercel.app
+Live: https://fretboard-mu-two.vercel.app
 
 ## What it does
 

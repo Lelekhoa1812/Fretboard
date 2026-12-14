@@ -202,7 +202,7 @@ const MIDI_NAMES_SHARP = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯
 const TOKEN = /\b([A-G])([#♯b♭]?)(-?\d)(?![\w#♯♭])/g;
 
 /** The words a sentence uses for a tuning, and the tuning id each one means. */
-const OTHER_TUNINGS: Array<[RegExp, string]> = [[/\blow g\b/i, 'lowG'], [/\bhigh g\b/i, 'standard'], [/\bbaritone\b/i, 'baritone'], [/\bdrop d\b/i, 'dropD'], [/\bdadgad\b/i, 'dadgad'], [/\bopen g\b/i, 'openG']];
+const OTHER_TUNINGS: Array<[RegExp, string]> = [[/\b(?:seven|7|eight|8)[- ]string\b/i, 'extended'], [/\blow[- ]g\b/i, 'lowG'], [/\bhigh[- ]g\b/i, 'standard'], [/\bbaritone\b/i, 'baritone'], [/\bdrop[- ]d\b/i, 'dropD'], [/\bdadgad\b/i, 'dadgad'], [/\bopen[- ]g\b/i, 'openG']];
 
 export function findOpenStringClaims(text: string, tuning: Tuning): OpenStringClaim[] {
   if (!tuning.strings.length) return [];
