@@ -1536,6 +1536,89 @@ summary.pieces__title {
   border-color: var(--ink-3);
 }
 
+.learner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-bottom: var(--s-4);
+}
+
+.learner__task {
+  padding: var(--s-3);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+}
+
+.learner__title {
+  margin: 0 0 var(--s-1);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+}
+
+.learner__text {
+  margin: 0 0 var(--s-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.learner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.learner__actions .starter {
+  width: auto;
+}
+
+.learner__known {
+  font-size: var(--text-sm);
+}
+
+.learner__known summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.learner__known summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1.2em;
+  color: var(--ink-3);
+}
+
+.learner__known[open] summary::before {
+  content: '▾';
+}
+
+.learner__known summary::-webkit-details-marker {
+  display: none;
+}
+
+.learner__known ul {
+  margin: var(--s-1) 0;
+  padding-left: var(--s-4);
+}
+
+.learner__note {
+  margin: var(--s-1) 0 var(--s-2);
+  color: var(--ink-2);
+}
+
+.learner__forget {
+  min-height: 44px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font-size: var(--text-sm);
+}
+
 .msg--user {
   align-self: flex-end;
   max-width: 88%;
@@ -3277,6 +3360,13 @@ tspan.acc {
   font-size: var(--text-xs);
   color: var(--ink-3);
   line-height: 1.4;
+}
+
+.path__learned {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  align-self: center;
 }
 
 .quiz__listen {

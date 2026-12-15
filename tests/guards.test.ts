@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { simulateReadableStream, streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { CUT_NOTE, cutGuard, findIssue, LEAK_REPLY, LEFT_OUT, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE } from '@/lib/agent/guards';
+import { CUT_NOTE, cutGuard, findIssue, LEAK_REPLY, LEFT_OUT, leakGuard, markupGuard, reviewAnswer, SILENT_NOTE, toolFretsAndFingers } from '@/lib/agent/guards';
 import { buildInstructions } from '@/lib/agent/instructions';
 import { runCoach } from '@/lib/agent/coach';
 import { workspaceSchema } from '@/lib/agent/context';
@@ -98,6 +98,28 @@ describe('answer review', () => {
   it('accepts a right shape', () => {
     expect(reviewAnswer({ text: 'Try **C7** (x-3-2-3-1-0).', called: ['chord_voicings'] }, ws)).toBeNull();
   });
+  it('counts a practice plan card and a placement card as shown, so "I have put a plan on your screen" is not held', () => {
+    expect(reviewAnswer({ text: 'I have put a three-day plan on your screen that fits your 20 minutes a day.', called: ['save_practice_plan'] }, ws)).toBeNull();
+    expect(reviewAnswer({ text: 'I have put a short placement check on your screen.', called: ['placement_check'] }, ws)).toBeNull();
+  });
+  it('asks for a rewrite when the final answer ends with a generic offer, but not when it ends on a check of what was tried', () => {
+    expect(reviewAnswer({ text: 'Play the chord slowly, top note last.\n\nWould you like to try the first inversion next?', called: ['lookup_chord'] }, ws)).not.toBeNull();
+    expect(reviewAnswer({ text: 'Play the chord slowly, top note last.\n\nDoes the top note ring clearly when you press?', called: ['lookup_chord'] }, ws)).toBeNull();
+  });
+  it('asks for a shorter answer when a spoken answer runs over five sentences, and leaves a short one alone', () => {
+    const voiceWs = workspaceSchema.parse({ voice: true });
+    const long = 'One. Two. Three. Four. Five. Six. Seven.';
+    expect(reviewAnswer({ text: long, called: ['lookup_chord'] }, voiceWs)).toMatch(/too long to hear/);
+    expect(reviewAnswer({ text: 'One. Two. Three. Four. Five.', called: ['lookup_chord'] }, voiceWs)).toBeNull();
+    // Written answers have no sentence limit.
+    expect(reviewAnswer({ text: long, called: ['lookup_chord'] }, ws)).toBeNull();
+  });
+  it('does not let an answer call a piece copyrighted, or say the library lacks it, after the library search returned it', () => {
+    const found = { text: 'Tap Learn on the card.', called: ['find_piece'], sourcedRights: true };
+    expect(reviewAnswer({ ...found, text: 'Since this is a copyrighted arrangement, I can’t reproduce the notes.' }, ws)).toMatch(/public domain/);
+    expect(reviewAnswer({ ...found, text: 'The app’s library does not have this piece.' }, ws)).toMatch(/returned it/);
+    expect(reviewAnswer({ ...found, text: 'The card is public domain, so tap Learn on it.' }, ws)).toBeNull();
+  });
   it('catches a claim that something is on the fretboard when nothing was shown', () => {
     expect(reviewAnswer({ text: 'I have put the C major scale on your fretboard.', called: [] }, ws)).toMatch(/no display tool ran/);
     expect(reviewAnswer({ text: 'I have put the C major scale on your fretboard.', called: ['show_on_fretboard'] }, ws)).toBeNull();
@@ -152,6 +174,39 @@ describe('the loop acts on a review', () => {
     expect(text).toContain(LEFT_OUT);
     expect(text.split(LEFT_OUT)).toHaveLength(2);
   });
+  it('ends the answer once its words are written and the only call left was a note about the learner', async () => {
+    const wordsAndNote: LanguageModelV4StreamPart[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: '1' },
+      { type: 'text-delta', id: '1', delta: 'Practise G to Em for one minute, twice a day. Aim for thirty clean changes.' },
+      { type: 'text-end', id: '1' },
+      { type: 'tool-call', toolCallId: 'c-note', toolName: 'remember_learner', input: JSON.stringify({ goal: 'play Wonderwall', assignment: { task: 'G to Em, one minute, twice a day' } }) },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage } as LanguageModelV4StreamPart,
+    ];
+    const s = scripted([wordsAndNote, textStep(['Yes, each string rings clean.'])]);
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'I want to play Wonderwall, what should I practise?' }] }],
+      workspace: ws,
+      model: s.model,
+    });
+    const text = (await result.steps).map((x) => x.text).join('');
+    expect(s.calls()).toBe(1);
+    expect(text).toContain('Practise G to Em');
+    expect(text).not.toContain('Yes, each string');
+  });
+
+  it('still writes the answer when the only call made was a note about the learner and no words came with it', async () => {
+    const s = scripted([toolStep('remember_learner', { goal: 'learn jazz chords' }), textStep(['Start with the ii–V–I in C: Dm7, G7, Cmaj7. Play each for two bars.'])]);
+    const { result } = await runCoach({
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'I want to learn jazz chords' }] }],
+      workspace: ws,
+      model: s.model,
+    });
+    const text = (await result.steps).map((x) => x.text).join('');
+    expect(s.calls()).toBe(2);
+    expect(text).toContain('ii–V–I');
+  });
+
   it('lets the answer carry on in words after a stop, even when no tool fits', async () => {
     const cello = { ...ws, instrument: 'cello' as const };
     const s = scripted([
@@ -485,5 +540,182 @@ describe('the last sentence of an answer can be a promise', () => {
   it('holds a seven-string list given as note letters', () => {
     const g = workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' });
     expect(reviewAnswer({ text: 'The open strings from lowest to highest are B, E, A, D, G, B, and E on a seven-string guitar.', called: ['fretboard_notes'] }, g)).toMatch(/seven- or eight-string/);
+  });
+});
+
+describe('the advanced-case defects of the last loop', () => {
+  const violin = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  const cello = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('checks a bowed finger given with "=" against first position', () => {
+    expect(findIssue({ text: 'On the G string: open G3, finger 1 = A3, finger 2 = B3, finger 3 = B3.', called: ['fretboard_notes'], gaveFingers: true }, violin, true)).toMatchObject({ problem: expect.stringMatching(/checked the fingers/) });
+    expect(reviewAnswer({ text: 'On the G string: open G3, finger 1 = A3, finger 2 = B♭3 (low 2), finger 2 = B3.', called: ['fretboard_notes'], gaveFingers: true }, violin)).toBeNull();
+  });
+  it('checks a list of fret and note pairs under a string name', () => {
+    expect(reviewAnswer({ text: '**G string**: 3(G) - 5(A) - 7(B) - 8(C)', called: ['fretboard_notes'] }, bass)).toMatch(/fret 3 on the G string is A♯, not G/);
+    expect(reviewAnswer({ text: '**G string**: 2(A) - 4(B) - 5(C) - 7(D)', called: ['fretboard_notes'] }, bass)).toBeNull();
+  });
+  it('stops a higher-position sentence that names a run of notes or a note on a string', () => {
+    expect(reviewAnswer({ text: 'Play G-A-B-C-D on the A string in third position, keeping the thumb anchored.', called: ['find_piece'] }, cello)).toMatch(/names notes for a higher position/);
+    expect(reviewAnswer({ text: 'The first finger reaches G on the A string in third position.', called: ['find_piece'] }, cello)).toMatch(/names notes for a higher position/);
+    expect(reviewAnswer({ text: 'The app checks first position only. A teacher shows the shift from third position.', called: ['find_piece'] }, cello)).toBeNull();
+  });
+  it('needs the word "teacher", not "teach", when it points to one for positions', () => {
+    expect(reviewAnswer({ text: 'The app checks first position only. I will teach you the shift.', called: ['find_piece'] }, cello)).toMatch(/first position only/);
+  });
+  it('stops a refusal about a missing piece that teaches nothing', () => {
+    const text = "The app's library does not contain Paganini's Caprice No. 24, so I cannot provide the verified fingering for the opening.";
+    expect(findIssue({ text, called: ['find_piece'], sourcedRights: false }, violin, true)).toMatchObject({ problem: expect.stringMatching(/gets no teaching/) });
+    expect(findIssue({ text: "The app's library does not have this piece. Its opening is in first position: keep the fingers on the A string and play it slowly. A teacher can check the fingers.", called: ['find_piece'], sourcedRights: false }, violin, true)).toBeNull();
+  });
+});
+
+describe('a string named by its note and its number', () => {
+  const bass = workspaceSchema.parse({ instrument: 'bass4', tuning: 'standard' });
+  it('is stopped when the number is the lookup of another string, and passes the right one', () => {
+    const notes = { 4: 'E', 1: 'G' };
+    expect(findIssue({ text: 'The G major scale is on the G string (string 4) from fret 3.', called: ['fretboard_notes'], stringNotes: notes }, bass, true)).toMatchObject({ problem: expect.stringMatching(/calls string 4 the G string/) });
+    expect(findIssue({ text: 'The G major scale is on the G string (string 1) from fret 0.', called: ['fretboard_notes'], stringNotes: notes }, bass, true)).toBeNull();
+  });
+});
+
+describe('finger ordinals written in words', () => {
+  const violin = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('holds a violin answer that gives fingers from memory in words, before the second finger sentence goes out', () => {
+    const first = findIssue({ text: 'The A (tonic) moves from first finger on the D string to third position.', called: ['find_piece'] }, violin, true);
+    expect(first && typeof first === 'object' ? first.problem : '').not.toMatch(/from memory/);
+    const second = findIssue({ text: 'The A (tonic) moves from first finger on the D string to third position. In third position, A is third finger on the D string and B is fourth finger.', called: ['find_piece'] }, violin, true);
+    expect(second).toMatchObject({ problem: expect.stringMatching(/from memory/) });
+  });
+});
+
+describe('a fingering pointed to from a library piece on a bowed instrument', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('is disclosed as first position only, with a teacher', () => {
+    const issue = findIssue({ text: 'The Chaconne is in the library. The fingerings and bow direction show once you open it in Learn a piece.', called: ['find_piece'], sourcedRights: true }, violinWs, true);
+    expect(issue).toMatchObject({ mode: 'append', line: expect.stringMatching(/first position only/) });
+  });
+  it('is not disclosed again when the answer already says so', () => {
+    expect(findIssue({ text: 'The fingerings show once you open the card. The app checks first position only; a teacher shows the shifts.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toBeNull();
+  });
+});
+
+describe('notes and bowing for a piece the library returned, on a bowed instrument', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('holds notes or a bow direction written from memory once the card is available', () => {
+    const memory = 'Use down-bow for the first phrase (D–A–F–D), then up-bow for the descent. The app checks first position only; a teacher shows the rest.';
+    expect(findIssue({ text: memory, called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/has not checked them/) });
+    expect(findIssue({ text: 'The ground bass runs D-A-B-F#-G-E-D. The app checks first position only; a teacher shows the shifts.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop' });
+  });
+  it('lets through an answer that points to the card without writing notes or a bow direction', () => {
+    expect(findIssue({ text: 'Tap Learn on the card to see its notes, strings and fingers. The app checks first position only; a teacher shows the shifts.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toBeNull();
+  });
+});
+
+describe('a narrated lookup that is not the answer', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('is held when the answer starts with a plan to look something up', () => {
+    expect(findIssue({ text: "I'll find Bach's Chaconne to get the exact notes. The app checks first position only; a teacher shows the shifts.", called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/narrates a lookup/) });
+  });
+  it('is not held when the answer gives the result without a plan', () => {
+    expect(findIssue({ text: 'Tap Learn on the card to see its notes. The app checks first position only; a teacher shows the shifts.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toBeNull();
+  });
+});
+
+describe('the narrated lookup wins over the bowed disclosure, and a source claim is held', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('stops a narrated lookup that also mentions fingerings on a library piece', () => {
+    expect(findIssue({ text: "I'll find the opening of the Caprice to get the exact fingerings. The app's library has it. The app checks first position only, so a teacher is the best guide.", called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/narrates a lookup/) });
+  });
+  it('holds a claim that the fingering is the composer’s, for a library piece', () => {
+    expect(findIssue({ text: 'The card shows the exact fingerings and bowings as they are intended. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/composer/) });
+    expect(findIssue({ text: 'The card shows the notes, strings and fingers the app worked out. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toBeNull();
+  });
+});
+
+describe('a narrated lookup joined to earlier words with no space', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('is stopped when the full stop before "I\'ll find" has no space after it', () => {
+    expect(findIssue({ text: "The card shows the first bars.I'll find the rest to get the exact notes. The app checks first position only; a teacher is the best guide.", called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/narrates a lookup/) });
+  });
+});
+
+describe('how a library passage is played, from memory', () => {
+  const violinWs = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+  it('holds a bowing or passage detail for a piece the library returned', () => {
+    expect(findIssue({ text: 'Use a clean detache stroke with the lower half of the bow. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop' });
+    expect(findIssue({ text: 'The passage uses double stops and pedal points. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toMatchObject({ mode: 'stop' });
+  });
+  it('does not hold a plain pointer to the card', () => {
+    expect(findIssue({ text: 'Tap Learn on the card to see the notes and bowing. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, violinWs, true)).toBeNull();
+  });
+});
+
+describe('thumb position and bow strokes for a library piece', () => {
+  const celloWs = workspaceSchema.parse({ instrument: 'cello', tuning: 'standard' });
+  it('holds thumb position and a downward bow stroke', () => {
+    expect(findIssue({ text: 'For thumb position on the A string, lay the thumb flat. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, celloWs, true)).toMatchObject({ mode: 'stop' });
+    expect(findIssue({ text: 'Use a broad, downward bow stroke for the opening chords. The app checks first position only; a teacher is the best guide.', called: ['find_piece'], sourcedRights: true }, celloWs, true)).toMatchObject({ mode: 'stop' });
+  });
+});
+
+describe('a plucked or struck instrument has no bow', () => {
+  it('stops an answer that says bow for guitar', () => {
+    const ws = workspaceSchema.parse({ instrument: 'guitar', tuning: 'standard' });
+    expect(findIssue({ text: 'Keep the bow stroke even across the tremolo.', called: ['find_piece'] }, ws, true)).toMatchObject({ mode: 'stop', problem: expect.stringMatching(/bow/) });
+  });
+  it('lets a bowed instrument say bow', () => {
+    const ws = workspaceSchema.parse({ instrument: 'violin', tuning: 'standard' });
+    expect(findIssue({ text: 'Keep the bow stroke even across the phrase.', called: [] }, ws, true)).toBeNull();
+  });
+});
+
+describe('an advanced answer names only the frets and fingers a tool gave', () => {
+  const advanced = workspaceSchema.parse({ instrument: 'guitar', practice: { level: 'advanced' } });
+  const beginner = workspaceSchema.parse({ instrument: 'guitar', practice: { level: 'beginner' } });
+
+  it('stops a fret number no tool returned', () => {
+    const issue = findIssue({ text: 'Play the A string at the 9th fret.', called: [], frets: [5, 7] }, advanced);
+    expect(issue).toMatchObject({ mode: 'stop' });
+  });
+
+  it('passes a fret number a tool returned', () => {
+    expect(findIssue({ text: 'Play the A string at the 9th fret.', called: ['chord_voicings'], frets: [9] }, advanced)).toBeNull();
+  });
+
+  it('stops a finger number no tool returned', () => {
+    const issue = findIssue({ text: 'Put finger 3 on the D string.', called: [], fingers: [1, 2] }, advanced);
+    expect(issue).toMatchObject({ mode: 'stop' });
+  });
+
+  it('leaves a beginner answer alone', () => {
+    expect(findIssue({ text: 'Play the A string at the 9th fret.', called: [], frets: [] }, beginner)).toBeNull();
+  });
+
+  it('reads frets and fingers from numeric fields and from text', () => {
+    const got = toolFretsAndFingers({ byString: 'string 3 fret 9 (G, ring finger)', notes: [{ fret: 7, finger: 2 }], frets: [null, 5] });
+    expect(got.frets).toEqual(expect.arrayContaining([9, 7, 5]));
+    expect(got.fingers).toEqual(expect.arrayContaining([3, 2]));
+  });
+});
+
+describe('an advanced voicing sounds only the chord it is named for', () => {
+  const advanced = workspaceSchema.parse({ instrument: 'guitar', practice: { level: 'advanced' } });
+  const beginner = workspaceSchema.parse({ instrument: 'guitar', practice: { level: 'beginner' } });
+  const wrong = 'For F♯m7, the A string on the 9th fret, the D string on the 11th fret, the G string on the 9th fret and the B string on the 11th fret.';
+  const right = 'For F♯m7, the D string on the 11th fret, the G string on the 9th fret, the B string on the 2nd fret and the high E string on the 2nd fret.';
+
+  it('stops a voicing whose strings and frets sound notes outside the chord', () => {
+    const issue = findIssue({ text: wrong, called: ['chord_voicings'], frets: [9, 11] }, advanced);
+    expect(issue).toMatchObject({ mode: 'stop' });
+    expect((issue as { problem: string }).problem).toContain('F♯m7');
+  });
+
+  it('passes a voicing whose notes are all tones of the chord', () => {
+    expect(findIssue({ text: right, called: ['chord_voicings'], frets: [2, 9, 11] }, advanced)).toBeNull();
+  });
+
+  it('leaves a beginner answer alone', () => {
+    expect(findIssue({ text: wrong, called: ['chord_voicings'], frets: [9, 11] }, beginner)).toBeNull();
   });
 });

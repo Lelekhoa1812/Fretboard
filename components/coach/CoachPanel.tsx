@@ -13,6 +13,9 @@ import { findVoicings } from '@/lib/theory/voicings';
 import { computeDisplay } from '@/lib/display';
 import { strum } from '@/lib/audio/synth';
 import { coachSummary, getProgress, logEvent, restorePlan, savePlan, type Plan } from '@/lib/progress/store';
+import { learnerPatchSchema } from '@/lib/coach/learner';
+import { coachLearner, rememberLearner } from '@/lib/progress/learner-store';
+import { LearnerCard } from './LearnerCard';
 import { isDue, recordAnswers, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import type { Quiz } from '@/lib/quiz/generate';
 import { ChordBox } from '../explore/Explorer';
@@ -169,6 +172,12 @@ function sanitise(messages: unknown): UIMessage[] {
 /** Applies a tool result to the workbench. Returns a one-line receipt. */
 function applyTool(name: string, out: Record<string, any>, state: WorkbenchState, dispatch: (a: Action) => void, input?: Record<string, any>): void {
   if (!out || out.error || !out.applied) return;
+  if (name === 'remember_learner') {
+    const { applied: _a, ...patch } = out;
+    const parsed = learnerPatchSchema.safeParse(patch);
+    if (parsed.success) rememberLearner(parsed.data);
+    return;
+  }
   if (name === 'show_on_fretboard') {
     const d = out.display;
     if (d.kind === 'chord') {
@@ -234,6 +243,8 @@ function receipt(name: string, input: Record<string, any> | undefined, out: Reco
       return out ? null : 'Arranging the song';
     case 'show_tab':
       return out ? null : 'Writing out the tab';
+    case 'remember_learner':
+      return null;
     case 'placement_check':
       return out ? null : 'Preparing a placement check';
     case 'set_instrument':
@@ -365,6 +376,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
                 lesson: currentLesson(),
                 voice: voiceOn.current || undefined,
                 practice: coachSummary(getProgress()),
+                learner: coachLearner(),
               },
             },
           };
@@ -675,6 +687,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
             {/* On a first visit the welcome card is the one thing to do; starters and pieces join once it is answered. */}
             {!calm && (
               <>
+                <LearnerCard onSend={send} />
                 <ul className="starters">
                   {starters.map((s) => (
                     <li key={s}>

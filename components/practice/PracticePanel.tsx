@@ -21,6 +21,7 @@ import {
   type ProgressData,
 } from '@/lib/progress/store';
 import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
+import { dueReviews, forgetLearned, markLearned, reviewLearned, useLearned, type LearnedItem } from '@/lib/progress/learned';
 import { IconCheck } from '../icons';
 import { unitsFor } from '@/lib/lessons/curriculum';
 import { readOpenLesson, type OpenLesson } from '@/lib/lessons/current';
@@ -87,6 +88,7 @@ export function PracticePanel({ onAskCoach, onAsk, onOpenLesson }: { onAskCoach:
       <p className="practice__note">Minutes count while you are actively exploring, listening or working through a plan. Everything is stored on this device only.</p>
 
       <Plan p={p} onAskCoach={onAskCoach} />
+      <LearnedReviews />
       <Skills />
 
       <section className="milestones" aria-labelledby="ms-h">
@@ -126,6 +128,7 @@ function LearningPath({ p, onAsk, onOpenLesson }: { p: ProgressData; onAsk?: (te
     p.events.flatMap((e) => (e.type === 'lesson' ? [e.unit ?? '', ...units.filter((u) => e.title.toLowerCase().includes(u.title.toLowerCase())).map((u) => u.id)] : [])),
   );
   const next = units.find((u) => !done.has(u.id));
+  const learned = useLearned();
   return (
     <section className="path" aria-labelledby="path-h">
       <h3 id="path-h" className="section-h">
@@ -144,6 +147,13 @@ function LearningPath({ p, onAsk, onOpenLesson }: { p: ProgressData; onAsk?: (te
               {/* Only the next lesson says what it covers: the rest are a list to come back to. */}
               {u === next && <span className="path__goals">{u.goals.join(' · ')}</span>}
             </span>
+            {learned.items[u.id] ? (
+              <span className="path__learned">Learned · {reviewWhen(learned.items[u.id])}</span>
+            ) : (
+              <button className="btn btn--ghost btn--sm" aria-label={`Mark learned: ${u.title}`} onClick={() => markLearned(u.id, u.title)}>
+                Mark learned
+              </button>
+            )}
             {under && onOpenLesson && (under.unit === u.id || under.title.toLowerCase().includes(u.title.toLowerCase())) ? (
               <button className="btn btn--primary btn--sm" aria-label={`Carry on: ${u.title}, step ${under.step + 1} of ${under.steps}`} onClick={onOpenLesson}>
                 Carry on
@@ -318,6 +328,58 @@ function ResetProgress() {
         </button>
       )}
     </div>
+  );
+}
+
+/** "review due now", or the date of the next review. */
+function reviewWhen(item: LearnedItem): string {
+  if (item.dueAt <= Date.now()) return 'review due now';
+  return `next review ${new Date(item.dueAt).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}`;
+}
+
+/** Lessons the learner marked learned, and the ones due for a spaced review. The learner says how each review went. */
+function LearnedReviews() {
+  const data = useLearned();
+  const items = Object.values(data.items).sort((a, b) => a.title.localeCompare(b.title));
+  if (items.length === 0) return null;
+  const due = dueReviews(data);
+  return (
+    <section className="plan" aria-labelledby="review-h">
+      <div className="plan__head">
+        <h3 id="review-h" className="section-h">Review</h3>
+      </div>
+      <p className="practice__note">You marked these learned, so the app cannot check them. Say how each one went when it comes back.</p>
+      {due.length > 0 && (
+        <ul className="skills" aria-label="Due for review">
+          {due.map((item) => (
+            <li key={item.id} className="skills__row">
+              <span>{item.title}</span>
+              <span className="skills__meta">
+                <button className="btn btn--secondary btn--sm" aria-label={`Still got it: ${item.title}`} onClick={() => reviewLearned(item.id, true)}>
+                  Still got it
+                </button>{' '}
+                <button className="btn btn--ghost btn--sm" aria-label={`Need it again: ${item.title}`} onClick={() => reviewLearned(item.id, false)}>
+                  Need it again
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="skills" aria-label="Learned">
+        {items.map((item) => (
+          <li key={item.id} className="skills__row">
+            <span>{item.title}</span>
+            <span className="skills__meta">
+              {reviewWhen(item)}{' '}
+              <button className="link link--quiet" aria-label={`Forget: ${item.title}`} onClick={() => forgetLearned(item.id)}>
+                Forget
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

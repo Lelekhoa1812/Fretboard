@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { learnerContextSchema } from '../coach/learner';
 
 /**
  * Context fields only inform the model, so over-long values are trimmed rather
@@ -21,6 +22,8 @@ export const workspaceSchema = z.object({
   heard: clip(80).optional().describe('Latest chord or note detected from the microphone'),
   lesson: clip(160).optional().describe('The lesson step the user has open, e.g. "Barre chords" (intermediate), step 2 of 4: The E shape'),
   voice: z.boolean().optional().describe('True when the user is talking hands-free and hears the answer read aloud'),
+  /** What the coach has learned about this learner so far (goal, time, struggles, the open assignment). */
+  learner: learnerContextSchema.optional(),
   practice: z
     .object({
       level: z.enum(['beginner', 'intermediate', 'advanced', 'expert']).optional(),
@@ -30,6 +33,8 @@ export const workspaceSchema = z.object({
       activePlan: clip(120).optional(),
       /** Weakest and due practice skills from quizzes, e.g. "Interval: minor third, 40% of 5". */
       skills: z.array(clip(80)).transform((a) => a.slice(0, 6)).optional(),
+      /** Lessons the learner marked learned whose spaced review is due now, e.g. "First open chords: review due, marked learned by the learner". */
+      reviews: z.array(clip(100)).transform((a) => a.slice(0, 5)).optional(),
       /** Learning-path unit ids the user has finished as lessons. */
       lessons: z.array(clip(40)).transform((a) => a.slice(0, 40)).optional(),
       /** One-minute-changes scores per chord pair, e.g. "G–Em: best 32, last 28 a minute". */

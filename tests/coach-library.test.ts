@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryPiece } from '@/lib/playground/library';
 
-const search = vi.fn<(q: string, instrument: string) => Promise<{ pieces: LibraryPiece[]; more: boolean } | null>>();
+const search = vi.fn<(q: string, instrument: string) => Promise<{ pieces: LibraryPiece[]; more: boolean; loose?: boolean } | null>>();
 // A search that fails is a plain function: Vitest 5 fails a test when a spy's promise rejects, even one the code catches.
 let failing = false;
 vi.mock('@/lib/playground/library-server', () => ({ searchLibrary: (q: string, i: string) => (failing ? Promise.reject(new Error('timeout')) : search(q, i)) }));
 
 const { buildTools } = await import('@/lib/agent/tools');
-const { cleanQuery } = await vi.importActual<typeof import('@/lib/playground/library-server')>('@/lib/playground/library-server');
+const { cleanQuery, looseQuery, pairQueries } = await vi.importActual<typeof import('@/lib/playground/library-server')>('@/lib/playground/library-server');
 const { asWrittenFor, libraryCredit, scoresFromLibrary, shortLicence, soundingOctave } = await import('@/lib/playground/library-client');
 const { readMidi, writeMidi } = await import('@/lib/playground/midi');
 const { arrangeFor } = await import('@/lib/playground/arrange');
@@ -34,6 +34,9 @@ describe('find_piece searches the public-domain library', () => {
     expect(r).toMatchObject({ searched: true, writtenFor: 'Cello', widened: false, instrument: 'cello' });
     expect(r.note).toMatch(/Learn a piece/);
     expect(r.note).toMatch(/never write out its notes/);
+    // A listed piece is in the library even when its title words differ: match by composer and number, never call it missing.
+    expect(r.note).toMatch(/match by composer and number/);
+    expect(r.note).toMatch(/never say a listed piece is missing/);
   });
 
   it('keeps at most eight pieces', async () => {
@@ -188,5 +191,44 @@ describe('library searches and pieces', () => {
     expect(got?.movements?.map((m) => m.name)).toEqual(['I', 'II']);
     // A single movement is just the piece.
     expect(readIncoming({ score: a, movements: [{ name: 'I', score: a }] })).toEqual({ score: a, instrument: undefined });
+  });
+});
+
+describe('a library search without filler words', () => {
+  it('drops words a title does not contain, so "Caprice No. 24" searches as "Caprice 24"', () => {
+    expect(looseQuery(cleanQuery('Paganini Caprice No. 24'))).toBe('Paganini Caprice 24');
+    expect(looseQuery(cleanQuery('Paganini Caprice No. 24 Op. 1'))).toBe('Paganini Caprice 24 Op. 1');
+    expect(looseQuery('Bach the Art of Fugue')).toBe('Bach Art Fugue');
+  });
+  it('keeps a search that would be left with fewer than two words', () => {
+    expect(looseQuery('No. 24')).toBe('No. 24');
+    expect(looseQuery('Bach')).toBe('Bach');
+  });
+});
+
+describe('a piece find_piece lists is not written again', () => {
+  it('refuses a melody for the composer of a listed piece, with or without notes', async () => {
+    search.mockReset();
+    search.mockResolvedValue({ pieces: [piece(1)], more: false });
+    const tools = buildTools(wsFor('violin'));
+    await exec(tools.find_piece, { searches: ['Bach suite'] });
+    const out = await exec(tools.show_tab, { title: 'Prelude', composer: 'J. S. Bach', kind: 'melody', source: 'public-domain', composerDied: 1750, level: 'beginner', notes: 'C4:1 D4:1' });
+    expect(out.error).toMatch(/already lists "Piece 1" in the library/);
+    expect(out.error).toMatch(/Do not write its notes/);
+  });
+});
+
+describe('a library search that matches no title falls back to the composer and one word', () => {
+  it('pairs the first word with each other word, longest first, without instrument or number words', () => {
+    expect(pairQueries('Bach Chaconne Partita No 2')).toEqual(['Bach Chaconne', 'Bach Partita']);
+    expect(pairQueries('Bach violin Chaconne')).toEqual(['Bach Chaconne']);
+    expect(pairQueries('Bach')).toEqual([]);
+  });
+  it('tells the coach the pieces came from a looser search', async () => {
+    search.mockReset();
+    search.mockResolvedValue({ pieces: [piece(1426)], more: false, loose: true });
+    const r = await exec(buildTools(wsFor('violin')).find_piece, { searches: ['Bach Chaconne Partita No 2'] });
+    expect(r.looser).toBe(true);
+    expect(r.note).toMatch(/came from a looser search/);
   });
 });

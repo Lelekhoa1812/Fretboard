@@ -198,7 +198,8 @@ describe('the copyright gate', () => {
   });
   it('asks for the notes of a public-domain melody', async () => {
     const out = await run({ kind: 'chord-melody', source: 'public-domain', composerDied: 1849, chords });
-    expect(out.error).toMatch(/public domain, so write its melody/);
+    expect(out.error).toMatch(/Write one phrase \(4 to 8 bars\)/);
+    expect(out.error).not.toMatch(/public domain/);
   });
 });
 

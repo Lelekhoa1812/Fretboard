@@ -50,6 +50,8 @@ export function speakable(md: string, strings?: string[]): string {
       })
       .join(', '),
   );
+  // The note A after a word that cannot be an article ("the A string", "open A", "your A minor") is said "ay", so a speech engine does not read it as the article "a".
+  t = t.replace(/\b([Tt]he|[Oo]pen|[Yy]our|[Ll]ow|[Hh]igh|[Oo]n|[Oo]f|[Tt]o|[Aa]nd|[Oo]r|[Tt]hen|[Ff]rom|[Pp]lay|[Tt]une|[Tt]uning) A(?=\s+(?:string|strings|chord|minor|major|note|sharp|flat|seven|dominant|suspended|diminished|augmented|scale|pentatonic|blues)\b|[\s,.;:!?)]|$)/g, '$1 Ay');
   t = t
     .replace(/([A-G])\s?(?:♭|b)(?=$|[\s,.;:!?)/m0-9]|maj|dim|aug|sus|add)/g, '$1 flat')
     .replace(/([A-G])\s?(?:♯|#)/g, '$1 sharp')

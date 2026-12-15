@@ -19,6 +19,7 @@ import { FallingNotes } from './FallingNotes';
 import { InstrumentSurface } from './InstrumentSurface';
 import { StringHighway } from './StringHighway';
 import { useInstrumentInput, type NoteEvent } from './useInstrumentInput';
+import { useMicNotes } from './useMicNotes';
 import { bestOctave, bestTop } from '@/lib/playground/typing';
 
 type Mode = 'watch' | 'along' | 'wait';
@@ -386,6 +387,17 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     }
   }, []);
   const input = useInstrumentInput({ instrument, tuning: learnerTrack.tuning, voice: learnerTrack.voice, surface: 'notes', colour: '#a0beff', onNote });
+  // Wait for me on a real instrument: the microphone hears the note the music is waiting for. Other sounds (the
+  // accompaniment from the speakers) are ignored, so they are never counted as misses.
+  const micHeard = useCallback((midi: number) => {
+    const { mode: m, playing: pl, groups: gs } = live.current;
+    const g = gs[wait.current.idx];
+    if (m === 'wait' && pl && g && g.midis.has(midi)) onNote({ midi, on: true });
+  }, []);
+  const mic = useMicNotes(micHeard);
+  useEffect(() => {
+    if (mode !== 'wait') mic.stop();
+  }, [mode, mic.stop]);
 
   const play = async () => {
     const p = player.current!;
@@ -566,6 +578,11 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
             </button>
           ))}
         </div>
+        {mode === 'wait' && (
+          <button className="btn btn--ghost" aria-pressed={mic.state === 'on'} disabled={mic.state === 'asking' || mic.state === 'unsupported'} onClick={() => (mic.state === 'on' ? mic.stop() : void mic.start())}>
+            {mic.state === 'on' ? 'Stop listening' : mic.state === 'asking' ? 'Asking for the microphone…' : 'Hear my instrument'}
+          </button>
+        )}
         {hands && (
           <div className="seg seg--quiet" role="radiogroup" aria-label="Which hand you play">
             {(
@@ -616,7 +633,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       </div>
       <p ref={statusRef} className="study__status" aria-live="polite">
         {waiting
-          ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.`
+          ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.${mic.state === 'on' ? ' The microphone is listening.' : ''}${mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available, so play on the fretboard or with a MIDI keyboard.' : ''}`
           : tally
             ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.`
             : mode === 'watch'

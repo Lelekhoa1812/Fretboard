@@ -27,7 +27,7 @@ const PATTERNS = [
   new RegExp(String.raw`the\s+(?:${STR})\s+string(?:'s)?\s*,?\s*(?:at\s+|on\s+)?(?:the\s+)?${ORD}\s+fret\s*,?\s*${VERB}${NOTE}`, 'gi'),
 ];
 
-function stringsFor(t: Tuning, side: string | undefined, letter: string | undefined, num: string | undefined): number[] {
+export function stringsFor(t: Tuning, side: string | undefined, letter: string | undefined, num: string | undefined): number[] {
   const n = t.strings.length;
   if (num) {
     const k = Number(num);
@@ -52,8 +52,34 @@ const NOTE_ON_STRING_AT_FRET = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|
 /** "C♯ (G string, fret 1)", "B (A string, 2nd fret)": a note, then its string and fret in brackets. */
 const NOTE_IN_BRACKETS = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|♯|b|♭)?)(?![\w#♯♭])\s*\(\s*(?:(low|high)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+string\s*,?\s*(?:(?:at\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s+fret|fret\s+(\d{1,2}))\s*\)`, 'gi');
 
+/** A list under a string's name: "**G string**: 3(G) - 5(A) - 7(B)", one line per string. Case matters for the note letters. */
+const STRING_FRET_LIST = new RegExp(String.raw`(?:^|\n)[ \t]*(?:[-*•][ \t]*)?\**[ \t]*(?:([Ll]ow|[Hh]igh)[ \t]+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))[ \t]+string\**[ \t]*:\**[ \t]*([^\n]+)`, 'g');
+const FRET_NOTE_PAIR = /(\d{1,2})[ \t]*\([ \t]*([A-G](?:#|♯|b|♭)?)[ \t]*\)/g;
+
 export function findFretClaims(text: string, tuning: Tuning): FretClaim[] {
   const out: FretClaim[] = [];
+  for (const line of text.matchAll(STRING_FRET_LIST)) {
+    const side = line[1]?.toLowerCase();
+    const label = line[2]!;
+    const num = /^[1-6]/.test(label) ? label[0] : undefined;
+    const strs = stringsFor(tuning, side, num ? undefined : label, num);
+    if (!strs.length) continue;
+    const base = (line.index ?? 0) + line[0].indexOf(line[3]!);
+    for (const p of line[3]!.matchAll(FRET_NOTE_PAIR)) {
+      const fret = Number(p[1]);
+      const claimedNote = parseNote(p[2]!);
+      if (!claimedNote || !(fret >= 0 && fret <= 24)) continue;
+      const pcs = strs.map((s) => mod12(tuning.strings[s] + fret));
+      out.push({
+        start: base + (p.index ?? 0),
+        string: `${side ? `${side} ` : ''}${label}`,
+        fret,
+        claimed: noteLabel(claimedNote),
+        actual: noteLabel(noteFromPc(pcs[0], claimedNote.acc < 0 ? 'flats' : 'sharps')),
+        verdict: pcs.includes(pc(claimedNote)) ? 'ok' : 'mismatch',
+      });
+    }
+  }
   for (const m of text.matchAll(NOTE_IN_BRACKETS)) {
     const fret = Number(m[4] ?? m[5]);
     const sideLetter = /^[1-6]/.test(m[3]!) ? undefined : m[3];
@@ -270,7 +296,7 @@ const NOTE_THEN_FINGER = new RegExp(String.raw`\b${BOWED_NOTE}(?:[ \t]*[(:–-]|
 /** "A2 with finger 1" (one finger only: "A2 and B2 with fingers 1 and 2" is a list, not a pair). */
 const NOTE_WITH_FINGER = new RegExp(String.raw`\b${BOWED_NOTE}[ \t]+with[ \t]+(?:the[ \t]+)?(?:(?:low|high)[ \t]+)?finger[ \t]+([0-4])\b`, 'g');
 /** "finger 1 on A2", "finger 3 for the note B2", "first finger: D4". */
-const FINGER_THEN_NOTE = new RegExp(String.raw`\b${FINGER_WORD}[ \t]*(?::|(?:is[ \t]+)?(?:on|for|plays?))[ \t]*(?:the[ \t]+)?(?:note[ \t]+)?${BOWED_NOTE}`, 'g');
+const FINGER_THEN_NOTE = new RegExp(String.raw`\b${FINGER_WORD}[ \t]*(?::|=|(?:is[ \t]+)?(?:on|for|plays?))[ \t]*(?:the[ \t]+)?(?:note[ \t]+)?${BOWED_NOTE}`, 'g');
 
 /**
  * Notes an answer gives a finger ("C2 (finger 1)", "A2: finger 1"), checked against first position, the only

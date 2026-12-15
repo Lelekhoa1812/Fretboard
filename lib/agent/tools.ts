@@ -28,6 +28,7 @@ import { GROOVES, GROOVE_BY_ID, METERS, STRUMMED_INSTRUMENTS, checkPattern, desc
 import { STYLES, STYLE_BY_ID, realiseNumeral } from '../theory/styles';
 import { LEVELS, nextLevel, unitsFor } from '../lessons/curriculum';
 import type { Workspace } from './context';
+import { learnerPatchSchema } from '../coach/learner';
 
 /**
  * Tools give the coach exact theory facts and the ability to change what the
@@ -512,6 +513,11 @@ export function buildTools(initial: Workspace) {
   // The capo those sections are written for: their chords are shapes, so the song sounds that many semitones higher.
   /** Library searches already run in this answer, so a repeated one is not paid for again. */
   const askedPieces = new Set<string>();
+  // One library card is enough for an answer: once a search has found pieces, more searches only stack identical cards.
+  let piecesFound = false;
+  // The pieces find_piece listed, by composer surname: their notes come from the card, not from a melody written here.
+  const listedPieces: Array<{ title: string; surname: string }> = [];
+  const surnameOf = (c: string) => (c.replace(/\(.*?\)/g, '').trim().split(/\s+/).pop() ?? '').toLowerCase();
   let foundCapo = 0;
   // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
   // because the address came from the app, not from the model.
@@ -1318,6 +1324,7 @@ const guitarTabs = tabs.length
       }),
       execute: async ({ searches, anyInstrument }) => {
         const asked = JSON.stringify([searches.map((q) => q.trim().toLowerCase()).sort(), !!anyInstrument]);
+        if (piecesFound) return { searched: true, repeated: true, note: 'The library search already found pieces and its card is in the chat. Do not search again: write your answer now from that result.' };
         if (askedPieces.has(asked)) return { searched: true, repeated: true, note: 'You already ran exactly this search and its card is in the chat. Do not search again: write your answer now from that result.' };
         askedPieces.add(asked);
         const own = LIBRARY_INSTRUMENT[ws.instrument] ?? '';
@@ -1334,7 +1341,7 @@ const guitarTabs = tabs.length
                 pieces.push(x);
               }
             }
-          return { pieces, reached: pages.some(Boolean) };
+          return { pieces, reached: pages.some(Boolean), loose: pages.some((p) => !!p?.loose) };
         };
         let filter = anyInstrument ? '' : own;
         let got = await run(filter);
@@ -1355,13 +1362,16 @@ const guitarTabs = tabs.length
             pieces: [],
             note: 'Nothing in the library matched those words. You may search once more with other words (the composer surname alone, the catalogue or opus number, another spelling or language of the title). If it is still missing, say only that the app’s library does not have it. Do not say why, and do not call the piece copyrighted or public domain: the app has not checked that.',
           };
+        piecesFound = true;
+        for (const p of got.pieces) listedPieces.push({ title: p.title, surname: surnameOf(p.composer) });
         return {
           searched: true,
           instrument: ws.instrument,
           writtenFor: filter || 'any instrument',
           widened,
+          looser: got.loose,
           pieces: got.pieces.map((p) => ({ id: p.id, title: p.title, composer: p.composer, opus: p.opus, writtenFor: p.instrument, style: p.style, licence: p.licence, movements: p.movements })),
-          note: `The card lists these with a Learn button that opens the whole piece in the Playground's "Learn a piece", arranged for ${name.toLowerCase()}: Watch, Play along, or Wait for me, which waits at each note until they play it, at any speed. Recommend one or two by title for their level and say why; describe a piece in words and never write out its notes or tab. Nothing is open yet: the learner taps Learn on the card, so never say you opened it or that it is in the Playground now. This result gives no key, notes, strings or fingers, so say none of them about a piece (once it is open the card shows them); say only what this result lists (title, composer, what it was written for). ${ws.instrument === 'piano' ? 'On piano it lets them practise the right hand, the left hand or both: suggest each hand alone first, slowly, then hands together.' : `On the ${name.toLowerCase()} it shows which string each note is on, with the ${ws.instrument === 'violin' || ws.instrument === 'viola' || ws.instrument === 'cello' ? 'finger' : 'fret'}.`}${widened ? ` None is written for ${name.toLowerCase()}: these are for other instruments, and the app plays their tune on the ${name.toLowerCase()}. Say so.` : ''}`,
+          note: `The card lists these with a Learn button that opens the whole piece in the Playground's "Learn a piece", arranged for ${name.toLowerCase()}: Watch, Play along, or Wait for me, which waits at each note until they play it, at any speed. Recommend one or two by title for their level and say why; describe a piece in words and never write out its notes or tab. Each piece listed is in the library even when its title words differ from the user's: match by composer and number (a set titled "24 Caprices for Solo Violin: 24" is Caprice No. 24), and never say a listed piece is missing. Nothing is open yet: the learner taps Learn on the card, so never say you opened it or that it is in the Playground now. This result gives no key, notes, strings or fingers, so say none of them about a piece (once it is open the card shows them); say only what this result lists (title, composer, what it was written for). ${ws.instrument === 'piano' ? 'On piano it lets them practise the right hand, the left hand or both: suggest each hand alone first, slowly, then hands together.' : `On the ${name.toLowerCase()} it shows which string each note is on, with the ${ws.instrument === 'violin' || ws.instrument === 'viola' || ws.instrument === 'cello' ? 'finger' : 'fret'}.`}${got.loose ? ' Some words of the search matched no title, so these came from a looser search: check each title and composer against what the user asked for before you recommend one.' : ''}${widened ? ` None is written for ${name.toLowerCase()}: these are for other instruments, and the app plays their tune on the ${name.toLowerCase()}. Say so.` : ''}`,
         };
       },
     }),
@@ -1555,6 +1565,11 @@ const guitarTabs = tabs.length
         let spelled: string[] = [];
         // A whole song (or a long pasted piece) may carry more notes than one short phrase.
         let long = false;
+        // A piece find_piece listed is taught from its card: no melody is written here for its composer, with or without notes.
+        if ((x.kind === 'melody' || x.kind === 'chord-melody') && x.composer && piecesFound) {
+          const listed = listedPieces.find((p) => p.surname && p.surname === surnameOf(x.composer!));
+          if (listed) return { error: `find_piece already lists "${listed.title}" in the library: its card shows its notes, strings and fingers once it is open. Do not write its notes or call show_tab for it; teach the passage's general technique in words, marked as general, and say the card shows the notes.` };
+        }
         // A melody is written only for music the user may have: public domain, traditional, an exercise, or their own.
         // Otherwise, given chords, the card becomes an accompaniment rather than a dead end.
         // The source has to be believable: an exercise or a traditional tune has no named composer, and
@@ -1670,7 +1685,7 @@ const guitarTabs = tabs.length
           tab = plain;
           (tab as Tab & { pattern?: string }).pattern = pattern;
         } else {
-          if (!x.notes?.trim()) return { error: `kind ${x.kind} needs the melody in notes, e.g. notes: "Bb4:1 G5:3 F5:0.5 G5:0.5". This piece is in the public domain, so write its melody (one phrase of 4 to 8 bars) with fromMemory true.` };
+          if (!x.notes?.trim()) return { error: `kind ${x.kind} needs the melody in notes, e.g. notes: "Bb4:1 G5:3 F5:0.5 G5:0.5". Write one phrase (4 to 8 bars) you know, with fromMemory true. If find_piece listed this piece, do not write its notes: its card shows them once it is open.` };
           const melody = readNotes(x.notes);
           if ('error' in melody) return { error: melody.error };
           if (melody.length > 96) return { error: 'Too many notes for one card: give one phrase of 4 to 8 bars.' };
@@ -2013,6 +2028,13 @@ const guitarTabs = tabs.length
         ws.tuning = t.id;
         return { applied: true, instrument: inst.id, tuning: t.id, tuningName: t.name };
       },
+    }),
+
+    remember_learner: tool({
+      description:
+        "Keep a note of what the learner has told you, so this answer and later sessions can build on it. Call it quietly, in the same step as your other tools and with no words about it, whenever they say something worth keeping: their goal, how long they can practise, what they have played before, something that trips them up (or that they have now got past), how they like to be taught, or when you set them a practice task or they report how the last one went. Note only what they said or what you just set: never guess, and never note feelings or anything personal beyond music.",
+      inputSchema: learnerPatchSchema,
+      execute: async (patch) => ({ applied: true, ...patch }),
     }),
 
     save_practice_plan: tool({

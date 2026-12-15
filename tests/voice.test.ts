@@ -84,6 +84,12 @@ describe('speakable', () => {
     expect(speakable('In 2024 it changed')).toBe('In 2024 it changed');
     expect(speakable('Bdim and Csus4 and Eaug')).toBe('B diminished and C suspended 4 and E augmented');
   });
+  it('says the note A as "ay" where it cannot be the article, so "the A string" is not read "the a string"', () => {
+    expect(speakable('Tune the A string first, then open A against the D string.')).toBe('Tune the Ay string first, then open Ay against the D string.');
+    expect(speakable('Play A minor then A sharp.')).toBe('Play Ay minor then Ay sharp.');
+    // An article stays an article.
+    expect(speakable('A string is a thin wire. Use a good bow.')).toBe('A string is a thin wire. Use a good bow.');
+  });
   it('keeps plain words such as "be" and "Bb" apart', () => {
     expect(speakable('It can be Bb or B♭.')).toBe('It can be B flat or B flat.');
   });

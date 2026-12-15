@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { getMastery, masterySummary } from './mastery';
+import { getLearned, reviewSummary } from './learned';
 import { INSTRUMENT_BY_ID, getTuning } from '../theory/instruments';
 import { parseNote, pc } from '../theory/notes';
 
@@ -280,6 +281,7 @@ export function coachSummary(p: ProgressData) {
     recent,
     activePlan: p.plan ? `${p.plan.title} (${Object.keys(p.plan.done).length}/${p.plan.days.reduce((a, d) => a + d.items.length, 0)} done)` : undefined,
     skills: masterySummary(getMastery()),
+    reviews: reviewSummary(getLearned()),
     lessons: [...new Set(p.events.flatMap((e) => (e.type === 'lesson' && e.unit ? [e.unit] : [])))].slice(-40),
     changes: (() => {
       const best = bestChanges(p);

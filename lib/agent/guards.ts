@@ -1,10 +1,10 @@
-import { findBowedFingerClaims, findFretClaims, findOpenClashes, findOpenStringClaims } from '../coach/fretclaims';
+import { findBowedFingerClaims, findFretClaims, findOpenClashes, findOpenStringClaims, stringsFor } from '../coach/fretclaims';
 import type { StreamTextTransform, ToolSet } from 'ai';
 import { findShapes } from '../coach/shapes';
 import { parseChordSymbol } from '../theory/chords';
 import { commonVoicing } from '../theory/voicings';
-import { getTuning, INSTRUMENT_BY_ID } from '../theory/instruments';
-import { parseNote, pc } from '../theory/notes';
+import { getTuning, INSTRUMENT_BY_ID, type Tuning } from '../theory/instruments';
+import { mod12, noteFromPc, noteLabel, parseNote, pc } from '../theory/notes';
 import type { Workspace } from './context';
 
 /**
@@ -67,7 +67,7 @@ export function leakGuard(secret: string, onLeak?: () => void, n = 8, needed = 6
 }
 
 /** Tools that put something on the fretboard or in a card the user can see. */
-const SHOWS = new Set(['show_on_fretboard', 'show_chord_options', 'show_progression', 'show_rhythm', 'barre_shape', 'set_instrument', 'start_lesson', 'show_song', 'show_tab', 'practice_session', 'chord_changes', 'create_quiz', 'find_piece']);
+const SHOWS = new Set(['show_on_fretboard', 'show_chord_options', 'show_progression', 'show_rhythm', 'barre_shape', 'set_instrument', 'start_lesson', 'show_song', 'show_tab', 'practice_session', 'chord_changes', 'create_quiz', 'find_piece', 'save_practice_plan', 'placement_check']);
 
 const CLAIMS_DISPLAY = /\b(?:on|onto) (?:your|the) (?:fretboard|neck)\b|\bI(?:['’]ve| have) (?:put|loaded|placed|set up|shown)\b/i;
 
@@ -98,8 +98,14 @@ export interface StepView {
   gaveFingers?: boolean;
   /** Roman numerals the song lookups and key tools returned this turn (see numeralsIn). */
   numerals?: string[];
+  /** The open note the fretboard lookups gave for each string number this turn (1 is the highest-pitched string). */
+  stringNotes?: Record<number, string>;
   /** Web addresses of the tabs and sheets this turn loaded (a tool's url input). */
   urls?: string[];
+  /** Fret numbers the tools returned this answer (see toolFretsAndFingers). */
+  frets?: number[];
+  /** Finger numbers the tools returned this answer. */
+  fingers?: number[];
   /** A tool this turn said a work's copyright or public-domain status. */
   sourcedRights?: boolean;
 }
@@ -221,13 +227,122 @@ function fingerMentions(text: string): number {
   for (const m of text.matchAll(/\b(?:fingers?|thumb|index|middle|ring|pinky|pinkie|little)\s*\(?\s*([1-5](?:\s*(?:,|and|or|&|-|–)\s*[1-5])*)/gi)) {
     n += (m[1].match(/[1-5]/g) ?? []).length;
   }
-  for (const _ of text.matchAll(/\b[1-5](?:st|nd|rd|th)\s+finger\b/gi)) n++;
+  // Ordinals count in words too: "first finger", "third finger" (the caprice answer wrote them out and was not held).
+  for (const _ of text.matchAll(/\b(?:[1-5](?:st|nd|rd|th)|first|second|third|fourth)\s+finger\b/gi)) n++;
   return n;
 }
 /** A run of three or more finger numbers from 0 (open) to 4, such as 0-1-2-3: a bowed fingering, not a string list. */
 const BOWED_FINGER_RUN = /\b[0-4](?:\s*[-–]\s*[0-4]){2,}\b/;
+/** A higher position or a shift: the app checks first position only, so no note is given for these. */
+const HIGHER_POSITION = /\b(?:second|third|fourth|fifth|higher|upper|thumb)\s+position\b|\bshift(?:s|ing)?\b/i;
+/** Three or more note letters in a run ("G-A-B-C-D"). */
+const NOTE_RUN = /\b[A-G][#♯b♭]?(?:\s*[-–,]\s*[A-G][#♯b♭]?){2,}\b/;
+/** A note placed on a string ("G on the A string"). */
+const NOTE_ON_A_STRING = /\b[A-G][#♯b♭]?\s+(?:on|of|at)\s+the\s+[A-G][#♯b♭]?\s+string\b/;
+/** The library lacks the piece, as the answer says it. */
+const LIBRARY_LACKS = /\b(?:the\s+)?(?:app|library)['’]?s?\s+(?:library\s+)?(?:does\s+not|doesn['’]t|do\s+not|don['’]t)\s+(?:have|hold|contain|include)\b|\bnot\s+in\s+the\s+(?:app['’]?s\s+)?library\b/i;
+/** A refusal to give what was asked: "I cannot provide the fingering". */
+const CANNOT_GIVE = /\b(?:cannot|can['’]t|can\s+not|won['’]t\s+be\s+able\s+to)\s+(?:provide|give|show)\b/i;
 /** A run of four or more finger numbers, such as 1-2-3-4 (a single "finger 1" is not a run). */
 const PIANO_FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b/;
+
+/** "the G string (string 4)": a string named by its note and by its number. The number must be the string the lookup gave that note. */
+const NAMED_STRING = /\b([A-G](?:#|♯|b|♭)?)\s+string\b[^.\n]{0,30}?\bstring\s+([1-6])\b/g;
+
+export function stringNameClash(text: string, notes: Record<number, string> | undefined): { claimed: string; number: number; actual: string } | null {
+  if (!notes) return null;
+  for (const m of text.matchAll(NAMED_STRING)) {
+    const n = Number(m[2]);
+    const open = notes[n];
+    const claimed = parseNote(m[1]!);
+    const actual = open ? parseNote(open) : null;
+    if (claimed && actual && pc(claimed) !== pc(actual)) return { claimed: m[1]!, number: n, actual: open! };
+  }
+  return null;
+}
+
+/** A chord symbol with a quality ("F♯m7", "B7", "Emaj7"); a bare letter is a note, not a chord. */
+const CHORD_IN_TEXT = /(?<![\w#♯♭])([A-G][#♯b♭]?(?:m7b5|ø7|dim7|maj7|maj9|m11|m9|m7|maj|min|dim|aug|sus2|sus4|m|7|9|11|13|6))(?![\w#♯♭])(?!\s+string)/g;
+/** A string, then its fret: "the D string on the 11th fret". The letter is capital and the word "string" lower case, so "a string" is not a string. */
+const STRING_THEN_FRET = /(?:([Ll]ow|[Hh]igh)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+[Ss]trings?\b[^.;:]{0,30}?(\d{1,2})(?:st|nd|rd|th)\s+[Ff]ret\b/g;
+/** A fret, then its string: "the 11th fret of the D string". */
+const FRET_THEN_STRING = /(\d{1,2})(?:st|nd|rd|th)\s+[Ff]ret\s+(?:of\s+|on\s+)?(?:the\s+)?(?:([Ll]ow|[Hh]igh)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+[Ss]trings?\b/g;
+/** Words that allow notes outside a plain triad or seventh chord. */
+const EXTENDED_CHORD = /\b(?:add\w*|sus\w*|tensions?|extensions?|altered|(?:9|11|13)(?!\w))\b|[#♯♭b]\s*(?:9|11|5)\b/i;
+
+/**
+ * A voicing named with its chord: the notes the strings and frets of one sentence sound must be tones of that chord.
+ * Judged only when the sentence names one chord with a quality, gives at least three string-and-fret pairs, and
+ * names no extension. The fretboard engine gives each note, so the check needs no tool result.
+ */
+function voicingClash(text: string, tuning: Tuning): { chord: string; notes: string[] } | null {
+  for (const sentence of text.split(/(?<=[.;!?])\s+|\n+/)) {
+    const chords = [...new Set([...sentence.matchAll(CHORD_IN_TEXT)].map((m) => m[1]!))];
+    if (chords.length !== 1) continue;
+    const bare = sentence.replace(/\d{1,2}(?:st|nd|rd|th)\s+fret\b/gi, '');
+    if (EXTENDED_CHORD.test(bare)) continue;
+    const chord = parseChordSymbol(chords[0]!);
+    if (!chord) continue;
+    const tones = new Set(chord.tones.map((t) => t.pc));
+    const pairs: Array<{ where: string; fret: number; pc: number }> = [];
+    const add = (side: string | undefined, label: string, fretText: string) => {
+      const strs = stringsFor(tuning, side, /^[1-6]/.test(label) ? undefined : label, /^[1-6]/.test(label) ? label[0] : undefined);
+      const fret = Number(fretText);
+      if (strs.length !== 1 || !(fret >= 0 && fret <= 24)) return;
+      pairs.push({ where: `${side ? `${side.toLowerCase()} ` : ''}${label} string at fret ${fret}`, fret, pc: mod12(tuning.strings[strs[0]!] + fret) });
+    };
+    for (const m of sentence.matchAll(STRING_THEN_FRET)) add(m[1], m[2]!, m[3]!);
+    for (const m of sentence.matchAll(FRET_THEN_STRING)) add(m[2], m[3]!, m[1]!);
+    if (pairs.length < 3) continue;
+    const bad = pairs.filter((p) => !tones.has(p.pc));
+    if (bad.length) return { chord: chord.label, notes: bad.map((p) => `${p.where} sounds ${noteLabel(noteFromPc(p.pc, 'sharps'))}`) };
+  }
+  return null;
+}
+
+/** Ordinal words for fret numbers ("fifth fret"), and finger words ("index finger"). */
+const ORDINAL_FRET: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12 };
+const FINGER_WORD: Record<string, number> = { index: 1, middle: 2, ring: 3, little: 4 };
+/** A fret named in words or digits: "9th fret", "fret 9", "ninth fret". Group 1, 2 or 3 holds the number. */
+const FRET_CLAIM = /\b(\d{1,2})(?:st|nd|rd|th)\s+frets?\b|\bfrets?\s*:?\s*(\d{1,2})\b|\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+frets?\b/gi;
+/** A finger by number: "finger 3", "fingers 2", "3rd finger". A range ("fingers 1 to 4") is not a claim about one finger. */
+const FINGER_NUMBER_CLAIM = /\bfingers?\s+([1-5])\b(?!\s*(?:to|and|or|through|–|-)\s)|\b([1-5])(?:st|nd|rd|th)\s+finger\b/gi;
+const FINGER_WORD_CLAIM = /\b(index|middle|ring|little)\s+finger\b/gi;
+
+function fretOf(m: RegExpMatchArray): number {
+  return Number(m[1] ?? m[2] ?? ORDINAL_FRET[(m[3] ?? '').toLowerCase()] ?? 0);
+}
+
+/**
+ * The fret and finger numbers one tool result gives: numeric fret and finger fields, fret and finger arrays,
+ * and the numbers inside its text (a byString line "string 3 fret 9 (..., index finger)"). The check for advanced
+ * answers accepts a number only if some tool returned it.
+ */
+export function toolFretsAndFingers(output: unknown): { frets: number[]; fingers: number[] } {
+  const frets = new Set<number>();
+  const fingers = new Set<number>();
+  const fromText = (t: string) => {
+    for (const m of t.matchAll(FRET_CLAIM)) frets.add(fretOf(m));
+    for (const m of t.matchAll(FINGER_NUMBER_CLAIM)) fingers.add(Number(m[1] ?? m[2]));
+    for (const m of t.matchAll(FINGER_WORD_CLAIM)) fingers.add(FINGER_WORD[m[1].toLowerCase()]);
+  };
+  const walk = (v: unknown, key: string): void => {
+    if (typeof v === 'number') {
+      if (key === 'fret' || key === 'frets') frets.add(v);
+      if (key === 'finger' || key === 'fingers') fingers.add(v);
+      return;
+    }
+    if (typeof v === 'string') {
+      fromText(v);
+      if (key === 'frets') for (const m of v.matchAll(/(\d{1,2}):/g)) frets.add(Number(m[1]));
+      return;
+    }
+    if (Array.isArray(v)) { for (const x of v) walk(x, key); return; }
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk(output, '');
+  return { frets: [...frets], fingers: [...fingers] };
+}
 
 export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 'defer' | null {
   const text = step.text;
@@ -248,6 +363,10 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
     };
     const list = wrong.map((f) => `${f.frets.map((x) => (x === null ? 'x' : x)).join(' ')} is ${f.actual}, not ${f.claimed}${f.claimed ? right(f.claimed) : ''}`).join('; ');
     return { mode: 'stop', problem: `The app's theory engine read the shapes in your answer (${tuning.strings.length} strings, lowest-listed first): ${list}.`, says: "gives the usual shape named here, in the user's language" };
+  }
+  const named = stringNameClash(text, step.stringNotes);
+  if (named) {
+    return { mode: 'stop', problem: `Your answer calls string ${named.number} the ${named.claimed} string, but the lookup gave string ${named.number} as ${named.actual}. The app counts strings from the highest-pitched, so the ${named.claimed} string has another number.`, tools: 'Look up the string you mean with fretboard_notes, counting from the highest-pitched string as 1.', says: 'names each string by the note the lookup gave for its number, and counts strings from the highest-pitched as 1' };
   }
   const frets = findFretClaims(text, tuning).filter((f) => f.verdict === 'mismatch');
   if (frets.length) {
@@ -293,12 +412,37 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   if (/\barranged for bass\b|\bbass (?:arrangement|tab)\b/i.test(text) && step.urls?.some((u) => /guitar/i.test(u))) {
     return { mode: 'stop', problem: 'Your answer calls this a bass arrangement, but the tab the app loaded is a guitar tab.', says: 'calls the tab a guitar fingerstyle arrangement, and teaches only the bass notes the card shows' };
   }
+  if (!BOWED.has(ws.instrument) && /\bbow(?:s|ed|ing)?\b/i.test(text)) {
+    return { mode: 'stop', problem: `Your answer says "bow", but a ${ws.instrument} is plucked or struck and has no bow.`, says: 'names the right-hand technique this instrument uses (pick, fingers, thumb or hammers)' };
+  }
   if (BOWED.has(ws.instrument) && /(?<!guitar['’]?s?\s)(?<!\bno\s)(?<!\bwithout\s)\bfrets?\b/i.test(text)) {
     return { mode: 'stop', problem: `Your answer says "frets", but a ${ws.instrument} has no frets.`, says: "names the place by its note and finger instead, or says a guitar's frets for comparison only" };
   }
   if (BOWED.has(ws.instrument)) {
     const fret = BOWED_FRET.exec(text);
     if (fret) return { mode: 'stop', problem: `Your answer says "${fret[0]}", but a ${ws.instrument} has no frets.`, says: "names the place by its note and finger instead (a bowed instrument's fingers are on the fingerboard, in first position unless a teacher says otherwise)" };
+  }
+  // Advanced and expert answers: every fret and finger number named must be one a tool returned in this answer. A number no tool gave is a guess, and the learner plays it.
+  if (ws.practice?.level === 'advanced' || ws.practice?.level === 'expert') {
+    const toolFrets = new Set(step.frets ?? []);
+    const toolFingers = new Set(step.fingers ?? []);
+    const badFret = [...text.matchAll(FRET_CLAIM)].map(fretOf).find((n) => n > 0 && !toolFrets.has(n));
+    if (badFret !== undefined) {
+      if (!final) return 'defer';
+      return { mode: 'stop', problem: `Your answer names fret ${badFret}, but no tool in this answer gave that fret. Frets come from a tool result or the card, never from memory.`, says: 'gives a fret number only as a tool returned it, or describes the shape in words without a fret number' };
+    }
+    const badFinger = [...text.matchAll(FINGER_NUMBER_CLAIM)].map((m) => Number(m[1] ?? m[2])).find((n) => !toolFingers.has(n));
+    if (badFinger !== undefined) {
+      if (!final) return 'defer';
+      return { mode: 'stop', problem: `Your answer names finger ${badFinger}, but no tool in this answer gave that finger for the note. Fingers come from a tool result or the card, never from memory.`, says: 'gives a finger number only as a tool returned it, or names the finger in words without a number' };
+    }
+    if (ws.instrument !== 'piano' && !BOWED.has(ws.instrument)) {
+      const clash = voicingClash(text, tuning);
+      if (clash) {
+        if (!final) return 'defer';
+        return { mode: 'stop', problem: `Your answer gives the ${clash.chord} with strings and frets that sound notes outside it: ${clash.notes.join('; ')}.`, says: "gives each string's fret so that every note is a tone of the chord named, or names the extension it uses, and points to chord_voicings for a checked shape" };
+      }
+    }
   }
   const fifth = ws.instrument !== 'piano' ? FINGER_ABOVE_FOUR.exec(text) : null;
   if (fifth) {
@@ -374,14 +518,70 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   if (promise || (final && leadIn)) {
     return { mode: 'stop', problem: 'Your answer ends on a promise to look something up, so it teaches nothing yet.', says: 'gives the teaching from the tool output instead of saying it will look it up' };
   }
+  // A generic offer of more ("Would you like the first inversion next?") ends a teaching turn with nothing the learner has to do. Judged on the final answer only.
+  const offer = /^\s*(?:would you like|do you want|shall we|want me to|should we)\b/i.test(lastLine) && /\?\s*$/.test(lastLine);
+  if (final && offer) {
+    return { mode: 'stop', problem: 'Your answer ends with a generic offer of more, so the learner has nothing to do next.', says: 'ends on the task itself, as a statement, or on one question that checks something the learner has just tried' };
+  }
+  // A spoken answer must be short enough to hear: at most five sentences once the step has ended. Rewritten, not cut by the app, so the sense holds.
+  if (final && ws.voice) {
+    const n = spokenSentences(text);
+    if (n > 5)
+      return {
+        mode: 'stop',
+        problem: `Your answer is ${n} sentences, too long to hear in one go.`,
+        says: 'gives the answer again in at most five short sentences, keeping the one thing to do',
+        append: 'Write the answer again in at most five short sentences that can be heard, keeping the one thing to do and dropping the rest. Plain words, no lists, headings or bold. Do not mention this check.',
+      };
+  }
+  // An answer that narrates a lookup it has not made ("I'll find the piece to get its notes") gives the learner a plan, not the answer.
+  // The words of earlier steps join this one with no space after a full stop ("...Learn.I'll find"), so the space is optional.
+  if (/(?:^|[.!?]\s*|\n\s*)(?:I'll|I will|Let me|I'm going to)\s+(?:find|look up|look for|check|open|load|search|pull up)\b/i.test(text)) {
+    if (!final) return 'defer';
+    return { mode: 'stop', problem: 'Your answer narrates a lookup it has not made, so the learner reads a plan instead of the answer.', says: 'gives the answer from the tool results, with no plan to look something up' };
+  }
+  // A claim that the fingering or bowing is the composer's or the source's own, for a piece the library returned: the app writes its own fingering, and checks no source.
+  if (step.sourcedRights && /\b(?:original|specified|intended|composer['’]?s?|published)\s+(?:fingerings?|bowings?|markings?|bowing and fingering)\b|\b(?:exact|precise)\s+(?:fingerings?|bowings?)\b[^.]{0,40}\b(?:intended|specified|written|original)\b/i.test(text)) {
+    if (!final) return 'defer';
+    return { mode: 'stop', problem: 'Your answer says the fingering or bowing is the composer’s or a source’s, but the app writes its own fingering and checks no source.', says: 'says the card shows the notes, strings and fingers the app worked out, and names no composer or source for them' };
+  }
+  // Bowed instruments: no notes for a higher position or a shift. The app holds first position only, so a sentence about one names no run of notes and no note on a string.
+  if (BOWED.has(ws.instrument)) {
+    const bad = text.split(/(?<=[.;!?])\s+|\n+/).find((s) => HIGHER_POSITION.test(s) && (NOTE_RUN.test(s) || NOTE_ON_A_STRING.test(s)));
+    if (bad) {
+      if (!final) return 'defer';
+      return { mode: 'stop', problem: `Your answer names notes for a higher position on a ${ws.instrument}, which the app does not check: "${bad.trim().slice(0, 120)}".`, says: 'names no note, string or finger for a higher position or a shift, and says the app shows first position only; a teacher teaches the shift' };
+    }
+  }
   // Bowed instruments: the app checks first position only. Talk of positions, shifts or fingers must say so and point to a teacher; judged on the whole answer.
-  if (BOWED.has(ws.instrument) && /\b(?:positions?|shifts?|shifting)\b/i.test(text) && !(/first[ -]position/i.test(text) && /\b(teacher|teach)\b/i.test(text))) {
+  // A fingering or bowing pointed to from a piece the library holds counts too: the card shows it, but the app checks only first position.
+  // A piece the library returned is taught from its card. A note run or a bow direction written here is a claim the app has not checked, so it is held.
+  // How the passage is played (a stroke, a double stop, a pedal point, a shift, a string crossing) is the same kind of claim: from memory, not from the card.
+  const PASSAGE_DETAIL = /\b(?:detach[ée]|spiccato|martel[ée]|legato|staccato|ricochet|sautill[ée]|col legno|double[- ]stops?|pedal[- ]points?|string[- ]crossings?|thumb[- ]position|(?:up|down)ward\s+bows?|bow\s+(?:stroke|change)s?|roll(?:ing)?\s+(?:the\s+)?bow|(?:upper|lower)\s+half\s+of\s+the\s+bow|shifts?\s+(?:up\s+|down\s+)?to\s+(?:second|third|fourth|fifth|higher)\s+position)\b/i;
+  if (BOWED.has(ws.instrument) && step.sourcedRights && (NOTE_RUN.test(text) || /\b(?:down|up)[- ]bows?\b/i.test(text) || PASSAGE_DETAIL.test(text))) {
+    if (!final) return 'defer';
+    return { mode: 'stop', problem: 'Your answer gives notes, a bowing or how the passage is played for a piece the library returned, and the app has not checked them: the card shows them once it is open.', says: 'points to the card, which shows the notes, strings, fingers and bowing once it is open, and teaches the passage in words without writing any of them' };
+  }
+  const pointsToFingers = !!step.sourcedRights && /\b(?:fingerings?|bowing|bow direction)\b/i.test(text);
+  if (BOWED.has(ws.instrument) && (/\b(?:positions?|shifts?|shifting)\b/i.test(text) || pointsToFingers) && !(/first[ -]position/i.test(text) && /\bteachers?\b/i.test(text))) {
     if (!final) return 'defer';
     // A missing disclosure, not a wrong claim: the app adds the line itself after the final answer, so no model step can stall or repeat it.
     return { mode: 'append', line: 'The app checks first position only, so for higher positions and shifts on this instrument, a teacher is the best guide.', problem: 'Your answer teaches positions, shifts or fingers on a bowed instrument, and the app checks first position only.', says: 'says the app checks first position only, and points to a teacher for higher positions and shifts' };
   }
   // A rights claim about a piece is a fact the app checks, not the coach: only a tool may say a work is protected or free.
   const rights = /\b(?:is|it['’]?s|it is|are|stays?|remains?)\s+(?:still\s+)?(?:copyrighted|protected|under copyright|in the public domain|public domain)\b|\b(?:in|into|under)\s+(?:the\s+)?public[- ]domain\b|\bstill under copyright\b/i.exec(text);
+  // A piece the library search returned is in the library as public domain. An answer that calls it copyrighted, or says the library lacks it, contradicts its own card.
+  if (step.sourcedRights && /\b(?:copyrighted|under copyright|still in copyright|not (?:in the )?public domain)\b/i.test(text)) {
+    return { mode: 'stop', problem: 'Your answer calls a piece copyrighted, but the library search returned it as public domain.', says: 'says the library has the piece as public domain and points to its card, with no claim about copyright' };
+  }
+  if (step.sourcedRights && /\b(?:the )?(?:app|library)['’]?s? (?:library )?(?:does not|doesn['’]t|do not|don['’]t) (?:have|hold|include|contain)\b/i.test(text)) {
+    return { mode: 'stop', problem: 'Your answer says the library lacks a piece, but the library search returned it.', says: 'says the library has the piece and points to its card' };
+  }
+  // A piece the library lacks is said once, and the answer still teaches its approach. Saying the library lacks it and that the fingering cannot be given, with nothing taught, is a refusal.
+  if (!step.sourcedRights && LIBRARY_LACKS.test(text) && CANNOT_GIVE.test(text)) {
+    if (!final) return 'defer';
+    return { mode: 'stop', problem: 'Your answer says the library lacks the piece and cannot give its fingering, so the learner gets no teaching.', says: "teaches the piece's approach in words from general knowledge, marked as general (for a violin, first-position patterns and bowing; for a cello, the thumb and the shifts), with what it could not check, and no refusal" };
+  }
   if (rights && !step.sourcedRights) {
     return { mode: 'stop', problem: `Your answer says "${rights[0]}", but no tool checked a piece's rights.`, says: "says only that the app's library does not have the piece, and gives no reason" };
   }
@@ -389,6 +589,15 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
     return { mode: 'add', problem: 'The card was written from memory, not from a checked source, and your answer does not say so.', says: 'says the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording', append: 'Write one short line saying the notes or chords on the card are from memory and unchecked, so the user checks them against a score or recording. Do not repeat the rest of your answer.' };
   }
   return null;
+}
+
+/** Sentences a listener hears: split at full stops, question and exclamation marks and line breaks, as the eval counts them. */
+export function spokenSentences(text: string): number {
+  return text
+    .replace(/\b(No|Nos|Op|Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\./g, '$1')
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((x) => x.trim())
+    .filter((x) => /[a-z0-9]/i.test(x)).length;
 }
 
 /**
@@ -406,7 +615,8 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
 }
 
 // A full stop after one of these is not the end of a sentence: "Dr. Smith", "e.g. a scale"; and, before a number, "Suite No. 1", "Op. 28".
-const ABBREV = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|St|vs|cf|approx|e\.g|i\.e)$/;
+// A single capital initial ("J. S. Bach") is not the end of a sentence.
+const ABBREV = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|St|vs|cf|approx|e\.g|i\.e|[A-Z])$/;
 const ABBREV_BEFORE_NUMBER = /(?:^|[\s(])(?:No|Nos|Op|Vol|Bk|Nr|Pt)$/;
 
 /** The first end of a sentence or line in the text, as the index just after it, or 0 when none has finished yet. */
@@ -445,9 +655,10 @@ export interface Gate {
  * then corrected: it is never shown. A claim that depends on what the step goes on to do (that a card is on screen)
  * waits for the step to end. Streaming is otherwise unchanged. One review per answer: after it, text passes straight through.
  */
-export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
+export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTextTransform<ToolSet> {
   return () => {
     let leftOut = false; // the fixed line for what could not be checked has gone out
+    let leftOutPending = false; // it is owed: it goes at the end of the final step, not at the point of the stop
     let id = 'text';
     let open = false; // a text block is open downstream
     let shown = '';
@@ -463,25 +674,69 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
 
     const reset = () => { before += shown; shown = ''; pending = ''; hasTools = false; deferred = false; stopped = false; open = false; };
     const plain = (t: string) => t.toLowerCase().replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
-    const repeated = (t: string) => { const n = plain(t); return n.length >= 25 && plain(before).includes(n); };
+    // Closing punctuation does not count: a restart that ends "no. 24." repeats "no. 24 (id: 2000)." the user has read.
+    // A restart may say a read sentence again in other words: a sentence of eight or more words whose word pairs (in order) are at least 80% already read is a repeat. Single words are not enough: a new sentence reuses common words.
+    const repeated = (t: string) => {
+      const n = plain(t).replace(/[.!?:;,]+$/, '');
+      if (n.length < 25) return false;
+      const read = plain(before);
+      if (read.includes(n)) return true;
+      const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+      if (words.length < 8) return false;
+      const readWords = read.split(/[^a-z0-9]+/).filter(Boolean);
+      const pairs = new Set<string>();
+      for (let i = 0; i + 1 < readWords.length; i++) pairs.add(`${readWords[i]} ${readWords[i + 1]}`);
+      let hit = 0;
+      for (let i = 0; i + 1 < words.length; i++) if (pairs.has(`${words[i]} ${words[i + 1]}`)) hit++;
+      return hit / (words.length - 1) >= 0.8;
+    };
     // The sentences at the start of a step that the user has already read are dropped; the first new words end the skipping.
     const dropRepeats = (text: string): string => {
       while (skipping && text) {
         const end = sentenceEnd(text);
         const sentence = end ? text.slice(0, end) : text;
+        // Blank lines between a repeated heading and its paragraph are part of the repeat, not new words.
+        if (!sentence.trim()) { text = end ? text.slice(end) : ''; if (!end) return ''; continue; }
         if (!repeated(sentence)) { skipping = false; return text; }
         text = end ? text.slice(end) : '';
         if (!end) return '';
       }
       return text;
     };
-    const send = (c: TransformStreamDefaultController, text: string) => {
-      if (!text) return;
+    // A buffered answer (advanced and expert players) goes out when the step's words have been checked, not sentence by sentence as they stream.
+    let queued = '';
+    const emit = (c: TransformStreamDefaultController, text: string) => {
       if (!open) { c.enqueue({ type: 'text-start', id } as never); open = true; }
       c.enqueue({ type: 'text-delta', id, text } as never);
+    };
+    const send = (c: TransformStreamDefaultController, text: string) => {
+      if (!text) return;
       shown += text;
+      if (opts.buffer) { queued += text; return; }
+      emit(c, text);
+    };
+    // A buffered answer that says a sentence it has already said (a restart after a stop, in the same words) goes out once: the repeat is dropped before the learner sees it.
+    const dropQueuedRepeats = () => {
+      const emitted = shown.slice(0, shown.length - queued.length);
+      const known = new Set<string>();
+      const keyOf = (t: string) => plain(t).replace(/[.!?:;,]+$/, '').trim();
+      for (const piece of (before + emitted).split(/(?<=[.!?])\s+|\n+/)) { const k = keyOf(piece); if (k.length >= 25) known.add(k); }
+      const parts = queued.split(/((?<=[.!?])\s+|\n+)/);
+      let out = '';
+      for (let i = 0; i < parts.length; i += 2) {
+        const piece = parts[i];
+        const sep = parts[i + 1] ?? '';
+        const k = keyOf(piece);
+        if (k.length >= 25 && known.has(k)) continue;
+        if (k.length >= 25) known.add(k);
+        out += piece + sep;
+      }
+      queued = out;
+      shown = emitted + out;
     };
     const close = (c: TransformStreamDefaultController) => {
+      if (opts.buffer && queued) dropQueuedRepeats();
+      if (queued) { emit(c, queued); queued = ''; }
       if (open) c.enqueue({ type: 'text-end', id } as never);
       open = false;
     };
@@ -500,10 +755,7 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
       pending = '';
       // The reviews are spent: the model is not asked again, so what still fails the checks is left out, once, with a plain line saying so.
       if (!gate.active()) {
-        if (!leftOut) {
-          leftOut = true;
-          send(c, `${shown && !/\s$/.test(shown) ? '\n\n' : ''}${LEFT_OUT}`);
-        }
+        if (!leftOut) leftOutPending = true;
         return;
       }
       gate.onIssue(issue, held.trim());
@@ -605,6 +857,13 @@ export function gateGuard(gate: Gate): StreamTextTransform<ToolSet> {
         carry = '';
         pending = '';
         close(c);
+        // The owed line for what could not be checked goes last, once the whole answer has ended: a model that writes on after a stop would otherwise put it mid-answer.
+        if (leftOutPending && !leftOut) {
+          leftOut = true;
+          const visible = before + shown;
+          send(c, `${visible && !/\s$/.test(visible) ? '\n\n' : ''}${LEFT_OUT}`);
+          close(c);
+        }
       },
     });
   };

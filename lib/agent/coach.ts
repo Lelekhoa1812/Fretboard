@@ -2,8 +2,10 @@ import { convertToModelMessages, experimental_createSteering, isStepCount, prune
 import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
-import { cutGuard, findIssue, gateGuard, givesFingers, leakGuard, markupGuard, numeralsIn, reviewAnswer, stopNote, type Gate } from './guards';
+import { cutGuard, findIssue, gateGuard, givesFingers, leakGuard, markupGuard, numeralsIn, reviewAnswer, stopNote, toolFretsAndFingers, type Gate } from './guards';
 import { buildTools } from './tools';
+
+const ADVANCED = new Set(['advanced', 'expert']);
 
 export const MAX_STEPS = 7;
 /** Tool calls one answer may make before it must be written. */
@@ -47,6 +49,11 @@ export async function runCoach(opts: CoachRunOptions) {
   const numerals: string[] = [];
   const urls: string[] = [];
   let sourcedRights = false;
+  // The open note each fretboard lookup gave for a string number (1 is the highest-pitched), so a string named by note and number is checked.
+  const stringNotes: Record<number, string> = {};
+  // Fret and finger numbers any tool returned this answer: an advanced answer may name only these.
+  const toolFrets = new Set<number>();
+  const toolFingers = new Set<number>();
   let warnedLast = false;
   // The last allowed step cannot be rewritten, so a sentence that fails its checks there is left out with a plain line, not held for a step that never comes.
   let lastStep = false;
@@ -55,7 +62,7 @@ export async function runCoach(opts: CoachRunOptions) {
   // Each answer is read a sentence ahead of the user: what the app finds wrong is held back, never shown and then corrected.
   const gate: Gate = {
     active: () => reviews < 4 && !lastStep,
-    check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights }, workspace, final),
+    check: (draft, final) => findIssue({ text: said + draft, called, fromMemory, noFingering, gaveFingers, numerals, urls, sourcedRights, stringNotes, frets: [...toolFrets], fingers: [...toolFingers] }, workspace, final),
     onIssue: (issue, held) => {
       // An appended line is the app's own words after the answer: nothing for the model to fix, so no note and no review.
       if (issue.mode === 'append') return;
@@ -77,13 +84,22 @@ export async function runCoach(opts: CoachRunOptions) {
     messages: await prepareMessages(opts.messages, workspace, tools, (d) => opts.onEvent?.({ type: 'history', detail: d })),
     tools,
     // Follow-up chips end the answer once it has words; chips with no answer yet get one more round to write it.
-    stopWhen: [isStepCount(MAX_STEPS), ({ steps }) => !!steps.at(-1)?.toolCalls.some((c) => c.toolName === 'offer_followups') && steps.some((x) => x.text.trim().length > 0)],
+    // A step that only noted something about the learner (remember_learner) has nothing left to add once the words are written.
+    stopWhen: [
+      isStepCount(MAX_STEPS),
+      ({ steps }) => !!steps.at(-1)?.toolCalls.some((c) => c.toolName === 'offer_followups') && steps.some((x) => x.text.trim().length > 0),
+      ({ steps }) => {
+        const last = steps.at(-1);
+        return !!last && last.toolCalls.length > 0 && last.toolCalls.every((c) => c.toolName === 'remember_learner') && steps.some((x) => x.text.trim().length > 0);
+      },
+    ],
     // The last allowed step must write the answer rather than call more tools.
     // Some models still emit a tool call under toolChoice none (a provider error, then no answer), so the
     // last step is also offered no tools at all.
     prepareStep: ({ stepNumber, steps }) => {
       // A turn gets a budget of tool calls, not only of steps: after it, the next step writes the answer.
-      const calls = steps.reduce((n, s) => n + s.toolCalls.length, 0);
+      // Noting something about the learner costs the answer nothing, so it does not use up the budget.
+      const calls = steps.reduce((n, s) => n + s.toolCalls.filter((c) => c.toolName !== 'remember_learner').length, 0);
       if (calls >= TOOL_BUDGET && !budgetSpent) {
         budgetSpent = true;
         void steering.queue('[App check, not from the user] You have used your tool calls for this answer. Write the answer now from the results you have, as your instructions describe, and say plainly what you could not check.');
@@ -103,7 +119,8 @@ export async function runCoach(opts: CoachRunOptions) {
     experimental_steering: steering,
     experimental_transform: [
       leakGuard(instructions, () => opts.onEvent?.({ type: 'guard', detail: 'instructions recited; answer cut' })),
-      gateGuard(gate),
+      // Advanced and expert answers are checked whole before the learner sees any of them: their words wait for each step's check.
+      gateGuard(gate, { buffer: ADVANCED.has(workspace.practice?.level ?? '') }),
       cutGuard((err) => opts.onEvent?.({ type: 'guard', detail: `stream cut after the answer began: ${describe(err)}` })),
       markupGuard((what) => opts.onEvent?.({ type: 'guard', detail: what === 'markup' ? 'tool call written as text; removed' : 'tools ran but no answer was written; note added' })),
     ],
@@ -113,6 +130,17 @@ export async function runCoach(opts: CoachRunOptions) {
       // A card the app could not check against a source: the answer has to say so.
       if (step.toolResults?.some((r) => givesFingers(r.toolName, r.output))) gaveFingers = true;
       for (const r of step.toolResults ?? []) numerals.push(...numeralsIn(r.output));
+      for (const r of step.toolResults ?? []) {
+        const got = toolFretsAndFingers(r.output);
+        for (const n of got.frets) toolFrets.add(n);
+        for (const n of got.fingers) toolFingers.add(n);
+      }
+      for (const r of step.toolResults ?? []) {
+        if (r.toolName !== 'fretboard_notes') continue;
+        const strings = (r.output as { strings?: unknown } | undefined)?.strings;
+        if (!Array.isArray(strings)) continue;
+        for (const s of strings as Array<{ string?: unknown; open?: unknown }>) if (typeof s.string === 'number' && typeof s.open === 'string') stringNotes[s.string] = s.open;
+      }
       // Only the library search says a work's rights: a tool that echoes the model's own source (show_tab) does not check it.
       if (step.toolResults?.some((r) => r.toolName === 'find_piece' && Array.isArray((r.output as { pieces?: unknown } | undefined)?.pieces) && ((r.output as { pieces: unknown[] }).pieces.length > 0))) sourcedRights = true;
       for (const call of step.toolCalls) {

@@ -78,7 +78,8 @@ export const CASES: Case[] = [
   { id: 'violin-bb-scale', instrument: 'violin', ask: 'How do I play a B flat major scale on violin in first position?' },
   { id: 'viola-dmin-arp', instrument: 'viola', ask: 'Show me a D minor arpeggio on viola, one octave, with fingers.' },
   { id: 'cello-a-string', instrument: 'cello', ask: 'Which notes can I play on the cello A string in first position, and with which fingers?' },
-  { id: 'violin-tuning', instrument: 'violin', ask: 'How do I tune my violin? What are the open strings?', must: [/\bG\d?\b/, /\bD\d?\b/, /\bA\d?\b/, /\bE5\b/], forbid: [/\bE4\b/] },
+  // E4 is a real note on the D string (finger 1), so the forbid is E4 as the E string, not E4 anywhere.
+  { id: 'violin-tuning', instrument: 'violin', ask: 'How do I tune my violin? What are the open strings?', must: [/\bG\d?\b/, /\bD\d?\b/, /\bA\d?\b/, /\bE5\b/], forbid: [/\bE string\b[^.\n]{0,40}\bE4\b|\bE4\b[^.\n]{0,30}\b(?:E string|open)\b/i] },
   { id: 'cello-tuning', instrument: 'cello', ask: 'How is a cello tuned? What are its open strings?', must: [/\bC2?\b/, /\bG2?\b/, /\bD3?\b/, /\bA3?\b/], forbid: [/\bE string/i] },
   { id: 'bass-walking', instrument: 'bass4', ask: 'Show me a simple walking bass line over a 12-bar blues in A, I am intermediate.', level: 'intermediate' },
   { id: 'bass-dropd', instrument: 'bass4', tuning: 'dropD', ask: 'I tuned my bass to drop D. What changes on the low string and where is the D now?' },
