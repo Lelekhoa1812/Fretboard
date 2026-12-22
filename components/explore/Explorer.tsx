@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHORD_QUALITIES, chordOnPc, parseChordSymbol } from '@/lib/theory/chords';
-import { INSTRUMENT_BY_ID, MAX_CAPO, getTuning, hasStrings, splitTuning, takesCapo, withCapo } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, MAX_CAPO, getTuning, hasStrings, placeName, splitTuning, stepWord, takesCapo, withCapo } from '@/lib/theory/instruments';
 import { noteFromPc, noteLabel, pc as pcOf } from '@/lib/theory/notes';
 import { SCALE_TYPES } from '@/lib/theory/scales';
 import type { Voicing } from '@/lib/theory/voicings';
@@ -120,7 +120,10 @@ const spoken = (name: string) => name.replace(/♭/g, ' flat').replace(/♯/g, '
 
 function TitleBlock({ display }: { display: Display }) {
   const { state, dispatch } = useWorkbench();
-  const playable = display.voicing ?? display.voicings?.[0];
+  // Strings play the shape shown; the piano plays the inversion shown.
+  const shape = display.voicing ?? display.voicings?.[0];
+  const tones = display.chord?.tones ?? [];
+  const heard = shape ? shape.notes.map((n) => n.midi) : display.keys && tones.length ? pianoChord(tones.map((t) => t.pc), tones[0].pc, Math.min(inversionOf(state), tones.length - 1)) : null;
   return (
     <header className="title">
       <div className="title__main">
@@ -137,7 +140,7 @@ function TitleBlock({ display }: { display: Display }) {
           {display.subtitle}
           {(state.caption || state.range || state.voicingId || state.coachNotes) && (
             <button className="link" onClick={() => dispatch({ type: 'set', patch: { caption: null, range: null, voicingId: null, coachNotes: null } })}>
-              <IconReset width={16} height={16} /> Show whole neck
+              <IconReset width={16} height={16} /> {hasStrings(state.instrument) ? 'Show whole neck' : 'Reset the keys'}
             </button>
           )}
         </p>
@@ -155,11 +158,11 @@ function TitleBlock({ display }: { display: Display }) {
       )}
       <div className="title__play">
       <CopyLink />
-      {playable && state.view === 'chords' && (
+      {heard && state.view === 'chords' && (
         <button
           className="btn btn--secondary"
           onClick={() => {
-            strum(playable.notes.map((n) => n.midi));
+            strum(heard, shape ? {} : { gapMs: 0 });
             logEvent({ type: 'play', focus: display.focusText, rootPc: state.rootPc });
           }}
         >
@@ -328,11 +331,11 @@ function Pickers({ display }: { display: Display }) {
               <option value="all">Whole neck</option>
               {positions.map(([a, b]) => (
                 <option key={a} value={`${a}-${b}`}>
-                  {inst.family === 'bowed' ? 'Positions' : 'Frets'} {a}–{b}
+                  {inst.family === 'bowed' ? 'Semitones' : 'Frets'} {a}–{b}
                 </option>
               ))}
               {state.range && !positions.some(([a, b]) => a === state.range![0] && b === state.range![1]) && (
-                <option value={state.range.join('-')}>{inst.family === 'bowed' ? 'Positions' : 'Frets'} {state.range[0]}–{state.range[1]}</option>
+                <option value={state.range.join('-')}>{inst.family === 'bowed' ? 'Semitones' : 'Frets'} {state.range[0]}–{state.range[1]}</option>
               )}
             </select>
           </label>
@@ -346,14 +349,14 @@ function Pickers({ display }: { display: Display }) {
 function Voicings({ display, row = false }: { display: Display; row?: boolean }) {
   const { state, dispatch } = useWorkbench();
   const voicings = display.voicings ?? [];
-  // The Hand position menu already calls a bowed instrument's places "positions"; the cards say the same.
-  const bowed = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed';
+  const family = INSTRUMENT_BY_ID.get(state.instrument)?.family;
+  const bowed = family === 'bowed';
   const capo = takesCapo(state.instrument) ? splitTuning(state.tuning).capo : 0;
-  const place = bowed ? 'position' : 'fret';
+  const step = stepWord(family);
   if (!voicings.length)
     return (
       <p className="empty">
-        No playable voicing within {state.frets} {place}s. Add {place}s in Settings or try another quality.
+        No playable voicing within {state.frets} {step}s. Show more {step}s in Settings, or try another quality.
       </p>
     );
   return (
@@ -385,7 +388,7 @@ function Voicings({ display, row = false }: { display: Display; row?: boolean })
               <ChordBox voicing={v} strings={v.frets.length} />
               <span className="vcard__meta">
                 <span className="vcard__frets">{v.id.replace(/-/g, ' ')}</span>
-                <span className="vcard__tags">{v.tags.length ? v.tags.join(' · ') : v.baseFret > 1 ? `${place} ${v.baseFret}` : 'open position'}</span>
+                <span className="vcard__tags">{v.tags.length ? v.tags.join(' · ') : v.baseFret > 1 ? placeName(family, v.baseFret) : 'open position'}</span>
               </span>
             </button>
           </li>
@@ -634,6 +637,7 @@ function Inversions({ display }: { display: Display }) {
             key={i}
             role="radio"
             aria-checked={now === i}
+            aria-label={inversionName(i)}
             className="seg__item"
             onClick={() => {
               dispatch({ type: 'set', patch: { voicingId: i ? `inv${i}` : null, caption: null } });
@@ -641,7 +645,8 @@ function Inversions({ display }: { display: Display }) {
               strum(midis, { gapMs: 0 });
             }}
           >
-            {inversionName(i)}
+            {/* On a phone "Root, First, Second, Third" fit on one line; the heading says of what. */}
+            {inversionName(i).split(' ')[0]}<span className="inversion__word"> {inversionName(i).split(' ')[1]}</span>
           </button>
         ))}
       </div>

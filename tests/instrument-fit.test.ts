@@ -1,3 +1,4 @@
+import { placeName, stepWord } from '@/lib/theory/instruments';
 import { describe, expect, it } from 'vitest';
 import { milestones, type ProgressData } from '@/lib/progress/store';
 import { planExample } from '@/components/practice/PracticePanel';
@@ -495,5 +496,13 @@ describe('a groove is described in the words of the instrument that plays it', (
     const g = GROOVE_BY_ID.get('funk-sixteenths')!;
     expect(groovePlayed(g, 'guitar').how).toMatch(/ghost strums/);
     expect(groovePlayed(g, 'ukulele').how).toMatch(/ghost strums/);
+  });
+});
+
+describe('how a place on a string is said', () => {
+  it('counts frets on fretted instruments and semitones on bowed ones, never "position"', () => {
+    expect([placeName('fretted', 0), placeName('fretted', 3)]).toEqual(['open', 'fret 3']);
+    expect([placeName('bowed', 0), placeName('bowed', 1), placeName('bowed', 5)]).toEqual(['open', '1 semitone up', '5 semitones up']);
+    expect([stepWord('fretted'), stepWord('bowed')]).toEqual(['fret', 'semitone']);
   });
 });

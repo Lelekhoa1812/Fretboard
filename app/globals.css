@@ -680,7 +680,7 @@ button:disabled {
 .instfields .seg {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(max-content, 1fr);
 }
 
 .instfields--compact {
@@ -6012,7 +6012,11 @@ tspan.acc {
     padding-bottom: var(--s-3);
   }
   .voicings--row .voicings__list {
-    grid-auto-columns: 204px;
+    grid-auto-columns: max-content;
+  }
+  /* Frets of 10 and over take more room, so a card is as wide as its numbers. */
+  .voicings--row .voicings__list > li {
+    min-width: 204px;
   }
   .voicings--row .vcard {
     flex-direction: row;
@@ -6511,6 +6515,19 @@ tspan.acc {
   .title__long {
     font-size: var(--text-md);
   }
+  .instfields .seg__item {
+    padding-inline: var(--s-1);
+  }
+}
+
+/* A choice never gets narrower than its words: a row too long for the screen scrolls instead. */
+.seg__item {
+  flex-shrink: 0;
+}
+@media (max-width: 479px) {
+  .inversion__word {
+    display: none;
+  }
 }
 
 /* The four string names stay together. */
@@ -6528,6 +6545,7 @@ tspan.acc {
 @media (pointer: coarse) {
   .brand,
   .seg__item,
+  .icon-btn--sm,
   .pg__trackpick,
   .field--check {
     min-width: 44px;

@@ -142,7 +142,7 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
         ? null
         : fine
           ? null
-          : `Press a string at a ${inst?.family === 'bowed' ? 'position' : 'fret'}; slide along it to change the note.`;
+          : inst?.family === 'bowed' ? 'Press a string anywhere along it; slide to change the note.' : 'Press a string at a fret; slide along it to change the note.';
 
   // How to play from the computer keyboard: one line above the instrument, or folded away below
   // it when a stage (falling notes, a highway) needs the room.
@@ -153,7 +153,7 @@ export function InstrumentSurface({ input, instrument, tuning, surface, onSurfac
       </>
     ) : (
       <>
-        Click a string at a {inst?.family === 'bowed' ? 'position' : 'fret'}, or type: each row of your keyboard is a string, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>… the {topNames[0]} string{topNames[1] ? <>, <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd>… the {topNames[1]} string</> : null}, and so on down. The letters are on the {input.keys ? 'keys' : 'strings'}.
+        Click a string {inst?.family === 'bowed' ? 'anywhere along it' : 'at a fret'}, or type: each row of your keyboard is a string, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>… the {topNames[0]} string{topNames[1] ? <>, <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd>… the {topNames[1]} string</> : null}, and so on down. The letters are on the {input.keys ? 'keys' : 'strings'}.
       </>
     );
   const typing = typingText && <p className="inst__how">{typingText}</p>;

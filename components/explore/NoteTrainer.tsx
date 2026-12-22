@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Display, Mark } from '@/lib/display';
 import { answerFret, nextQuestion, noteQuestions, reachOf, rightNote, type NoteQuestion } from '@/lib/quiz/findnote';
 import { getMastery, recordAnswers } from '@/lib/progress/mastery';
-import { INSTRUMENT_BY_ID, getTuning, hasStrings } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning, hasStrings, placeName, stepWord } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
 import { strum } from '@/lib/audio/synth';
 import { Fretboard } from '../Fretboard';
@@ -120,7 +120,7 @@ export function NoteTrainer({ orientation, wrap: Wrap }: { orientation: 'horizon
       ok,
       string: ok ? string : q.string,
       fret: ok ? fret : answerFret(q, opts),
-      said: ok ? 'Right.' : string !== null && string !== q.string ? `That was string ${strings.length - string}. Look at string ${strings.length - q.string!}.` : `That was ${name(midi)}. ${name(q.pc)} is ${strung ? `at ${placeWord(answerFret(q, opts)!)}` : 'lit now'}.`,
+      said: ok ? 'Right.' : string !== null && string !== q.string ? `That was string ${strings.length - string}. Look at string ${strings.length - q.string!}.` : `That was ${name(midi)}. ${name(q.pc)} is ${strung ? placeWord(answerFret(q, opts)!) : 'lit now'}.`,
     });
     pause.current = setTimeout(
       () => {
@@ -130,7 +130,7 @@ export function NoteTrainer({ orientation, wrap: Wrap }: { orientation: 'horizon
       ok ? 260 : MISS_MS,
     );
   };
-  const placeWord = (f: number) => (f === 0 ? 'the open string' : `${inst.family === 'bowed' ? 'position' : 'fret'} ${f}`);
+  const placeWord = (f: number) => (f === 0 ? 'the open string' : inst.family === 'bowed' ? placeName(inst.family, f) : `at ${placeName(inst.family, f)}`);
 
   const marks: Mark[] = shown && shown.string !== null && shown.fret !== null && q ? [{ string: shown.string, fret: shown.fret, role: shown.ok ? 'root' : 'tapped', label: name(q.pc) }] : [];
   const display: Display = { title: '', subtitle: '', legend: [], marks, muted: [], range: null, focusText: '' };
@@ -177,7 +177,7 @@ export function NoteTrainer({ orientation, wrap: Wrap }: { orientation: 'horizon
             </>
           ) : (
             <p>
-              The app names a note and you {strung ? `tap where it is, on the string it names, within the first ${reachOf(state.instrument, opts.frets)} ${inst.family === 'bowed' ? 'positions' : 'frets'}` : 'press any key with that name'}. You have one minute. Notes you miss come back more often.
+              The app names a note and you {strung ? `tap where it is, on the string it names, within the first ${reachOf(state.instrument, opts.frets)} ${stepWord(inst.family)}s` : 'press any key with that name'}. You have one minute. Notes you miss come back more often.
             </p>
           )}
           <div className="trainer__go">

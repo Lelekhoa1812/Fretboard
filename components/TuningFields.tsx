@@ -16,6 +16,7 @@ export function TuningSelect({ className, onMakeOwn }: { className: string; onMa
   const { base, capo } = splitTuning(state.tuning);
   const kept = state.customTunings[state.instrument] ?? [];
   const own = base.startsWith('custom:') && !kept.includes(base) ? [base, ...kept] : kept;
+  if (!hasStrings(state.instrument)) return null; // a piano has one tuning and nothing to choose
   return (
     <label className={className}>
       <span className="field__label">Tuning</span>

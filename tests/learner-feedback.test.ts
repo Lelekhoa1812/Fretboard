@@ -16,8 +16,8 @@ describe('Play names what you played', () => {
   });
 
   it('says position, not fret, on a bowed instrument', () => {
-    // Violin G D A E: the A string (69) at position 2 is B (71).
-    expect(describePlayed([71], { midi: 71, pos: { string: 2, fret: 2 } }, { instrument: 'violin', tuning: 'standard', accidentals: 'flats' }).where).toBe('A string, position 2');
+    // Violin G D A E: the A string (69) two semitones up is B (71). A "position" is where the whole hand sits, so it is not said here.
+    expect(describePlayed([71], { midi: 71, pos: { string: 2, fret: 2 } }, { instrument: 'violin', tuning: 'standard', accidentals: 'flats' }).where).toBe('A string, 2 semitones up');
   });
 
   it('gives a piano note its octave', () => {

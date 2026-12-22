@@ -1,4 +1,4 @@
-import { INSTRUMENT_BY_ID, getTuning } from '../theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning, placeName } from '../theory/instruments';
 import { identifyChord } from '../theory/chords';
 import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from '../theory/notes';
 
@@ -34,6 +34,6 @@ export function describePlayed(
   // Two strings with one name (a guitar's two Es) are told apart as low and high.
   const same = strings.filter((m) => name(m) === open).length > 1;
   const side = same ? (last.pos.string === 0 ? 'low ' : last.pos.string === strings.length - 1 ? 'high ' : '') : '';
-  const place = last.pos.fret === 0 ? 'open' : `${inst?.family === 'bowed' ? 'position' : 'fret'} ${last.pos.fret}`;
+  const place = placeName(inst?.family, last.pos.fret);
   return { name: name(last.midi), where: `${side}${open} string, ${place}` };
 }

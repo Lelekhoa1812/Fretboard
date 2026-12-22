@@ -22,7 +22,7 @@ export function Welcome({ onDoor, onClose }: { onDoor: (d: Door) => void; onClos
       <h2 id="welcome-h" className="welcome__h">
         What do you play?
       </h2>
-      <p className="welcome__lead">Everything here follows your instrument: the neck, the pieces and the coach. You can change it at any time.</p>
+      <p className="welcome__lead">Everything here follows your instrument: the neck or keys, the pieces and the coach. You can change it at any time.</p>
       <div className="pg__insts welcome__insts" role="radiogroup" aria-label="Your instrument">
         {INSTRUMENTS.map((x) => (
           <button key={x.id} role="radio" aria-checked={x.id === state.instrument} className="pg__inst" onClick={() => dispatch({ type: 'set', patch: instrumentPatch(state, x.id) })}>

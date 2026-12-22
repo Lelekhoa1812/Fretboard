@@ -221,3 +221,13 @@ export function surfaceName(id: string): 'fretboard' | 'fingerboard' | 'keys' {
 
 /** The 88 keys of a piano, as MIDI numbers. */
 export const PIANO_RANGE: [number, number] = [21, 108];
+
+/**
+ * What one step up a string is called. A bowed string has no frets, and to its players a "position" is where the
+ * whole hand sits (third position), so a single step is a semitone.
+ */
+export const stepWord = (family: InstrumentFamily | undefined): 'fret' | 'semitone' => (family === 'bowed' ? 'semitone' : 'fret');
+
+/** A place on a string: "open", "fret 3", or "3 semitones up" where there are no frets. */
+export const placeName = (family: InstrumentFamily | undefined, step: number): string =>
+  step === 0 ? 'open' : family === 'bowed' ? `${step} semitone${step === 1 ? '' : 's'} up` : `fret ${step}`;

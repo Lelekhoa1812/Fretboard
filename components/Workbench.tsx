@@ -463,7 +463,7 @@ function InstrumentFields({ compact = false, ownTuning, onMakeTuning }: { compac
             </div>
           </fieldset>
           {inst.maxFrets > 0 && <label className="field">
-            <span className="field__label">{inst.family === 'bowed' ? 'Positions shown' : 'Frets shown'}</span>
+            <span className="field__label">{inst.family === 'bowed' ? 'Semitones shown' : 'Frets shown'}</span>
             <select className="select" value={state.frets} onChange={(e) => dispatch({ type: 'set', patch: { frets: Number(e.target.value) } })}>
               {[12, 15, 17, 19, 21, 24].filter((n) => n <= inst.maxFrets).map((n) => (
                 <option key={n} value={n}>
@@ -483,13 +483,13 @@ function InstrumentFields({ compact = false, ownTuning, onMakeTuning }: { compac
               ))}
             </div>
           </fieldset>
-          <label className="field field--check">
+          {hasStrings(state.instrument) && <label className="field field--check">
             <input type="checkbox" checked={state.leftHanded} onChange={(e) => dispatch({ type: 'set', patch: { leftHanded: e.target.checked } })} />
             <span>
               Left-handed neck
               <span className="field__hint">Mirrors the neck so it matches a left-handed instrument: the nut on the right, or the lowest string on the right when upright.</span>
             </span>
-          </label>
+          </label>}
         </>
       )}
     </div>
@@ -513,10 +513,10 @@ function InstallNote() {
       )}
       <span className="field__hint">
         {way === 'button'
-          ? 'Opens from its own icon. The neck, tuner, metronome and practice work without a connection.'
+          ? 'Opens from its own icon. Everything but the coach and song search works without a connection.'
           : way === 'ios'
-            ? 'To install, open the Share menu and choose Add to Home Screen. The neck, tuner, metronome and practice then work without a connection.'
-            : 'Installed. The neck, tuner, metronome and practice work without a connection.'}
+            ? 'To install, open the Share menu and choose Add to Home Screen. Everything but the coach and song search then works without a connection.'
+            : 'Installed. Everything but the coach and song search works without a connection.'}
       </span>
     </div>
   );

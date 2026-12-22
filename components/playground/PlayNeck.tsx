@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type PointerEvent } from 'react';
-import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning, placeName } from '@/lib/theory/instruments';
 import { mod12, noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/theory/notes';
 import { useWorkbench } from '../state';
 
@@ -76,7 +76,7 @@ export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, lab
   const lefty = useWorkbench().state.leftHanded;
   return (
     <div className="keys-wrap">
-      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className={lefty ? 'playneck playneck--lefty' : 'playneck'} role="group" aria-label={`${inst?.name ?? 'Instrument'} neck to play: press a string at a fret.`}>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className={lefty ? 'playneck playneck--lefty' : 'playneck'} role="group" aria-label={`${inst?.name ?? 'Instrument'} ${fretless ? 'fingerboard to play: press a string anywhere along it.' : 'neck to play: press a string at a fret.'}`}>
         {t.strings.map((open, s) => (
           <g key={s}>
             <text x={4} y={rowOf(s) * rowH + rowH / 2 + 4} className="playneck__name" aria-hidden>
@@ -98,7 +98,7 @@ export function PlayNeck({ instrument, tuning, frets = 12, accidentals, lit, lab
                   style={c ? ({ '--lit': c } as React.CSSProperties) : undefined}
                   role="button"
                   tabIndex={-1}
-                  aria-label={`${noteLabel(noteFromPc(mod12(open), accidentals))} string, ${f === 0 ? 'open' : `${fretless ? 'position' : 'fret'} ${f}`}: ${noteLabel(noteFromPc(mod12(midi), accidentals))}`}
+                  aria-label={`${noteLabel(noteFromPc(mod12(open), accidentals))} string, ${placeName(inst?.family, f)}: ${noteLabel(noteFromPc(mod12(midi), accidentals))}`}
                   onPointerDown={(e) => press(e, s, f)}
                   onPointerEnter={(e) => enter(e, s, f)}
                 />
