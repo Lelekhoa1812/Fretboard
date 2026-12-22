@@ -1174,6 +1174,7 @@ button:disabled {
 
 .vcard {
   width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2020,7 +2021,7 @@ summary.pieces__title {
 /* Six strings at 320 px: the number alone under each note. */
 @media (max-width: 359px) {
   .tstrings {
-    gap: 6px;
+    gap: var(--s-1);
   }
 
   .tstring__word {
@@ -5533,6 +5534,7 @@ tspan.acc {
   }
   .pg__tab {
     align-items: center;
+    justify-content: center;
     text-align: center;
     padding: var(--s-2);
   }
@@ -6244,7 +6246,7 @@ tspan.acc {
 /* ---------- circle of fifths ---------- */
 .keysplit {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
   gap: var(--s-6) var(--s-5);
   align-items: start;
 }
@@ -6466,10 +6468,95 @@ tspan.acc {
   vertical-align: middle;
 }
 
+/* The goals run under the title and the buttons, at the full width of the row. */
+.path {
+  margin-bottom: var(--s-5);
+}
+.path__text {
+  display: contents;
+}
+.path__acts {
+  grid-row: 1;
+  grid-column: 3;
+}
+.path__goals {
+  grid-column: 2 / -1;
+}
+
 /* On a phone the two buttons go under the words, which need the width. */
 @media (max-width: 479px) {
+  .path__title,
   .path__acts {
     grid-column: 2 / -1;
+  }
+  .path__acts {
+    grid-row: auto;
     justify-content: flex-start;
+  }
+}
+
+/* A phone's chord name needs the width more than the word "Copy link" does; the button keeps its name for screen readers. */
+@media (max-width: 479px) {
+  .title__linktext {
+    display: none;
+  }
+  .title__link {
+    min-width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 359px) {
+  .title__long {
+    font-size: var(--text-md);
+  }
+}
+
+/* The four string names stay together. */
+.inst__val {
+  white-space: nowrap;
+}
+
+/* Pointer targets are at least 24px high. */
+.inst .link,
+.field--check {
+  min-height: 24px;
+}
+
+/* Touch targets are at least 44px. This comes last so that it wins over each component's own size. */
+@media (pointer: coarse) {
+  .brand,
+  .seg__item,
+  .pg__trackpick,
+  .field--check {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .select,
+  .select--sm,
+  .instfields--compact .select,
+  .input,
+  .chip,
+  .check,
+  .inst .link,
+  .a4 .link,
+  .pg__titleinput,
+  .pg__more summary,
+  .metro__range {
+    min-height: 44px;
+  }
+  .pg__more summary {
+    line-height: 44px;
+  }
+  /* The invisible menu covers the whole button, border included. */
+  .levelpick__select {
+    inset: -1px;
+    width: calc(100% + 2px);
+    height: calc(100% + 2px);
+  }
+  /* Under 16px an iPhone zooms the whole page when a box is tapped. */
+  .input {
+    font-size: 16px;
   }
 }

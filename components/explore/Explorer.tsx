@@ -177,7 +177,8 @@ function CopyLink() {
   const { toast } = useShell();
   return (
     <button
-      className="btn btn--ghost"
+      className="btn btn--ghost title__link"
+      aria-label="Copy link"
       onClick={async () => {
         const url = `${window.location.origin}/?${shareQuery(state)}`;
         try {
@@ -188,7 +189,7 @@ function CopyLink() {
         }
       }}
     >
-      <IconLink width={16} height={16} /> Copy link
+      <IconLink width={16} height={16} /> <span className="title__linktext">Copy link</span>
     </button>
   );
 }
