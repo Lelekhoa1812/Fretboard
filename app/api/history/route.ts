@@ -1,6 +1,6 @@
 import { ipAddress, metric } from '@vercel/functions';
 import { z } from 'zod';
-import { allow } from '@/lib/server/rate-limit';
+import { allowShared } from '@/lib/server/rate-limit';
 import { deleteConversations, historyConfigured, listConversations, saveConversation } from '@/lib/server/history-store';
 
 export const maxDuration = 20;
@@ -21,7 +21,7 @@ const keyOf = (req: Request) => {
 async function guard(req: Request) {
   if (!historyConfigured()) return Response.json({ error: 'Synced history is not set up on this server.' }, { status: 503 });
   const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
-  if (!allow(`history:${ip}`)) return Response.json({ error: 'Too many requests.' }, { status: 429, headers: { 'Retry-After': '60' } });
+  if (!(await allowShared(`history:${ip}`))) return Response.json({ error: 'Too many requests.' }, { status: 429, headers: { 'Retry-After': '60' } });
   const key = keyOf(req);
   if (!key) return Response.json({ error: 'Missing device key.' }, { status: 401 });
   return key;

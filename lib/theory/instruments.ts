@@ -3,6 +3,8 @@ export interface Tuning {
   id: string;
   name: string;
   strings: number[];
+  /** Fret a capo sits at, 0 or absent for none. The strings above already sound with it on. */
+  capo?: number;
 }
 
 export type InstrumentFamily = 'fretted' | 'bowed' | 'keyboard';
@@ -148,10 +150,65 @@ export const INSTRUMENTS: Instrument[] = [
 
 export const INSTRUMENT_BY_ID = new Map(INSTRUMENTS.map((i) => [i.id, i]));
 
+const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+export const MAX_CAPO = 9;
+/** How far (in semitones) a string of the player's own tuning may sit from the instrument's standard one. */
+export const CUSTOM_REACH = 7;
+
+/**
+ * A tuning id carries everything needed to rebuild the tuning, so the neck, the coach, a saved
+ * project and a shared link all agree on it without a lookup:
+ *   "dropD"                       one of the instrument's own
+ *   "custom:38-45-50-55-59-64"    the player's own, as MIDI notes from the first string listed
+ *   "standard@2"                  either of those with a capo at fret 2
+ */
+export function splitTuning(id: string): { base: string; capo: number } {
+  const m = /^(.*)@(\d{1,2})$/.exec(id);
+  return m ? { base: m[1], capo: Math.min(MAX_CAPO, Number(m[2])) } : { base: id, capo: 0 };
+}
+export const withCapo = (id: string, capo: number): string => {
+  const { base } = splitTuning(id);
+  const n = Math.max(0, Math.min(MAX_CAPO, Math.round(capo) || 0));
+  return n ? `${base}@${n}` : base;
+};
+/** Only a fretted instrument takes a capo. */
+export const takesCapo = (instrumentId: string) => INSTRUMENT_BY_ID.get(instrumentId as Instrument['id'])?.family === 'fretted';
+
+/** The id of the player's own tuning, or null when a string is missing or out of reach of the instrument. */
+export function customTuningId(instrumentId: string, strings: number[]): string | null {
+  const std = INSTRUMENT_BY_ID.get(instrumentId as Instrument['id'])?.tunings[0].strings ?? [];
+  if (!std.length || strings.length !== std.length) return null;
+  if (!strings.every((m, i) => Number.isInteger(m) && Math.abs(m - std[i]) <= CUSTOM_REACH)) return null;
+  return `custom:${strings.join('-')}`;
+}
+
+function baseTuning(inst: Instrument, id: string): Tuning | null {
+  const own = inst.tunings.find((t) => t.id === id);
+  if (own) return own;
+  if (!id.startsWith('custom:')) return null;
+  const strings = id.slice(7).split('-').map(Number);
+  return customTuningId(inst.id, strings) === id ? { id, name: `My tuning (${strings.map((m) => PC_NAMES[m % 12]).join(' ')})`, strings } : null;
+}
+
+/** Whether an id names a tuning this instrument can have (used for anything read from storage, a link or a model). */
+export function isTuning(instrumentId: string, id: string): boolean {
+  const inst = INSTRUMENT_BY_ID.get(instrumentId as Instrument['id']);
+  if (!inst) return false;
+  const { base, capo } = splitTuning(id);
+  return !!baseTuning(inst, base) && (capo === 0 || takesCapo(instrumentId));
+}
+
 export function getTuning(instrumentId: string, tuningId: string): Tuning {
   const inst = INSTRUMENT_BY_ID.get(instrumentId as Instrument['id']) ?? INSTRUMENTS[0];
-  return inst.tunings.find((t) => t.id === tuningId) ?? inst.tunings[0];
+  const { base, capo } = splitTuning(tuningId);
+  const t = baseTuning(inst, base);
+  if (!t) return inst.tunings[0];
+  if (!capo || !takesCapo(inst.id)) return t;
+  return { id: `${t.id}@${capo}`, name: `${t.name}, capo ${capo}`, strings: t.strings.map((m) => m + capo), capo };
 }
+
+/** The strings with no capo on, which is how an instrument is tuned. */
+export const openTuning = (instrumentId: string, tuningId: string): Tuning => getTuning(instrumentId, splitTuning(tuningId).base);
 
 /** Whether an instrument is drawn and taught as a neck with strings (fretted or bowed). */
 export const hasStrings = (id: string) => (INSTRUMENT_BY_ID.get(id as Instrument['id'])?.family ?? 'fretted') !== 'keyboard';

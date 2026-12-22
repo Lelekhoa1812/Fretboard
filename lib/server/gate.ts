@@ -71,8 +71,14 @@ export class GateFullError extends Error {
   }
 }
 
+/** A setting that is missing, misspelt or negative falls back, instead of closing the gate with NaN. */
+export const setting = (value: string | undefined, fallback: number, min = 0): number => {
+  const n = value?.trim() ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= min ? n : fallback;
+};
+
 export const coachGate = new Gate(
-  Number(process.env.COACH_MAX_CONCURRENT ?? 6),
-  Number(process.env.COACH_MAX_QUEUE ?? 24),
-  Number(process.env.COACH_QUEUE_WAIT_MS ?? 25_000),
+  setting(process.env.COACH_MAX_CONCURRENT, 6, 1),
+  setting(process.env.COACH_MAX_QUEUE, 24),
+  setting(process.env.COACH_QUEUE_WAIT_MS, 25_000),
 );

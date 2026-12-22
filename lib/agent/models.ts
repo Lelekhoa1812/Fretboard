@@ -1,3 +1,4 @@
+import { directModels, type DirectModel } from './direct';
 import { recoverTextToolCalls } from './textcalls';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type {
@@ -98,17 +99,47 @@ export function dropToolCalls(): TransformStream<LanguageModelV4StreamPart, Lang
   });
 }
 
+/** Once FreeRouter's models have used this long without an answer, a direct provider is asked instead. */
+const GATEWAY_BUDGET_MS = 40_000;
+
 export function fallbackModel(
   modelIds: string[],
-  opts: { firstContentMs?: number; contentMs?: number; resolve?: (id: string) => LanguageModelV4 } & FallbackEvents = {},
+  opts: { firstContentMs?: number; contentMs?: number; gatewayBudgetMs?: number; resolve?: (id: string) => LanguageModelV4; direct?: DirectModel[] } & FallbackEvents = {},
 ): LanguageModelV4 {
-  const resolve = opts.resolve ?? ((p) => (id: string) => p.chatModel(id))(freeRouter());
-  const byId = new Map(modelIds.map((id) => [id, resolve(id)]));
+  // Tests pass their own models; a real run adds whatever direct providers have a key.
+  const direct = opts.direct ?? (opts.resolve ? [] : directModels());
+  const gateway = opts.resolve ?? gatewayResolver(direct.length > 0);
+  const viaGateway: Candidate[] = gateway ? modelIds.map((id) => ({ id, model: gateway(id), gateway: true })) : [];
+  const viaDirect: Candidate[] = direct.map((d) => ({ id: d.id, model: d.resolve(), gateway: false }));
+  const pick = (from: Candidate[]) => orderByHealth(from.map((c) => c.id)).map((id) => from.find((c) => c.id === id)!);
   // Recomputed for every call (every agent step), so a model that just failed
   // for another visitor is skipped rather than costing this one a timeout.
   // While the whole chain is down, probe only the first configured model: it is the one wanted back
   // first, and it was picked for failing fast; a cooled-down slow model could hold the visitor 45 s.
-  const ordered = () => (chainDown(modelIds) ? [byId.get(modelIds[0])!] : orderByHealth(modelIds).map((id) => byId.get(id)!));
+  // With direct providers to turn to, they answer first during that time, and FreeRouter is probed last.
+  const ordered = (): Candidate[] => {
+    if (!chainDown(modelIds)) return [...pick(viaGateway), ...pick(viaDirect)];
+    return viaDirect.length ? [...pick(viaDirect), ...viaGateway.slice(0, 1)] : viaGateway.slice(0, 1);
+  };
+  // FreeRouter is down when each of its models failed for that reason, whoever answered in the end.
+  const outage = () => {
+    const failed = new Set<string>();
+    let allTransient = true;
+    return {
+      note(c: Candidate, err: unknown) {
+        if (!c.gateway) return;
+        failed.add(c.id);
+        allTransient &&= unavailable(err);
+        if (allTransient && (failed.size === viaGateway.length || chainDown(modelIds))) recordChainFailure(modelIds);
+      },
+      /** FreeRouter has had its share of the time: leave the rest of it to a direct provider. */
+      gaveUp(c: Candidate, t0: number) {
+        if (!c.gateway || !viaDirect.length || !failed.size || Date.now() - t0 < (opts.gatewayBudgetMs ?? GATEWAY_BUDGET_MS)) return false;
+        if (allTransient) recordChainFailure(modelIds);
+        return true;
+      },
+    };
+  };
   // Two deadlines. The connection must open quickly (a dead upstream fails here, fast).
   // The first content may take longer: some upstreams send a tool call only once it is
   // complete, and a practice plan or session is ~1,000 tokens, about 25 s at their speed.
@@ -123,26 +154,26 @@ export function fallbackModel(
 
     async doGenerate(options: LanguageModelV4CallOptions) {
       let lastError: unknown;
-      let allTransient = true;
-      for (const m of ordered()) {
+      const down = outage();
+      for (const c of ordered()) {
+        const m = c.model;
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
         const t0 = Date.now();
         try {
           const result = await m.doGenerate(options);
           if (!result.content.length) throw new EmptyResponseError();
-          recordSuccess(m.modelId, Date.now() - t0);
-          recordChainSuccess(modelIds);
-          opts.onModelSelected?.(m.modelId);
+          recordSuccess(c.id, Date.now() - t0);
+          if (c.gateway) recordChainSuccess(modelIds);
+          opts.onModelSelected?.(c.id);
           return result;
         } catch (err) {
           if (options.abortSignal?.aborted) throw err;
           lastError = err;
-          allTransient &&= unavailable(err);
-          noteFailure(m.modelId, err);
-          opts.onAttemptFailed?.(m.modelId, describe(err));
+          down.note(c, err);
+          noteFailure(c.id, err);
+          opts.onAttemptFailed?.(c.id, describe(err));
         }
       }
-      if (lastError && allTransient) recordChainFailure(modelIds);
       throw lastError ?? new Error('No coach model available');
     },
 
@@ -150,9 +181,14 @@ export function fallbackModel(
       let lastError: unknown;
       const queue = ordered();
       let retriedEmpty = false;
-      let allTransient = true;
+      const began = Date.now();
+      const down = outage();
+      let skipGateway = false;
       for (let i = 0; i < queue.length; i++) {
-        const m = queue[i];
+        const c = queue[i];
+        const m = c.model;
+        skipGateway ||= down.gaveUp(c, began);
+        if (skipGateway && c.gateway) continue;
         if (options.abortSignal?.aborted) throw options.abortSignal.reason;
         const t0 = Date.now();
         const attempt = new AbortController();
@@ -176,7 +212,7 @@ export function fallbackModel(
             if (part.type === 'error') throw part.error;
             if (part.type === 'finish') throw new EmptyResponseError();
             if (part.type === 'response-metadata') {
-              buffered.push({ ...part, modelId: m.modelId });
+              buffered.push({ ...part, modelId: c.id });
               continue;
             }
             buffered.push(part);
@@ -185,9 +221,9 @@ export function fallbackModel(
             if (part.type === 'text-delta' && !part.delta.trim()) continue;
             if (CONTENT_PARTS.has(part.type)) break;
           }
-          recordSuccess(m.modelId, Date.now() - t0);
-          recordChainSuccess(modelIds);
-          opts.onModelSelected?.(m.modelId);
+          recordSuccess(c.id, Date.now() - t0);
+          if (c.gateway) recordChainSuccess(modelIds);
+          opts.onModelSelected?.(c.id);
           const stream = new ReadableStream<LanguageModelV4StreamPart>({
             start(controller) {
               for (const p of buffered) controller.enqueue(p);
@@ -201,11 +237,11 @@ export function fallbackModel(
                   return;
                 }
                 // A model that fails after it has started is still unhealthy.
-                if (value.type === 'error' && isTransient(value.error)) recordFailure(m.modelId, { retryAfterMs: retryAfterMs(value.error) });
+                if (value.type === 'error' && isTransient(value.error)) recordFailure(c.id, { retryAfterMs: retryAfterMs(value.error) });
                 controller.enqueue(value);
               } catch (err) {
                 detach();
-                if (!options.abortSignal?.aborted && isTransient(err)) recordFailure(m.modelId, { retryAfterMs: retryAfterMs(err) });
+                if (!options.abortSignal?.aborted && isTransient(err)) recordFailure(c.id, { retryAfterMs: retryAfterMs(err) });
                 controller.error(err);
               }
             },
@@ -224,9 +260,9 @@ export function fallbackModel(
           if (options.abortSignal?.aborted) throw err;
           attempt.abort();
           lastError = err;
-          allTransient &&= unavailable(err);
-          noteFailure(m.modelId, err);
-          opts.onAttemptFailed?.(m.modelId, describe(err));
+          down.note(c, err);
+          noteFailure(c.id, err);
+          opts.onAttemptFailed?.(c.id, describe(err));
           // An empty reply from the last model left is usually a fluke: ask it once more.
           if (err instanceof EmptyResponseError && i === queue.length - 1 && !retriedEmpty) {
             retriedEmpty = true;
@@ -234,10 +270,27 @@ export function fallbackModel(
           }
         }
       }
-      if (lastError && allTransient) recordChainFailure(modelIds);
       throw lastError ?? new Error('No coach model available');
     },
   };
+}
+
+interface Candidate {
+  id: string;
+  model: LanguageModelV4;
+  /** Reached through FreeRouter, rather than the provider itself. */
+  gateway: boolean;
+}
+
+/** FreeRouter's models, or none when it is not set up and direct providers can answer without it. */
+function gatewayResolver(optional: boolean): ((id: string) => LanguageModelV4) | null {
+  try {
+    const p = freeRouter();
+    return (id) => p.chatModel(id);
+  } catch (err) {
+    if (optional) return null;
+    throw err;
+  }
 }
 
 function withTimeout<T>(p: PromiseLike<T>, ms: number, controller: AbortController): Promise<T> {

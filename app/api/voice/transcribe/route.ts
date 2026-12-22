@@ -1,7 +1,7 @@
 import { ipAddress, metric } from '@vercel/functions';
 import { z } from 'zod';
 import { freeRouterConfig, transcribe } from '@/lib/voice/stt-server';
-import { allow } from '@/lib/server/rate-limit';
+import { allowShared } from '@/lib/server/rate-limit';
 
 export const maxDuration = 60;
 
@@ -15,7 +15,7 @@ const bodySchema = z.object({ audio: z.string().min(100).max(MAX_BYTES), lang: z
  */
 export async function POST(req: Request) {
   const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
-  if (!allow(`stt:${ip}`)) return Response.json({ error: 'Too many requests. Wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60' } });
+  if (!(await allowShared(`stt:${ip}`))) return Response.json({ error: 'Too many requests. Wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60' } });
   if (Number(req.headers.get('content-length') ?? 0) > MAX_BYTES + 1000) return Response.json({ error: 'That recording is too long.' }, { status: 413 });
   if (!freeRouterConfig()) return Response.json({ error: 'Speech recognition is not configured.' }, { status: 503 });
   let body: z.infer<typeof bodySchema>;

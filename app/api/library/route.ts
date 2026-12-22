@@ -1,5 +1,5 @@
 import { ipAddress } from '@vercel/functions';
-import { allow } from '@/lib/server/rate-limit';
+import { allowShared } from '@/lib/server/rate-limit';
 import { SEARCH_INSTRUMENTS, cleanQuery, loadLibraryPiece, searchLibrary } from '@/lib/playground/library-server';
 
 /**
@@ -12,7 +12,7 @@ import { SEARCH_INSTRUMENTS, cleanQuery, loadLibraryPiece, searchLibrary } from 
  */
 export async function GET(req: Request) {
   const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
-  if (!allow(`library:${ip}`)) return Response.json({ error: 'Too many requests. Wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60' } });
+  if (!(await allowShared(`library:${ip}`))) return Response.json({ error: 'Too many requests. Wait a minute and try again.' }, { status: 429, headers: { 'Retry-After': '60' } });
   const u = new URL(req.url);
   const id = u.searchParams.get('id');
   try {

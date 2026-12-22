@@ -4,7 +4,7 @@ import { looksLikeTab } from '@/lib/music/tab';
 import { ipAddress, metric, waitUntil } from '@vercel/functions';
 import { createHash } from 'node:crypto';
 import { historyConfigured } from '@/lib/server/history-store';
-import { appendChunks, endStream, startStream, validStreamKey } from '@/lib/server/stream-store';
+import { appendChunks, endStream, startStream, streamCancelled, validStreamKey } from '@/lib/server/stream-store';
 import { trackRun } from '@/lib/server/runs';
 import { loadOutage, outageSnapshot, saveOutage } from '@/lib/server/outage-store';
 import { z } from 'zod';
@@ -15,7 +15,7 @@ import { workspaceSchema } from '@/lib/agent/context';
 import { coachModelChain, MissingConfigError } from '@/lib/agent/models';
 import { chainDown } from '@/lib/agent/health';
 import { coachGate, GateFullError } from '@/lib/server/gate';
-import { allow } from '@/lib/server/rate-limit';
+import { allowShared } from '@/lib/server/rate-limit';
 
 export const maxDuration = 120;
 
@@ -44,7 +44,7 @@ const MAX_BODY_BYTES_WITH_IMAGE = 260_000;
 export async function POST(req: Request) {
   const started = Date.now();
   const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
-  if (!allow(ip)) {
+  if (!(await allowShared(ip))) {
     metric('coach.request', 1, { outcome: 'rate_limited' });
     return Response.json(
       { error: 'Too many requests. Wait a minute and try again.' },
@@ -81,6 +81,10 @@ export async function POST(req: Request) {
   dropOldImages(body.messages);
   if (!imagesAllowed(last.parts)) {
     return Response.json({ error: 'Attach one small photo (JPEG, PNG or WebP).' }, { status: 400 });
+  }
+  // Nothing typed and no photo: there is nothing to answer, so no model is asked.
+  if (!answering && !lastText.trim() && !last.parts.some((p) => p.type === 'file')) {
+    return Response.json({ error: 'Type a question first.' }, { status: 400 });
   }
   if (lastText.length > (isTab(lastText) ? MAX_TAB_CHARS : MAX_USER_CHARS)) {
     return Response.json({ error: isTab(lastText) ? `A pasted tab can be up to ${MAX_TAB_CHARS} characters; paste one section at a time.` : `Messages are limited to ${MAX_USER_CHARS} characters.` }, { status: 400 });
@@ -172,12 +176,17 @@ export async function POST(req: Request) {
               const reader = stream.getReader();
               let buf: string[] = [];
               let last = Date.now();
+              // While the coach is thinking nothing is written, so Stop pressed on another instance is asked about.
+              const watch = setInterval(() => {
+                if (Date.now() - last < 2000) return;
+                streamCancelled(streamId).then((stopped) => stopped && run.abort(), () => {});
+              }, 2500);
               try {
                 for (;;) {
                   const { value, done: end } = await reader.read();
                   if (value) buf.push(value);
                   if (end || Date.now() - last > 200) {
-                    await appendChunks(streamId, buf, end).catch(() => {});
+                    if (await appendChunks(streamId, buf, end).catch(() => false)) run.abort();
                     buf = [];
                     last = Date.now();
                   }
@@ -186,6 +195,7 @@ export async function POST(req: Request) {
               } catch {
                 await endStream(streamId).catch(() => {});
               } finally {
+                clearInterval(watch);
                 untrack();
               }
             })();

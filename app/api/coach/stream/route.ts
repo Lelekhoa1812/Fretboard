@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { allow } from '@/lib/server/rate-limit';
 import { historyConfigured } from '@/lib/server/history-store';
-import { readStream, validStreamKey } from '@/lib/server/stream-store';
+import { cancelStream, readStream, validStreamKey } from '@/lib/server/stream-store';
 import { cancelRun } from '@/lib/server/runs';
 import { ipAddress } from '@vercel/functions';
 
@@ -48,9 +48,11 @@ export async function GET(req: Request) {
   });
 }
 
-/** Stop pressed: abort the run this key started, if it is on this instance. */
+/** Stop pressed: abort the run this key started here, or leave word for the instance that is running it. */
 export async function DELETE(req: Request) {
   const key = req.headers.get('x-stream-key');
-  if (validStreamKey(key)) cancelRun(hash(key));
+  if (validStreamKey(key) && !cancelRun(hash(key)) && historyConfigured() && allow(`stop:${ipAddress(req) ?? 'local'}`)) {
+    await cancelStream(hash(key)).catch(() => {});
+  }
   return new Response(null, { status: 204 });
 }

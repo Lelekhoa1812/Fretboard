@@ -1,4 +1,5 @@
 import type { Chord } from './chords';
+import { chordOnPc } from './chords';
 import { mod12, noteLabel, pc } from './notes';
 import type { Tuning } from './instruments';
 
@@ -362,6 +363,15 @@ const same = (a: (number | null)[], b: (number | null)[]) => a.length === b.leng
 /** The standard open or barre shape for a chord in standard guitar tuning, if there is one, with its method-book fingering. */
 export function standardShape(chord: Chord, tuning: Tuning): Voicing | null {
   if (chord.bass) return null;
+  // Behind a capo the hand plays the shape of the chord that many frets lower: D with a capo at 2 is the C shape.
+  if (tuning.capo) {
+    const capo = tuning.capo;
+    const shape = standardShape(chordOnPc((chord.tones[0].pc - capo + 12) % 12, chord.quality, 'flats'), { ...tuning, capo: 0, strings: tuning.strings.map((m) => m - capo) });
+    const v = shape && voicingAt(chord, tuning, shape.frets, { rootInBass: false });
+    if (!shape || !v) return null;
+    const fingers = shape.fingers;
+    return { ...v, tags: [...new Set([...(v.tags ?? []), 'standard'])], fingers, notes: v.notes.map((n) => ({ ...n, finger: fingers?.[n.string] ?? n.finger })) };
+  }
   const rootPc = chord.tones[0].pc;
   if (same(tuning.strings, UKE) || same(tuning.strings, [55, 60, 64, 69])) {
     const u = UKE_SHAPES[`${rootPc}:${chord.quality.id}`];

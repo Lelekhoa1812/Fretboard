@@ -11,6 +11,8 @@ interface StreamDoc {
   chunks: string[];
   bytes: number;
   done: boolean;
+  /** Stop was pressed; the instance running the answer sees it on its next write. */
+  cancelled?: boolean;
   expiresAt: Date;
 }
 
@@ -31,18 +33,31 @@ export const validStreamKey = (k: string | null): k is string => !!k && /^[A-Za-
 
 export async function startStream(id: string) {
   const c = await col();
-  await c.updateOne({ _id: id }, { $set: { chunks: [], bytes: 0, done: false, expiresAt: new Date(Date.now() + TTL_MS) } }, { upsert: true });
+  await c.updateOne({ _id: id }, { $set: { chunks: [], bytes: 0, done: false, cancelled: false, expiresAt: new Date(Date.now() + TTL_MS) } }, { upsert: true });
 }
 
-export async function appendChunks(id: string, chunks: string[], done = false) {
-  if (!chunks.length && !done) return;
+/** Adds to the replay. Returns true when Stop was pressed, on this instance or another. */
+export async function appendChunks(id: string, chunks: string[], done = false): Promise<boolean> {
+  if (!chunks.length && !done) return false;
   const c = await col();
   const add = chunks.reduce((n, x) => n + x.length, 0);
   const update: Record<string, unknown> = { $set: { expiresAt: new Date(Date.now() + TTL_MS), ...(done ? { done: true } : {}) } };
   // Past the byte cap the replay is cut short; the live response is unaffected.
-  const room = await c.findOne({ _id: id, bytes: { $lt: MAX_BYTES } }, { projection: { _id: 1 } });
-  if (room && chunks.length) Object.assign(update, { $push: { chunks: { $each: chunks } }, $inc: { bytes: add } });
+  const now = await c.findOne({ _id: id }, { projection: { bytes: 1, cancelled: 1 } });
+  if (now && now.bytes < MAX_BYTES && chunks.length) Object.assign(update, { $push: { chunks: { $each: chunks } }, $inc: { bytes: add } });
   await c.updateOne({ _id: id }, update);
+  return !!now?.cancelled;
+}
+
+/** Stop pressed on an instance that is not running the answer: leave word for the one that is. */
+export async function cancelStream(id: string) {
+  const c = await col();
+  await c.updateOne({ _id: id, done: false }, { $set: { cancelled: true } });
+}
+
+export async function streamCancelled(id: string): Promise<boolean> {
+  const c = await col();
+  return !!(await c.findOne({ _id: id }, { projection: { cancelled: 1 } }))?.cancelled;
 }
 
 export async function readStream(id: string, from: number): Promise<{ chunks: string[]; done: boolean } | null> {

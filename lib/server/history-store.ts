@@ -14,6 +14,7 @@ export interface StoredConversation {
   messages: unknown[];
 }
 interface Doc extends StoredConversation {
+  _id: string;
   device: string;
   expiresAt: Date;
 }
@@ -56,11 +57,21 @@ export async function listConversations(key: string): Promise<StoredConversation
 export async function saveConversation(key: string, conv: StoredConversation): Promise<void> {
   const c = await col();
   const device = deviceHash(key);
-  await c.updateOne(
-    { device, id: conv.id },
-    { $set: { ...conv, device, expiresAt: new Date(Date.now() + KEEP_DAYS * 86_400_000) } },
-    { upsert: true },
-  );
+  // One document per conversation (its _id), so two saves at once cannot make two of it; and a save
+  // that arrives late never replaces a newer one: the upsert then collides with it and is dropped.
+  const _id = `${device}:${conv.id}`;
+  try {
+    await c.updateOne(
+      { _id, updated: { $lte: conv.updated } },
+      { $set: { ...conv, device, expiresAt: new Date(Date.now() + KEEP_DAYS * 86_400_000) } },
+      { upsert: true },
+    );
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+    return;
+  }
+  // A copy saved before conversations had a fixed _id.
+  await c.deleteMany({ device, id: conv.id, _id: { $ne: _id } });
   const extra = await c.find({ device }, { projection: { id: 1 } }).sort({ updated: -1 }).skip(MAX_CONVERSATIONS).toArray();
   if (extra.length) await c.deleteMany({ device, id: { $in: extra.map((d) => d.id) } });
 }

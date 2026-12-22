@@ -1,6 +1,6 @@
 import { ipAddress, metric } from '@vercel/functions';
 import { z } from 'zod';
-import { allow } from '@/lib/server/rate-limit';
+import { allowShared } from '@/lib/server/rate-limit';
 import { INSTRUCTIONS_VERSION } from '@/lib/agent/instructions';
 import { REASONS } from '@/lib/coach/feedback';
 
@@ -19,7 +19,7 @@ const body = z
 
 export async function POST(req: Request) {
   const ip = ipAddress(req) ?? req.headers.get('x-real-ip') ?? 'local';
-  if (!allow(`feedback:${ip}`)) return Response.json({ error: 'Too many requests' }, { status: 429, headers: { 'Retry-After': '60' } });
+  if (!(await allowShared(`feedback:${ip}`))) return Response.json({ error: 'Too many requests' }, { status: 429, headers: { 'Retry-After': '60' } });
   if (Number(req.headers.get('content-length') ?? 0) > 1000) return Response.json({ error: 'Too large' }, { status: 413 });
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Bad feedback' }, { status: 400 });
