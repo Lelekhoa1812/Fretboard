@@ -7,7 +7,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { chainDown, isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordChainFailure, recordChainSuccess, recordFailure, recordRejected, recordSuccess, retryAfterMs } from './health';
+import { chainDown, isCooling, isQuota, isTransient, orderByHealth, recordChainFailure, recordChainSuccess, recordFailure, recordRejected, recordSuccess, retryAfterMs } from './health';
 
 /**
  * FreeRouter is an OpenAI-compatible gateway. Free-tier upstreams come and go
@@ -77,7 +77,7 @@ const unavailable = (err: unknown) => err instanceof EmptyResponseError || isTra
 function noteFailure(modelId: string, err: unknown) {
   const status = (err as { statusCode?: number } | null)?.statusCode;
   if (modelId.startsWith('direct:') && (status === 401 || status === 403)) return recordRejected(modelId);
-  if (unavailable(err)) recordFailure(modelId, { retryAfterMs: Math.max(retryAfterMs(err) ?? 0, isQuota(err) ? QUOTA_COOLDOWN_MS : 0) });
+  if (unavailable(err)) recordFailure(modelId, { retryAfterMs: retryAfterMs(err), quota: isQuota(err) });
 }
 
 /**
@@ -104,9 +104,15 @@ export function dropToolCalls(): TransformStream<LanguageModelV4StreamPart, Lang
 /** Once FreeRouter's models have used this long without an answer, a direct provider is asked instead. */
 const GATEWAY_BUDGET_MS = 40_000;
 
+/**
+ * A model that has said nothing for this long is not waited for alone: the next healthy one is asked as well, and the
+ * first to answer is used. A spent model can take 13 s to say so, and a stalled one 45 s; a healthy one starts in 2 to 6.
+ */
+const HEDGE_MS = 5_000;
+
 export function fallbackModel(
   modelIds: string[],
-  opts: { firstContentMs?: number; contentMs?: number; gatewayBudgetMs?: number; resolve?: (id: string) => LanguageModelV4; direct?: DirectModel[] } & FallbackEvents = {},
+  opts: { firstContentMs?: number; contentMs?: number; hedgeMs?: number; gatewayBudgetMs?: number; resolve?: (id: string) => LanguageModelV4; direct?: DirectModel[] } & FallbackEvents = {},
 ): LanguageModelV4 {
   // Tests pass their own models; a real run adds whatever direct providers have a key.
   const direct = opts.direct ?? (opts.resolve ? [] : directModels());
@@ -146,6 +152,7 @@ export function fallbackModel(
   // The first content may take longer: some upstreams send a tool call only once it is
   // complete, and a practice plan or session is ~1,000 tokens, about 25 s at their speed.
   const firstContentMs = opts.firstContentMs ?? 15_000;
+  const hedgeMs = opts.hedgeMs ?? HEDGE_MS;
   const contentMs = opts.contentMs ?? Math.max(firstContentMs, 45_000);
 
   return {
@@ -186,95 +193,163 @@ export function fallbackModel(
       const began = Date.now();
       const down = outage();
       let skipGateway = false;
-      for (let i = 0; i < queue.length; i++) {
-        const c = queue[i];
-        const m = c.model;
-        skipGateway ||= down.gaveUp(c, began);
-        if (skipGateway && c.gateway) continue;
-        if (options.abortSignal?.aborted) throw options.abortSignal.reason;
-        const t0 = Date.now();
-        const attempt = new AbortController();
-        const onOuterAbort = () => attempt.abort(options.abortSignal?.reason);
-        options.abortSignal?.addEventListener('abort', onOuterAbort, { once: true });
-        const detach = () => options.abortSignal?.removeEventListener('abort', onOuterAbort);
-        try {
-          const result = await withTimeout(
-            m.doStream({ ...options, abortSignal: attempt.signal }),
-            firstContentMs,
-            attempt,
-          );
-          const reader = result.stream.getReader();
-          const buffered: LanguageModelV4StreamPart[] = [];
-          // Read until the model produces real content or fails, within one overall deadline.
-          const deadline = Date.now() + contentMs;
-          for (;;) {
-            const next = await withTimeout(reader.read(), Math.max(1, deadline - Date.now()), attempt);
-            if (next.done) throw new EmptyResponseError();
-            const part = next.value;
-            if (part.type === 'error') throw part.error;
-            if (part.type === 'finish') throw new EmptyResponseError();
-            if (part.type === 'response-metadata') {
-              buffered.push({ ...part, modelId: c.id });
-              continue;
-            }
-            buffered.push(part);
-            // Some upstreams open with an empty or whitespace text delta and then stop;
-            // that is not an answer, so it must not commit the model.
-            if (part.type === 'text-delta' && !part.delta.trim()) continue;
-            if (CONTENT_PARTS.has(part.type)) break;
-          }
-          recordSuccess(c.id, Date.now() - t0);
+      let next = 0;
+      type Outcome = { c: Candidate; run: Attempt; ok?: Awaited<ReturnType<typeof open>>; err?: unknown };
+      const live = new Map<Attempt, Promise<Outcome>>();
+
+      const start = (c: Candidate) => {
+        const run = new Attempt(options.abortSignal);
+        live.set(run, open(c, run, options).then((ok) => ({ c, run, ok }), (err: unknown) => ({ c, run, err })));
+      };
+      const startNext = () => {
+        while (next < queue.length) {
+          const c = queue[next++];
+          skipGateway ||= down.gaveUp(c, began);
+          if (skipGateway && c.gateway) continue;
+          start(c);
+          return true;
+        }
+        return false;
+      };
+      const failed = ({ c, err }: Outcome) => {
+        noteFailure(c.id, err);
+        opts.onAttemptFailed?.(c.id, describe(err));
+      };
+
+      startNext();
+      while (live.size) {
+        // Only a healthy model of the same kind is asked early: a direct provider waits until FreeRouter has failed.
+        const waiting = [...live.values()];
+        const after = queue[next];
+        const canHedge = live.size === 1 && !!after && after.gateway === queue[next - 1].gateway && !isCooling(after.id);
+        const first = await firstOf(waiting, canHedge ? hedgeMs : null);
+        if (!first) {
+          startNext();
+          continue;
+        }
+        const { c, run, ok, err } = first;
+        live.delete(run);
+        if (options.abortSignal?.aborted) {
+          for (const other of live.keys()) other.stop(options.abortSignal.reason);
+          run.stop(options.abortSignal.reason);
+          throw err ?? options.abortSignal.reason;
+        }
+        if (ok) {
+          recordSuccess(c.id, run.firstContentMs);
           if (c.gateway) recordChainSuccess(modelIds);
           opts.onModelSelected?.(c.id);
-          const stream = new ReadableStream<LanguageModelV4StreamPart>({
-            start(controller) {
-              for (const p of buffered) controller.enqueue(p);
-            },
-            async pull(controller) {
-              try {
-                const { done, value } = await reader.read();
-                if (done) {
-                  detach();
-                  controller.close();
-                  return;
-                }
-                // A model that fails after it has started is still unhealthy.
-                if (value.type === 'error' && isTransient(value.error)) recordFailure(c.id, { retryAfterMs: retryAfterMs(value.error) });
-                controller.enqueue(value);
-              } catch (err) {
-                detach();
-                if (!options.abortSignal?.aborted && isTransient(err)) recordFailure(c.id, { retryAfterMs: retryAfterMs(err) });
-                controller.error(err);
-              }
-            },
-            cancel(reason) {
-              detach();
-              attempt.abort(reason);
-              return reader.cancel(reason);
-            },
-          });
-          // A tool call some upstreams write into the text is turned back into a real one.
-          const names = new Set((options.tools ?? []).flatMap((t) => (t.type === 'function' ? [t.name] : [])));
-          const recovered = names.size ? stream.pipeThrough(recoverTextToolCalls(names)) : stream;
-          return { ...result, stream: options.toolChoice?.type === 'none' ? recovered.pipeThrough(dropToolCalls()) : recovered };
-        } catch (err) {
-          detach();
-          if (options.abortSignal?.aborted) throw err;
-          attempt.abort();
-          lastError = err;
-          down.note(c, err);
-          noteFailure(c.id, err);
-          opts.onAttemptFailed?.(c.id, describe(err));
-          // An empty reply from the last model left is usually a fluke: ask it once more.
-          if (err instanceof EmptyResponseError && i === queue.length - 1 && !retriedEmpty) {
-            retriedEmpty = true;
-            i--;
+          // The slower model sits out the next steps. It is still listened to, so a spent quota is learned as one.
+          for (const [other, outcome] of live) {
+            recordFailure(other.id);
+            void outcome.then((o) => {
+              if (o.err && !options.abortSignal?.aborted) failed(o);
+              other.stop(new Error('another model answered first'));
+            });
           }
+          return ok;
+        }
+        run.stop();
+        lastError = err;
+        down.note(c, err);
+        failed(first);
+        if (live.size || startNext()) continue;
+        // An empty reply from the last model left is usually a fluke: ask it once more.
+        if (err instanceof EmptyResponseError && !retriedEmpty) {
+          retriedEmpty = true;
+          start(c);
         }
       }
       throw lastError ?? new Error('No coach model available');
     },
   };
+
+  /** Asks one model and resolves once it has produced real content, with its stream from the start. */
+  async function open(c: Candidate, run: Attempt, options: LanguageModelV4CallOptions): Promise<LanguageModelV4StreamResult> {
+    run.id = c.id;
+    const t0 = Date.now();
+    const result = await withTimeout(c.model.doStream({ ...options, abortSignal: run.signal }), firstContentMs, run.controller);
+    const reader = result.stream.getReader();
+    const buffered: LanguageModelV4StreamPart[] = [];
+    // Read until the model produces real content or fails, within one overall deadline.
+    const deadline = Date.now() + contentMs;
+    for (;;) {
+      const next = await withTimeout(reader.read(), Math.max(1, deadline - Date.now()), run.controller);
+      if (next.done) throw new EmptyResponseError();
+      const part = next.value;
+      if (part.type === 'error') throw part.error;
+      if (part.type === 'finish') throw new EmptyResponseError();
+      if (part.type === 'response-metadata') {
+        buffered.push({ ...part, modelId: c.id });
+        continue;
+      }
+      buffered.push(part);
+      // Some upstreams open with an empty or whitespace text delta and then stop;
+      // that is not an answer, so it must not commit the model.
+      if (part.type === 'text-delta' && !part.delta.trim()) continue;
+      if (CONTENT_PARTS.has(part.type)) break;
+    }
+    run.firstContentMs = Date.now() - t0;
+    const stream = new ReadableStream<LanguageModelV4StreamPart>({
+      start(controller) {
+        for (const p of buffered) controller.enqueue(p);
+      },
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            run.detach();
+            controller.close();
+            return;
+          }
+          // A model that fails after it has started is still unhealthy.
+          if (value.type === 'error' && isTransient(value.error)) recordFailure(c.id, { retryAfterMs: retryAfterMs(value.error) });
+          controller.enqueue(value);
+        } catch (err) {
+          run.detach();
+          if (!options.abortSignal?.aborted && isTransient(err)) recordFailure(c.id, { retryAfterMs: retryAfterMs(err) });
+          controller.error(err);
+        }
+      },
+      cancel(reason) {
+        run.stop(reason);
+        return reader.cancel(reason);
+      },
+    });
+    // A tool call some upstreams write into the text is turned back into a real one.
+    const names = new Set((options.tools ?? []).flatMap((t) => (t.type === 'function' ? [t.name] : [])));
+    const recovered = names.size ? stream.pipeThrough(recoverTextToolCalls(names)) : stream;
+    return { ...result, stream: options.toolChoice?.type === 'none' ? recovered.pipeThrough(dropToolCalls()) : recovered };
+  }
+}
+
+/** One request to one model, which can be stopped without stopping the others. */
+class Attempt {
+  id = '';
+  firstContentMs = 0;
+  readonly controller = new AbortController();
+  private readonly onOuter: () => void;
+  constructor(private readonly outer?: AbortSignal) {
+    this.onOuter = () => this.controller.abort(outer?.reason);
+    if (outer?.aborted) this.onOuter();
+    else outer?.addEventListener('abort', this.onOuter, { once: true });
+  }
+  get signal() {
+    return this.controller.signal;
+  }
+  detach() {
+    this.outer?.removeEventListener('abort', this.onOuter);
+  }
+  stop(reason?: unknown) {
+    this.detach();
+    this.controller.abort(reason);
+  }
+}
+
+/** The first of these to settle, or null when `ms` passes first. */
+function firstOf<T>(all: Promise<T>[], ms: number | null): Promise<T | null> {
+  if (ms === null) return Promise.race(all);
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([...all, new Promise<null>((r) => (t = setTimeout(() => r(null), ms)))]).finally(() => clearTimeout(t));
 }
 
 interface Candidate {

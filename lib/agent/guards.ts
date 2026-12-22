@@ -584,9 +584,11 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   }
   // An answer whose last line promises a lookup ("I'll look up the notes") has not taught anything yet.
   const lastLine = (text.trim().split(/\n+/).pop() ?? '').split(/(?<=[.!?…])\s+/).pop() ?? '';
-  const promise = /^\s*(?:(?:now|next|okay|ok|first|so),?\s+)?(?:I['’]ll|I will|let me(?! know)|I['’]m going to|I am going to)\b/i.test(lastLine) && /\b(look up|check|find|search|pull up|get|show|open|play)\b/i.test(lastLine);
+  const promise = PROMISE.test(lastLine) && PROMISED.test(lastLine);
   // A lead-in with a colon ends an answer only when it is the last thing written.
   const leadIn = /:\s*$/.test(lastLine) && /\b(show|look|check|find|search|open|play|here)\b/i.test(lastLine);
+  // Until the step ends it may be kept: the lookup it names can follow in the same step.
+  if (promise && !final) return 'defer';
   if (promise || (final && leadIn)) {
     return { mode: 'stop', problem: 'Your answer ends on a promise to look something up, so it teaches nothing yet.', says: 'gives the teaching from the tool output instead of saying it will look it up' };
   }
@@ -690,6 +692,23 @@ export function reviewAnswer(step: StepView, ws: Workspace): string | null {
 // A single capital initial ("J. S. Bach") is not the end of a sentence.
 const ABBREV = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|St|vs|cf|approx|e\.g|i\.e|[A-Z])$/;
 const ABBREV_BEFORE_NUMBER = /(?:^|[\s(])(?:No|Nos|Op|Vol|Bk|Nr|Pt)$/;
+
+const PROMISE = /^\s*(?:(?:now|next|okay|ok|first|so),?\s+)?(?:I['’]ll|I will|let me(?! know)|I['’]m going to|I am going to)\b/i;
+const PROMISED = /\b(look up|check|find|search|pull up|get|show|open|play)\b/i;
+
+/** Words just before a tool call without their last "I'll look up the notes": the call is the lookup, so the line says nothing more. */
+export function dropPromise(text: string): string {
+  const parts = text.split(/((?<=[.!?…:])\s+|\n+)/);
+  let dropped = false;
+  while (parts.length) {
+    const last = parts.at(-1)!;
+    const promise = PROMISE.test(last) && PROMISED.test(last);
+    if (last.trim() && !promise) break;
+    dropped ||= promise;
+    parts.pop();
+  }
+  return dropped ? parts.join('') : text;
+}
 
 /** The first end of a sentence or line in the text, as the index just after it, or 0 when none has finished yet. */
 function sentenceEnd(text: string): number {
@@ -966,6 +985,7 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
             if (!hasTools) {
               hasTools = true;
               deferred = false;
+              if (!stopped) pending = dropPromise(pending);
               settle(c, false);
             }
             c.enqueue(part);

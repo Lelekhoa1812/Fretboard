@@ -80,9 +80,9 @@ describe('gateGuard reads an answer a sentence ahead of the user', () => {
   it('does not judge a lead-in before a tool call as the answer', async () => {
     const { gate, issues } = make();
     const { text, out } = await run(step(...words('a', 'Let me check A, D and G for you.'), { type: 'tool-call', toolName: 'lookup_chord' }), gate);
-    expect(text).toBe('Let me check A, D and G for you.');
+    // The call is the lookup, so the line announcing it is left out, with no correction.
+    expect(text).toBe('');
     expect(issues).toEqual([]);
-    // A lead-in that names notes waits for the whole answer, so it may follow the tool step; it is still not held.
     expect(out.some((p) => p.type === 'tool-call')).toBe(true);
   });
 

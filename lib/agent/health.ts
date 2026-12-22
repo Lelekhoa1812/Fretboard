@@ -11,6 +11,8 @@
 interface Health {
   failures: number;
   cooldownUntil: number;
+  /** Set while the cooldown is for a spent quota, which outlasts an ordinary failure. */
+  quotaUntil?: number;
   lastOkMs?: number;
 }
 
@@ -76,6 +78,32 @@ const rejected = new Map<string, number>();
 export const recordRejected = (id: string, now = Date.now()) => void rejected.set(id, now + REJECTED_MS);
 export const isRejected = (id: string, now = Date.now()) => (rejected.get(id) ?? 0) > now;
 
+export const isCooling = (id: string, now = Date.now()) => (state.get(id)?.cooldownUntil ?? 0) > now;
+
+export interface Cooldown {
+  id: string;
+  failures: number;
+  until: number;
+  quota: boolean;
+}
+
+/** The models that are sitting out, to share with other server instances. */
+export function cooldowns(ids: string[], now = Date.now()): Cooldown[] {
+  return ids.filter((id) => isCooling(id, now)).map((id) => {
+    const h = get(id);
+    return { id, failures: h.failures, until: h.cooldownUntil, quota: (h.quotaUntil ?? 0) > now };
+  });
+}
+
+/** Take on a cooldown another instance saw. One that has run out still says how often the model had failed. */
+export function adoptCooldown(c: Cooldown) {
+  const h = get(c.id);
+  if (c.until <= h.cooldownUntil) return;
+  h.failures = Math.max(h.failures, c.failures);
+  h.cooldownUntil = c.until;
+  if (c.quota) h.quotaUntil = c.until;
+}
+
 export function chainDown(ids: string[], now = Date.now()): boolean {
   return (chains.get(chainKey(ids))?.downUntil ?? 0) > now;
 }
@@ -84,11 +112,21 @@ export function recordSuccess(id: string, firstContentMs: number) {
   const h = get(id);
   h.failures = 0;
   h.cooldownUntil = 0;
+  h.quotaUntil = 0;
   h.lastOkMs = firstContentMs;
 }
 
-export function recordFailure(id: string, opts: { retryAfterMs?: number } = {}, now = Date.now()) {
+export function recordFailure(id: string, opts: { retryAfterMs?: number; quota?: boolean } = {}, now = Date.now()) {
   const h = get(id);
+  if (opts.quota) {
+    if ((h.quotaUntil ?? 0) > now) return;
+    // A cooldown already running for slowness is the same failure, seen earlier: it is not counted twice.
+    if (h.cooldownUntil <= now) h.failures += 1;
+    h.failures = Math.max(1, h.failures);
+    h.quotaUntil = now + Math.min(MAX_QUOTA_COOLDOWN_MS, QUOTA_COOLDOWN_MS * 2 ** (h.failures - 1));
+    h.cooldownUntil = Math.max(h.cooldownUntil, h.quotaUntil);
+    return;
+  }
   // Concurrent requests hitting the same outage count once, so a short blip
   // does not escalate straight to the maximum cooldown.
   if (h.cooldownUntil > now) return;
@@ -111,9 +149,11 @@ export function isTransient(err: unknown): boolean {
 /**
  * A spent quota (HTTP 429, or the gateway's "quota exhausted" message) lasts
  * minutes, not seconds; each retry costs a visitor about 12 s before the next
- * model starts, so such a model sits out for the longest cooldown.
+ * model starts, so such a model sits out for five minutes, then ten, twenty and thirty while it stays spent:
+ * a daily quota does not come back in five.
  */
 export const QUOTA_COOLDOWN_MS = MAX_COOLDOWN_MS;
+export const MAX_QUOTA_COOLDOWN_MS = 30 * 60_000;
 export function isQuota(err: unknown): boolean {
   const e = err as { statusCode?: number; message?: string } | null;
   return e?.statusCode === 429 || /quota|exhausted|rate.?limit|too many requests/i.test(String(e?.message ?? err ?? ''));

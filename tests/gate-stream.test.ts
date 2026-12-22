@@ -49,9 +49,10 @@ describe('the gate reads the last sentence of an answer', () => {
     expect(held).toHaveLength(1);
     expect(held[0].problem).toMatch(/ends on a promise/);
   });
-  it('holds a promise written before a tool call in the same step', async () => {
+  // It used to be sent back for a correction, which cost the learner a whole extra model call for a lookup that was already running.
+  it('leaves out a promise the tool call in the same step keeps, with no correction', async () => {
     const held: Array<{ problem: string; held: string }> = [];
-    await runGate(
+    const out = await runGate(
       [
         { type: 'start-step' },
         { type: 'text-start', id: 't' },
@@ -62,8 +63,9 @@ describe('the gate reads the last sentence of an answer', () => {
       ],
       gateFor('viola', held, ['find_piece']),
     );
-    expect(held).toHaveLength(1);
-    expect(held[0].problem).toMatch(/ends on a promise/);
+    expect(held).toHaveLength(0);
+    const text = (out as Array<{ type: string; text?: string }>).filter((p) => p.type === 'text-delta').map((p) => p.text).join('');
+    expect(text.trim()).toBe('The Chaconne is in the library.');
   });
   it('judges a sentence that waits for the whole answer when the answer continues after a tool step', async () => {
     const held: Array<{ problem: string; held: string }> = [];
