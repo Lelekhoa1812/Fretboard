@@ -50,7 +50,7 @@ Live: https://fretboard-mu-two.vercel.app
 - **Context.** The system instructions never change; what is on screen goes in a `<workspace>` data block before your latest message. Old tool traffic and reasoning are pruned from the history.
 - **History is not trusted.** The browser sends it, so tool parts are validated against the live tool schemas; on a mismatch they are dropped and the text is kept. A photo is accepted only on the latest message (one image, a small JPEG, PNG or WebP data URL).
 - **Metrics.** Each model call reports time to first output, call time and input tokens through `@vercel/functions` metrics, labelled with the model that served it.
-- **Limits.** Six steps (the last one must write the answer), 3,000 output tokens per step, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 96 KB request bodies, 40 messages of history, and a rate limit counted across servers when MongoDB is set, else per instance (`COACH_RATE_PER_MINUTE`, default 20).
+- **Limits.** Six steps (the last one must write the answer), 3,000 output tokens per step, 110 s total, 95 s per step, 5 s per tool, 4,000-character messages, 96 KB request bodies, 40 messages of history, and a rate limit counted across servers when MongoDB is set, else per instance (`COACH_RATE_PER_MINUTE`, default 20).
 
 ## How voice mode works
 
@@ -90,9 +90,11 @@ npm run dev
 
 ## Optional synced history
 
-Conversations stay on the device unless the user ticks "Keep my history across visits" in the History panel. Then text-only conversations (never photos) are stored in MongoDB under a random key generated in the browser; the server keeps only its SHA-256, caps 30 conversations per key and deletes them after 90 days, and turning the option off deletes them at once. It needs `MONGODB_URI` and optionally `FRETBOARD_MONGODB_DB` (default `fretboard`, always a database of its own, never the cluster's default one); without them the option reports that it is not set up. ## Resumable answers
+Conversations stay on the device unless the user ticks "Keep my history across visits" in the History panel. Then text-only conversations (never photos) are stored in MongoDB under a random key generated in the browser; the server keeps only its SHA-256, caps 30 conversations per key and deletes them after 90 days, and turning the option off deletes them at once. It needs `MONGODB_URI` and optionally `FRETBOARD_MONGODB_DB` (default `fretboard`, always a database of its own, never the cluster's default one); without them the option reports that it is not set up.
 
-When the same database is configured, each request carries a random stream key. The response is copied into a short-lived replay buffer (`streams` collection, 10 minute expiry, 1 MB cap) and keeps running after the client disconnects (kept alive with `waitUntil`), so a reload or dropped connection mid-answer resumes from `GET /api/coach/stream`. Stop aborts the run through `DELETE` on the same route (best effort: only when it reaches the same instance). Without the database, requests behave as before and abort with the connection.
+## Resumable answers
+
+When the same database is configured, each request carries a random stream key. The response is copied into a short-lived replay buffer (`streams` collection, 10 minute expiry, 1 MB cap) and keeps running after the client disconnects (kept alive with `waitUntil`), so a reload or dropped connection mid-answer resumes from `GET /api/coach/stream`. Stop aborts the run through `DELETE` on the same route; when another instance is running it, a flag in the database stops it within a few seconds. Without the database, requests behave as before and abort with the connection.
 
 ## Real-audio and real-image tests
 
