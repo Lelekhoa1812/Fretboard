@@ -565,8 +565,9 @@ export function buildTools(initial: Workspace) {
           name: s.label,
           notes: s.degrees.map((d) => ({ note: d.id, degree: d.interval })),
           relatedKeys: relatedKeys(s),
-          // On a bowed string the scale in order with octave, string and finger comes with it, whichever tool the coach reaches for first.
-          ...(bowedStops(s.degrees) ? { startOn: startOn(s.degrees[0].pc, s.degrees), inOrder: scaleList(s.degrees), inOrderSpan: spanOf(scaleList(s.degrees), s.degrees.length), fingerKey: fingerKey(scaleList(s.degrees)) } : {}),
+          // On strings the scale in order with octave, string and fret or finger comes with it, whichever tool the coach reaches for
+          // first: a scale worked out string by string from memory is where wrong frets come from.
+          ...(hasStrings(ws.instrument) ? { startOn: startOn(s.degrees[0].pc, s.degrees), inOrder: scaleList(s.degrees), inOrderSpan: spanOf(scaleList(s.degrees), s.degrees.length), fingerKey: fingerKey(scaleList(s.degrees)) } : {}),
           ...(piano ? { pianoFingering: piano } : ws.instrument === 'piano' ? { pianoFingering: 'none stored for this scale: give no finger numbers for it; say fingering depends on the scale and suggest a teacher or a method book' } : {}),
         };
       },

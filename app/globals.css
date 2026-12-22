@@ -1725,6 +1725,31 @@ summary.pieces__title {
   font-size: var(--text-xs);
 }
 
+.prose__table {
+  margin: var(--s-2) 0;
+  overflow-x: auto;
+}
+
+.prose__table table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.prose__table th,
+.prose__table td {
+  padding: var(--s-1) var(--s-3) var(--s-1) 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.prose__table th {
+  color: var(--ink-2);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
 .prose h1,
 .prose h2,
 .prose h3 {
@@ -2761,6 +2786,12 @@ tspan.acc {
   border-radius: var(--r-sm);
   color: var(--ink);
   font-size: var(--text-sm);
+}
+
+/* The learner's own Stop is not a fault. */
+.msg__cut--calm {
+  border-color: var(--rule);
+  color: var(--ink-2);
 }
 
 /* Small text actions still get a comfortable target: 32px high on a pointer, 44px on touch. */

@@ -2,7 +2,7 @@
 
 import { useShell } from '../shell';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { parseChordSymbol } from '@/lib/theory/chords';
 import { parseNote, pc } from '@/lib/theory/notes';
 import { SCALE_BY_ID } from '@/lib/theory/scales';
@@ -183,7 +183,13 @@ export function minutesLabel(min: number): string {
   return `${m} minute${m === 1 ? '' : 's'}`;
 }
 
+const noSubscribe = () => () => {};
+/** False in the page the server built, true once running here. */
+const useHere = () => useSyncExternalStore(noSubscribe, () => true, () => false);
+
 function WeekRow({ days, minutes }: { days: Set<string>; minutes: Record<string, number> }) {
+  // The page is built once and read for days: its dates would be the build's, not the reader's.
+  if (!useHere()) return <ol className="days" aria-hidden>{Array.from({ length: 14 }, (_, i) => <li key={i} className="day"><span className="day__dow">&nbsp;</span></li>)}</ol>;
   const cells = Array.from({ length: 14 }, (_, i) => {
     const d = new Date();
     d.setDate(d.getDate() - (13 - i));

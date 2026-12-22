@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { APICallError } from 'ai';
 import { DIRECT_PROVIDERS, directModels, keysFor } from '@/lib/agent/direct';
-import { chainDown, recordChainFailure, resetHealth } from '@/lib/agent/health';
+import { chainDown, isRejected, recordChainFailure, resetHealth } from '@/lib/agent/health';
 import { fallbackModel } from '@/lib/agent/models';
 import { readPages, webSearch } from '@/lib/agent/search';
 
@@ -42,6 +42,22 @@ describe('provider keys', () => {
     expect(models.every((m) => m.id.startsWith('direct:') && !m.id.includes('secret'))).toBe(true);
     expect(models.at(-1)!.id).toContain('mistral');
     expect(DIRECT_PROVIDERS.every((p) => p.baseURL.startsWith('https://'))).toBe(true);
+  });
+
+  it('gives a refused key’s place to one that works, and asks it again after an hour', async () => {
+    resetHealth();
+    const env = { GEMINI_API_KEY_1: 'a', GEMINI_API_KEY_2: 'b', GEMINI_API_KEY_3: 'c' };
+    const bad = 'direct:google/gemini-3.5-flash-lite#2';
+    const refuses = { ...model('bad', [], null), doStream: async () => { throw new APICallError({ message: 'Forbidden', url: 'x', requestBodyValues: {}, statusCode: 403, isRetryable: false }); } };
+    const m = fallbackModel([], { resolve: () => { throw new Error('unused'); }, direct: [{ id: bad, resolve: () => refuses }, { id: 'direct:ok#1', resolve: () => model('ok', [], 'hi') }] });
+    expect(await drain(m)).toBe('hi');
+    for (let i = 0; i < 6; i++) {
+      const ids = directModels(env).map((d) => d.id);
+      expect(ids).toHaveLength(2);
+      expect(ids).not.toContain(bad);
+    }
+    expect(isRejected(bad, Date.now() + 61 * 60_000)).toBe(false);
+    resetHealth();
   });
 
   it('starts each request at the next key, so the keys share the load', () => {

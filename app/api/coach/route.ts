@@ -22,7 +22,7 @@ export const maxDuration = 120;
 // Parts are checked loosely here (the SDK validates their shape when it
 // converts them); the byte cap below bounds what any request can cost.
 const partSchema = z
-  .object({ type: z.string().max(60), text: z.string().max(8000).optional() })
+  .object({ type: z.string().max(60), text: z.string().max(16_000).optional() })
   .passthrough();
 
 const bodySchema = z.object({

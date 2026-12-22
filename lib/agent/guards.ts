@@ -167,6 +167,62 @@ const PITCH_RUN = /\b[A-G][#♯b♭]?-?\d(?:[ \t]*[-–][ \t]*[A-G][#♯b♭]?-?
 const PITCH = /\b([A-G])([#♯b♭]?)(-?\d)\b/g;
 const OCTAVES_OF_MIDDLE_C = /\b(one|two|three|four)\s+octaves?\s+(below|above|under|over)\s+middle\s+C\b/i;
 const WORD_NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+const STRINGS_APART = /\btuned\s+in\s+(?:all\s+|perfect\s+)?(fourths|fifths)\b|\b(?:each|every)\s+(?:\w+\s+)?string\s+is\s+(?:tuned\s+)?an?\s+(?:perfect\s+)?(fourth|fifth)\s+(?:above|below|higher|lower|apart)\b/i;
+const OTHER_INSTRUMENT = /\b(?:unlike|not|whereas|than|guitars?|bass(?:es)?|violins?|violas?|cellos?|ukuleles?|mandolins?|banjos?)\b/gi;
+const INTERVAL_NAME: Record<number, string> = { 3: 'a minor 3rd', 4: 'a major 3rd', 5: 'a perfect 4th', 7: 'a perfect 5th', 12: 'an octave' };
+
+/** "Tuned in fourths" said of strings that are not. A sentence that compares with another instrument or tuning is left alone. */
+function tuningIntervalClash(text: string, tuning: Tuning): { said: string; really: string } | null {
+  const steps = tuning.strings.slice(1).map((m, i) => m - tuning.strings[i]!);
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+    const m = STRINGS_APART.exec(sentence);
+    if (!m) continue;
+    const names = new Set([...sentence.matchAll(OTHER_INSTRUMENT)].map((x) => x[0].toLowerCase().replace(/e?s$/, '')));
+    if (names.size > 1 || /\b(?:unlike|not|whereas|than)\b/i.test(sentence)) continue;
+    const size = /fourth/i.test(m[1] ?? m[2]!) ? 5 : 7;
+    // Most strings a fourth apart is what "tuned in fourths" means on a guitar, one third and all.
+    if (steps.filter((s) => s === size).length * 2 > steps.length) continue;
+    return { said: m[0], really: steps.map((s) => INTERVAL_NAME[Math.abs(s)] ?? `${Math.abs(s)} semitones`).join(', ') };
+  }
+  return null;
+}
+
+/** A string the instrument does not have ("the high E string" of a bass), in standard tuning, where strings go by their own notes. */
+function missingString(text: string, instrument: string, tuning: Tuning): string | null {
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+    // A comparison, or a string that is missing on purpose, is not a claim about this instrument.
+    const others = [...sentence.matchAll(OTHER_INSTRUMENT)].map((m) => m[0].toLowerCase());
+    if (others.some((o) => !instrument.startsWith(o.replace(/e?s$/, '')) && !(o === 'bass' && instrument.startsWith('bass'))) || /\b(?:no|without|lacks?|extra|added?|missing|[5-9]-string|(?:five|six|seven|eight)-string)\b/i.test(sentence)) continue;
+    for (const m of sentence.matchAll(/(?<![\w#♯♭])(?:([Ll]ow|[Hh]igh)\s+)?\**(?:([A-G][#♯b♭]?)|([1-9])(?:st|nd|rd|th))\**\s+string\b/g)) {
+      // Seven- and eight-string guitars are real, and asked about; the app just has no tuning for them.
+      if (m[3] && instrument === 'guitar') continue;
+      const strs = stringsFor(tuning, m[1], m[2], m[3]);
+      const onlyLowest = m[1]?.toLowerCase() === 'high' && strs[0] === 0 && tuning.strings[0] === Math.min(...tuning.strings);
+      if (!strs.length || onlyLowest) return m[0].replace(/\*/g, '');
+    }
+  }
+  return null;
+}
+
+const SIGNATURE = /(?<![\w♯♭#])([A-G])(#|♯|b|♭|-sharp|-flat)?\s+(major|minor)(?:\s+(?:scale|key))?\s+has\s+(\d|no|one|two|three|four|five|six|seven)\s+(sharp|flat)s?\b(?!\s+(?:or|and|\d))/gi;
+const COUNT: Record<string, number> = { no: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+
+/** "G major has 7 sharps": the number of sharps or flats in a key, counted round the circle of fifths. */
+function signatureClash(text: string): { said: string; key: string; really: string } | null {
+  for (const m of text.replace(/\*/g, '').matchAll(SIGNATURE)) {
+    if (!/[A-G]/.test(m[1]!)) continue;
+    const acc = /^(?:#|♯|-sharp)$/i.test(m[2] ?? '') ? 1 : m[2] ? -1 : 0;
+    const fifths = 'FCGDAEB'.indexOf(m[1]!) - 1 + 7 * acc - (/minor/i.test(m[3]!) ? 3 : 0);
+    const n = COUNT[m[4]!.toLowerCase()] ?? Number(m[4]);
+    const claimed = /sharp/i.test(m[5]!) ? n : -n;
+    // "C major has no sharps" is right for flat keys too.
+    if (Math.abs(fifths) > 7 || claimed === fifths || (n === 0 && (/sharp/i.test(m[5]!) ? fifths <= 0 : fifths >= 0))) continue;
+    const c = Math.abs(fifths);
+    return { said: m[0], key: `${m[1]}${acc > 0 ? '♯' : acc < 0 ? '♭' : ''} ${m[3]!.toLowerCase()}`, really: c ? `${c} ${fifths > 0 ? 'sharp' : 'flat'}${c === 1 ? '' : 's'}` : 'no sharps or flats' };
+  }
+  return null;
+}
+
 /** Every tuning the app has for an instrument (the list a stated tuning must come from). */
 const TUNINGS_OF = (id: string) => INSTRUMENT_BY_ID.get(id as Parameters<typeof INSTRUMENT_BY_ID.get>[0])?.tunings ?? [];
 
@@ -377,6 +433,22 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
   if (clashes.length) {
     const list = clashes.map((c) => `"${c.sentence}" calls the ${c.string} string open and also frets it at fret ${c.fret}`).join('; ');
     return { mode: 'stop', problem: `The app read your answer: ${list}. One shape cannot do both.`, tools: 'Check the shape with chord_voicings (its byString lists every string).', says: "says which strings are open, in the user's language" };
+  }
+  if (BOWED.has(ws.instrument)) {
+    // "In thumb position the thumb is behind the neck" is first position's thumb: the learner would set the hand up wrong.
+    const wrongThumb = /\bthumb[- ]position\b(?:(?!\b(?:not|no longer|never|leaves?|instead|rather|from|unlike|first position|comes?)\b)[^.!?\n]){0,80}\b(?:behind|under|underneath)\s+(?:the\s+)?(?:middle\s+of\s+the\s+)?(?:neck|fingerboard)\b/i.test(text.replace(/\*/g, ''));
+    if (wrongThumb) return { mode: 'stop', problem: 'Your answer puts the thumb behind the neck or fingerboard in thumb position. In thumb position the thumb comes up from behind the neck and its side lies across the strings.', says: 'says the side of the thumb rests on the strings in thumb position, and points to a teacher for setting the hand' };
+  }
+  const signature = signatureClash(text);
+  if (signature) return { mode: 'stop', problem: `Your answer says "${signature.said}", but ${signature.key} has ${signature.really} in its key signature.`, says: 'gives the number of sharps or flats exactly as listed here' };
+  const missing = ws.instrument !== 'piano' && ws.tuning === 'standard' ? missingString(text, ws.instrument, tuning) : null;
+  if (missing) {
+    const names = tuning.strings.map((m) => noteLabel(noteFromPc(mod12(m), 'sharps'))).join(', ');
+    return { mode: 'stop', problem: `Your answer names the "${missing}", but a ${ws.instrument} in standard tuning has ${tuning.strings.length} strings, in this order: ${names}.`, says: 'names only strings listed here' };
+  }
+  const apart = ws.instrument === 'piano' ? null : tuningIntervalClash(text, tuning);
+  if (apart) {
+    return { mode: 'stop', problem: `Your answer says "${apart.said}", but from the lowest-listed string up the ${ws.instrument} strings in ${ws.tuning} tuning are ${apart.really} apart.`, says: 'gives the distance between the strings exactly as listed here' };
   }
   const openClaims = findOpenStringClaims(text, tuning);
   if (openClaims.length) {
@@ -627,6 +699,8 @@ function sentenceEnd(text: string): number {
     if (m[0].startsWith('.')) {
       const before = text.slice(0, m.index);
       if (ABBREV.test(before)) continue;
+      // A list's number ("2.") belongs to its line: sent alone, it is left behind when the line is stopped.
+      if (/(?:^|\n)[ \t]*\d{1,2}$/.test(before)) continue;
       if (ABBREV_BEFORE_NUMBER.test(before)) {
         const rest = text.slice(end);
         // The next word has not arrived yet: wait, so a number is not cut off from its "No.".
@@ -690,17 +764,57 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
       for (let i = 0; i + 1 < words.length; i++) if (pairs.has(`${words[i]} ${words[i + 1]}`)) hit++;
       return hit / (words.length - 1) >= 0.8;
     };
-    // The sentences at the start of a step that the user has already read are dropped; the first new words end the skipping.
-    const dropRepeats = (text: string): string => {
-      while (skipping && text) {
-        const end = sentenceEnd(text);
-        const sentence = end ? text.slice(0, end) : text;
-        // Blank lines between a repeated heading and its paragraph are part of the repeat, not new words.
-        if (!sentence.trim()) { text = end ? text.slice(end) : ''; if (!end) return ''; continue; }
-        if (!repeated(sentence)) { skipping = false; return text; }
-        text = end ? text.slice(end) : '';
-        if (!end) return '';
+    /** A short line ("- A (open A string)", a list's "2.") repeats only when it was read as a whole line or sentence. */
+    const readShort = (t: string) => {
+      const n = plain(t);
+      if (!n || n.length >= 25) return false;
+      for (let rest = before; rest; ) {
+        const end = sentenceEnd(rest) || rest.length;
+        if (plain(rest.slice(0, end)) === n) return true;
+        rest = rest.slice(end);
       }
+      return false;
+    };
+    /** Word for word a sentence the user has read. */
+    const saidBefore = (t: string) => {
+      const n = plain(t).replace(/[.!?:;,]+$/, '');
+      return n.length >= 25 && plain(before).includes(n);
+    };
+    // A step after a stop often starts over, so what the user has already read is dropped. Up to its first new words
+    // a repeat in other words counts too; after them only one word for word does. While words are still arriving
+    // (`more`), an unfinished sentence is left to be judged when it is whole: half of a sentence already read looks new.
+    // Held: lines that belong to what follows ("2.", a short list line, "from low to high:"), so they go or stay with it.
+    let held = '';
+    let leadIn = false; // what is held opens with new words
+    let dropped = false; // the last whole sentence judged was a repeat
+    let passed = 0; // how much of `pending`, from its start, has been judged new
+    const dropRepeats = (text: string, more: boolean): string => {
+      while (text) {
+        const end = sentenceEnd(text);
+        if (!end && more) return text;
+        const sentence = end ? text.slice(0, end) : text;
+        const rest = end ? text.slice(end) : '';
+        if (!sentence.trim()) held += held || !skipping ? sentence : '';
+        else if (skipping ? repeated(sentence) : saidBefore(sentence)) { held = ''; leadIn = false; dropped = true; }
+        else if (readShort(sentence)) held += sentence;
+        else if ((rest || more) && /:[*_]*\s*$/.test(sentence)) { held += sentence; leadIn = true; dropped = false; }
+        else {
+          skipping = false;
+          dropped = false;
+          const back = held + text;
+          passed = held.length + sentence.length;
+          held = '';
+          leadIn = false;
+          return back;
+        }
+        text = rest;
+      }
+      // The step is over: lines held with or after new words were not part of a repeat, so they are said.
+      if (!more && held.trim() && (leadIn || !skipping) && !dropped) {
+        text = held;
+        passed = held.length;
+      }
+      if (!more) { held = ''; leadIn = false; }
       return text;
     };
     // A buffered answer (advanced and expert players) goes out when the step's words have been checked, not sentence by sentence as they stream.
@@ -742,13 +856,14 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
     };
     // A dropped connection: words still held are checked as they stand (the answer will not end), and a stop-level claim is withheld.
     const releaseHeld = (c: TransformStreamDefaultController) => {
-      const held = carry + pending;
+      const rest = carry + (dropped || (skipping && !leadIn) ? '' : held) + pending;
       carry = '';
       pending = '';
-      if (stopped || !held) return;
-      const r = gate.check(shown + held, false);
+      held = '';
+      if (stopped || !rest) return;
+      const r = gate.check(shown + rest, false);
       if (r && r !== 'defer' && r.mode === 'stop') return;
-      send(c, held);
+      send(c, rest);
     };
     const stop = (c: TransformStreamDefaultController, issue: Issue, held: string) => {
       stopped = true;
@@ -765,9 +880,10 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
       while (!stopped && !deferred) {
         const end = sentenceEnd(pending);
         if (!end) return;
-        if (skipping) {
-          const rest = dropRepeats(pending);
-          if (rest !== pending) { pending = rest; continue; }
+        if (before.trim() && !passed) {
+          pending = dropRepeats(pending, true);
+          if (!passed) return;
+          continue;
         }
         const sentence = pending.slice(0, end);
         const r = gate.check(shown + sentence, false);
@@ -775,11 +891,24 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
         if (r) { stop(c, r, sentence); return; }
         send(c, sentence);
         pending = pending.slice(end);
+        passed = Math.max(0, passed - end);
       }
     };
     // The step has ended (or is about to call a tool): what is left goes out, or is judged now.
     const settle = (c: TransformStreamDefaultController, endOfStep: boolean) => {
-      if (skipping && pending) pending = dropRepeats(pending);
+      if (!stopped && before.trim() && (pending || held)) {
+        const kept = pending.slice(0, passed);
+        const rest = pending.slice(passed);
+        let out = kept;
+        for (let left = rest, first = true; left || (first && held); first = false) {
+          passed = 0;
+          const back = dropRepeats(left, false);
+          out += passed ? back.slice(0, passed) : '';
+          left = passed ? back.slice(passed) : '';
+        }
+        pending = out;
+        passed = 0;
+      }
       if (!stopped && pending) {
         // A step's last words are checked as a whole answer when nothing follows them; before a tool call they are checked as they stand.
         const r = endOfStep && !hasTools ? gate.check(shown + pending, true) : gate.check(shown + pending, false);
@@ -810,6 +939,10 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
         if (part.type === 'start-step') {
           reset();
           skipping = before.trim().length > 0;
+          held = '';
+          leadIn = false;
+          dropped = false;
+          passed = 0;
           if (carry) {
             pending = carry;
             carry = '';
@@ -858,9 +991,10 @@ export function gateGuard(gate: Gate, opts: { buffer?: boolean } = {}): StreamTe
         pending = '';
         close(c);
         // The owed line for what could not be checked goes last, once the whole answer has ended: a model that writes on after a stop would otherwise put it mid-answer.
-        if (leftOutPending && !leftOut) {
+        // An answer that ends on a heading or "like this:" lost what should follow, so the same line is owed.
+        const visible = before + shown;
+        if ((leftOutPending || /:[*_]*\s*$/.test(visible)) && !leftOut) {
           leftOut = true;
-          const visible = before + shown;
           send(c, `${visible && !/\s$/.test(visible) ? '\n\n' : ''}${LEFT_OUT}`);
           close(c);
         }

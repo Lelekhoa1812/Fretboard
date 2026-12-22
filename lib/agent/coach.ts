@@ -3,6 +3,7 @@ import { workspaceSchema, type Workspace } from './context';
 import { buildInstructions, INSTRUCTIONS_VERSION, workspaceBlock } from './instructions';
 import { coachModelChain, describe, fallbackModel } from './models';
 import { cutGuard, findIssue, gateGuard, givesFingers, leakGuard, markupGuard, numeralsIn, reviewAnswer, stopNote, toolFretsAndFingers, type Gate } from './guards';
+import { wrapLists } from './repair';
 import { buildTools } from './tools';
 
 const ADVANCED = new Set(['advanced', 'expert']);
@@ -102,7 +103,10 @@ export async function runCoach(opts: CoachRunOptions) {
       const calls = steps.reduce((n, s) => n + s.toolCalls.filter((c) => c.toolName !== 'remember_learner').length, 0);
       if (calls >= TOOL_BUDGET && !budgetSpent) {
         budgetSpent = true;
-        void steering.queue('[App check, not from the user] You have used your tool calls for this answer. Write the answer now from the results you have, as your instructions describe, and say plainly what you could not check.');
+        // Told to "write the answer", a model that has already written one writes it all again in new words.
+        void steering.queue(said.trim().length > 200
+          ? '[App check, not from the user] You have used your tool calls for this answer, and the user has already read what you wrote. Do not start again or say any of it a second time: add only what is still missing (a fact from the last results, or the practice step), in a few lines.'
+          : '[App check, not from the user] You have used your tool calls for this answer. Write the answer now from the results you have, as your instructions describe, and say plainly what you could not check.');
       }
       if (calls >= TOOL_BUDGET) return { toolChoice: 'none' as const, activeTools: [] };
       // One step before the last, say so: a run that spends its steps on lookups must still end with the answer.
@@ -161,6 +165,10 @@ export async function runCoach(opts: CoachRunOptions) {
       reviewed = true;
       opts.onEvent?.({ type: 'guard', detail: note.slice(0, 120) });
       void steering.queue(note);
+    },
+    repairToolCall: async ({ toolCall, inputSchema }) => {
+      const input = wrapLists(toolCall.input, await inputSchema({ toolName: toolCall.toolName }));
+      return input === null ? null : { ...toolCall, input };
     },
     maxOutputTokens: 3000,
     temperature: 0.3,

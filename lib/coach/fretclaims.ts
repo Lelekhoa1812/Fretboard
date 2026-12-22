@@ -56,8 +56,82 @@ const NOTE_IN_BRACKETS = new RegExp(String.raw`(?<![\w#♯♭])([A-G](?:#|♯|b|
 const STRING_FRET_LIST = new RegExp(String.raw`(?:^|\n)[ \t]*(?:[-*•][ \t]*)?\**[ \t]*(?:([Ll]ow|[Hh]igh)[ \t]+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))[ \t]+string\**[ \t]*:\**[ \t]*([^\n]+)`, 'g');
 const FRET_NOTE_PAIR = /(\d{1,2})[ \t]*\([ \t]*([A-G](?:#|♯|b|♭)?)[ \t]*\)/g;
 
+// The same facts in list and table wordings, each with its note, string and fret named. Case matters: "a" is a word, "A" a note.
+const N = String.raw`(?<![\w#♯♭])(?<note>[A-G](?:#|♯|b|♭)?)[0-8]?\**`;
+const S = String.raw`(?:the\s+)?(?:(?<side>[Ll]ow|[Hh]igh)\s+)?(?<str>[A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))\s+string`;
+const F = String.raw`(?:the\s+)?(?:[Ff]ret\s+(?<f1>\d{1,2})(?!\d)|(?<f2>\d{1,2})(?:st|nd|rd|th)\s+fret)`;
+const LISTED = [
+  // C (3rd fret, D string) · F♯ (2nd fret on E string)
+  new RegExp(String.raw`${N}\s*\(\s*${F}\s*,?\s*(?:(?:of|on)\s+)?${S}`, 'g'),
+  // the 3rd fret of the G string (low G) · fret 3 on the A string (C)
+  new RegExp(String.raw`${F}\s*,?\s*(?:(?:of|on)\s+)?${S}\s*\((?:the\s+note\s+|low\s+|high\s+)?(?<note>[A-G](?:#|♯|b|♭)?)[0-8]?(?=\s*[,);])`, 'g'),
+  // D4 — C string, fret 2 · D4: C string, 2nd fret
+  new RegExp(String.raw`${N}\s*(?:[—–:→]|\s-\s)\s*${S}\s*,\s*${F}`, 'g'),
+  // **C** – 3rd fret, D string · C: fret 3 on the A string
+  new RegExp(String.raw`${N}\s*(?:[—–:→]|\s-\s)\s*\**${F}\s*,?\s*(?:(?:of|on)\s+)?${S}`, 'g'),
+  // G string: fret 2 (A, middle finger) · A string, fret 3: C
+  new RegExp(String.raw`${S}\**\s*[:,]\**\s*${F}\s*(?:\(|[:=]\s*)\**(?<note>[A-G](?:#|♯|b|♭)?)[0-8]?\**(?=\s*(?:[,);(\n—–]|-\s|$))`, 'g'),
+  // the B string gives you the B note (the 5th) at fret 10
+  new RegExp(String.raw`${S}\s*,?\s*(?:gives|has|holds|sounds)\s+(?:you\s+)?(?:the\s+|an?\s+)?(?:note\s+)?(?<note>[A-G](?:#|♯|b|♭)?)(?![\w#♯♭])(?:\s+note)?\s*(?:\([^)]{0,20}\)\s*)?(?:at|on)\s+${F}`, 'g'),
+];
+/** "B string: B (open), D (fret 3), E (fret 5)": notes with their frets under one string's name. */
+const NOTE_FRET_PAIR = /(?<![\w#♯♭])([A-G](?:#|♯|b|♭)?)[0-8]?\**[ \t]*\([ \t]*(?:fret[ \t]+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[ \t]+fret)(?=[ \t]*[,;)])/g;
+
+/** Rows of a table whose columns are headed Note, String and Fret, in any order. */
+function tableClaims(text: string): Array<{ start: number; note: string; str: string; fret: number }> {
+  const out: Array<{ start: number; note: string; str: string; fret: number }> = [];
+  let cols: { note: number; str: number; fret: number } | null = null;
+  let start = 0;
+  for (const line of text.split('\n')) {
+    const at = start;
+    start += line.length + 1;
+    if (!line.trim().startsWith('|')) {
+      cols = null;
+      continue;
+    }
+    const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\*/g, '').trim());
+    if (!cols) {
+      const find = (re: RegExp) => cells.findIndex((c) => re.test(c));
+      const c = { note: find(/^notes?\b/i), str: find(/^string\b/i), fret: find(/^fret\b/i) };
+      if (Math.min(c.note, c.str, c.fret) >= 0) cols = c;
+      continue;
+    }
+    const note = /^([A-G](?:#|♯|b|♭)?)[0-8₀-₈]?(?:\s*\([^)]*\))?$/.exec(cells[cols.note] ?? '');
+    const str = /^(?:(?:low|high)\s+)?([A-G][#♯b♭]?|[1-6](?:st|nd|rd|th))(?![\w#♯♭])/i.exec(cells[cols.str] ?? '');
+    const fret = /^(?:fret\s+)?(?:(\d{1,2})(?:st|nd|rd|th)?|(open))$/i.exec(cells[cols.fret] ?? '');
+    if (note && str && fret) out.push({ start: at, note: note[1]!, str: str[1]!, fret: fret[2] ? 0 : Number(fret[1]) });
+  }
+  return out;
+}
+
 export function findFretClaims(text: string, tuning: Tuning): FretClaim[] {
   const out: FretClaim[] = [];
+  const claim = (start: number, side: string | undefined, label: string, fret: number, noteS: string) => {
+    const num = /^[1-6]/.test(label) ? label[0] : undefined;
+    const strs = stringsFor(tuning, side, num ? undefined : label, num);
+    const note = parseNote(noteS);
+    if (!strs.length || !note || !(fret >= 0 && fret <= 24)) return;
+    const pcs = strs.map((s) => mod12(tuning.strings[s] + fret));
+    out.push({
+      start,
+      string: `${side ? `${side.toLowerCase()} ` : ''}${label}`,
+      fret,
+      claimed: noteLabel(note),
+      actual: noteLabel(noteFromPc(pcs[0], note.acc < 0 ? 'flats' : 'sharps')),
+      verdict: pcs.includes(pc(note)) ? 'ok' : 'mismatch',
+    });
+  };
+  for (const re of LISTED) {
+    for (const m of text.matchAll(re)) {
+      const g = m.groups!;
+      claim(m.index ?? 0, g.side, g.str!, Number(g.f1 ?? g.f2), g.note!);
+    }
+  }
+  for (const c of tableClaims(text)) claim(c.start, undefined, c.str, c.fret, c.note);
+  for (const line of text.matchAll(STRING_FRET_LIST)) {
+    const base = (line.index ?? 0) + line[0].indexOf(line[3]!);
+    for (const p of line[3]!.matchAll(NOTE_FRET_PAIR)) claim(base + (p.index ?? 0), line[1], line[2]!, Number(p[2] ?? p[3]), p[1]!);
+  }
   for (const line of text.matchAll(STRING_FRET_LIST)) {
     const side = line[1]?.toLowerCase();
     const label = line[2]!;

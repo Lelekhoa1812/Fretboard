@@ -7,7 +7,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { chainDown, isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordChainFailure, recordChainSuccess, recordFailure, recordSuccess, retryAfterMs } from './health';
+import { chainDown, isQuota, isTransient, orderByHealth, QUOTA_COOLDOWN_MS, recordChainFailure, recordChainSuccess, recordFailure, recordRejected, recordSuccess, retryAfterMs } from './health';
 
 /**
  * FreeRouter is an OpenAI-compatible gateway. Free-tier upstreams come and go
@@ -75,6 +75,8 @@ class EmptyResponseError extends Error {
 const unavailable = (err: unknown) => err instanceof EmptyResponseError || isTransient(err);
 
 function noteFailure(modelId: string, err: unknown) {
+  const status = (err as { statusCode?: number } | null)?.statusCode;
+  if (modelId.startsWith('direct:') && (status === 401 || status === 403)) return recordRejected(modelId);
   if (unavailable(err)) recordFailure(modelId, { retryAfterMs: Math.max(retryAfterMs(err) ?? 0, isQuota(err) ? QUOTA_COOLDOWN_MS : 0) });
 }
 

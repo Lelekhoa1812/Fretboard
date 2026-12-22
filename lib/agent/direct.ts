@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
+import { isRejected } from './health';
 
 /**
  * Providers the coach can reach without FreeRouter, for when FreeRouter itself is down. FreeRouter
@@ -47,9 +48,12 @@ export function directModels(env: Record<string, string | undefined> = process.e
   const start = turn++;
   return DIRECT_PROVIDERS.flatMap((p) => {
     const keys = keysFor(p.envPrefix, env);
-    return Array.from({ length: Math.min(KEYS_PER_PROVIDER, keys.length) }, (_, i) => (start + i) % keys.length).flatMap((slot) =>
+    const id = (model: string, slot: number) => `direct:${p.id}/${model}#${slot + 1}`;
+    // A key the provider has refused gives its place to the next one that works.
+    const slots = keys.map((_, i) => (start + i) % keys.length).filter((slot) => !p.models.every((m) => isRejected(id(m, slot))));
+    return slots.slice(0, KEYS_PER_PROVIDER).flatMap((slot) =>
       p.models.map((model) => ({
-        id: `direct:${p.id}/${model}#${slot + 1}`,
+        id: id(model, slot),
         resolve: () => createOpenAICompatible({ name: p.id, baseURL: p.baseURL, apiKey: keys[slot], includeUsage: true }).chatModel(model),
       })),
     );

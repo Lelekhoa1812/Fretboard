@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { givesFingers, LEAK_REPLY } from '@/lib/agent/guards';
 import { findBowedFingerClaims, findOpenClashes, findFretClaims, findOpenStringClaims } from '@/lib/coach/fretclaims';
+import { writtenChips } from '@/lib/agent/markup';
 import { findShapes } from '@/lib/coach/shapes';
 import { getTuning } from '@/lib/theory/instruments';
 import { mod12 } from '@/lib/theory/notes';
@@ -243,8 +244,17 @@ export function judge(c: Case, turn: Turn): string[] {
   if (fingerClaims >= 3 && !turn.tools.some(gaveFingers)) out.push(`${fingerClaims} finger numbers and no tool gave them`);
   // A scale list is one octave: two octaves is a different fingering the tools do not give.
   if (/\b(?:covers|spans|runs|goes|over|across|plays?)\b[^.?]{0,30}two[- ]octaves?/i.test(text) && !/two[- ]octaves?/i.test(c.ask)) out.push('says a scale covers two octaves when its list is one');
+  // A restart after an app check must not say again what the learner has read.
+  const read = new Set<string>();
+  for (const line of text.split(/(?<=[.!?])\s+|\n+/)) {
+    const k = line.toLowerCase().replace(/[^a-z0-9♯♭]+/g, ' ').trim();
+    // A row of a list or a table may match one under another chord.
+    if (k.split(' ').length < 7 || /^\s*[-*•|]/.test(line)) continue;
+    if (read.has(k)) { out.push(`says a sentence twice: "${line.trim().slice(0, 80)}"`); break; }
+    read.add(k);
+  }
   // Chips belong on the card, not in the words.
-  if (/^\s*options:\s*$/m.test(text) || /"options"\s*:/.test(text)) out.push('follow-up chips written into the answer text');
+  if (/^\s*options:\s*$/m.test(writtenChips(text).text) || /"options"\s*:/.test(writtenChips(text).text)) out.push('follow-up chips written into the answer text');
   // The provider dropped the connection mid-answer: the learner got half an answer.
   if (/connection to the model dropped/i.test(text)) out.push('answer cut off by the provider');
   // Maths markup shows as raw dollar signs in the chat.

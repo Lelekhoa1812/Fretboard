@@ -132,9 +132,11 @@ describe('a step that carries on does not repeat what the user already read', ()
     const out = await runGate([...step('Yes. Keep the thumb relaxed on the strings. '), ...step('Yes. Now play it slowly.')], open);
     expect(said(out).match(/Yes\./g)).toHaveLength(2);
   });
-  it('keeps a repeat that comes after new words', async () => {
+  // Kept until a live answer reworded its opening and then said everything else again, word for word.
+  it('drops a sentence said again word for word after new words, and keeps the new words', async () => {
     const out = await runGate([...step('Keep the thumb relaxed on the strings. '), ...step('Start slowly. Keep the thumb relaxed on the strings.')], open);
-    expect(said(out).match(/Keep the thumb relaxed on the strings\./g)).toHaveLength(2);
+    expect(said(out).match(/Keep the thumb relaxed on the strings\./g)).toHaveLength(1);
+    expect(said(out)).toContain('Start slowly.');
   });
 });
 

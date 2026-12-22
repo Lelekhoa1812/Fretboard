@@ -70,6 +70,12 @@ export function adoptChainState(ids: string[], s: { failures: number; downUntil:
   if (!c || s.downUntil > c.downUntil) chains.set(chainKey(ids), { failures: s.failures, downUntil: s.downUntil });
 }
 
+/** A provider that refuses a key (401, 403) refuses it every time: the key is left out for an hour, not asked on every request. */
+const REJECTED_MS = 60 * 60_000;
+const rejected = new Map<string, number>();
+export const recordRejected = (id: string, now = Date.now()) => void rejected.set(id, now + REJECTED_MS);
+export const isRejected = (id: string, now = Date.now()) => (rejected.get(id) ?? 0) > now;
+
 export function chainDown(ids: string[], now = Date.now()): boolean {
   return (chains.get(chainKey(ids))?.downUntil ?? 0) > now;
 }
@@ -130,6 +136,7 @@ export function healthSnapshot(now = Date.now()) {
 
 /** Test helper. */
 export function resetHealth() {
+  rejected.clear();
   state.clear();
   chains.clear();
 }

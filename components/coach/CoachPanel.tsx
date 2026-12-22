@@ -38,6 +38,7 @@ import { SongCard, type SongInput, type SourceCheck } from './SongCard';
 import { LevelPicker } from './LevelPicker';
 import { AskCard, askLead, askQuestions, type AskOutput } from './AskCard';
 import { answeredQuestion } from '@/lib/agent/ask';
+import { fitRequest, friendlyError, followTop, nextStepFor, stillThinking } from '@/lib/coach/chat';
 import type { Arrangement } from '@/lib/songs/arrange';
 import type { Placement } from '@/lib/quiz/placement';
 import { PIECES, pieceMessage } from '@/lib/songs/pieces';
@@ -349,6 +350,8 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
       new DefaultChatTransport({
         api: '/api/coach',
         fetch: async (url, init) => {
+          // A request that never arrives has no status; the last one's must not stand in for it.
+          lastResponse.current = { status: 0, retryAfter: 0 };
           const res = await fetch(url, init);
           lastResponse.current = { status: res.status, retryAfter: Number(res.headers.get('retry-after') ?? 0) };
           return res;
@@ -366,7 +369,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
           return {
             headers: { 'x-stream-key': streamKey },
             body: {
-              messages: withLastPhoto(messages.slice(-24)),
+              messages: fitRequest(withLastPhoto(messages.slice(-24))),
               workspace: {
                 instrument: s.instrument,
                 tuning: s.tuning,
@@ -397,9 +400,13 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
     void addToolOutput({ tool: 'ask_user', toolCallId, output } as never);
   }, [addToolOutput]);
   const stop = useCallback(() => {
-    stopLocal();
+    const last = messages[messages.length - 1];
+    const cutId = (status === 'submitted' || status === 'streaming') && last?.role === 'assistant' ? last.id : null;
+    const halted = stopLocal();
     cancelPending();
-  }, [stopLocal]);
+    // The part that arrived stays, and says it was stopped rather than reading as a whole answer.
+    if (cutId) void Promise.resolve(halted).then(() => setMessages((ms) => ms.map((m) => (m.id === cutId ? { ...m, metadata: { ...(m.metadata as object | undefined), stopped: true } } : m))));
+  }, [stopLocal, messages, status, setMessages]);
   const [restoredOnce, setRestoredOnce] = useState(false);
   const wasBusy = useRef(false);
 
@@ -455,18 +462,24 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
     }
   }, [messages, dispatch]);
 
+  // Follows an answer as it grows until its first line reaches the top, then holds still to be read.
+  // Scrolling up by hand lets go until the next message.
+  const following = useRef(true);
+  useEffect(() => {
+    following.current = true;
+  }, [messages.length]);
   useEffect(() => {
     const list = listRef.current;
-    if (!list) return;
-    // A finished answer taller than the view (a lesson card, a tab) opens at its start, not its end.
+    if (!list || !following.current) return;
     const all = list.querySelectorAll<HTMLElement>('.msg');
     const last = all[all.length - 1];
-    if (status === 'ready' && last?.classList.contains('msg--coach') && last.offsetHeight > list.clientHeight * 0.8) {
-      list.scrollTo({ top: list.scrollTop + last.getBoundingClientRect().top - list.getBoundingClientRect().top - 8, behavior: 'smooth' });
-      return;
-    }
-    list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
-  }, [messages.length, status]);
+    const answerTop = last?.classList.contains('msg--coach') ? list.scrollTop + last.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+    const top = followTop({ scrollTop: list.scrollTop, scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, answerTop });
+    if (top !== null) list.scrollTo({ top });
+  }, [messages, status]);
+  const letGo = () => {
+    following.current = false;
+  };
 
   const busy = status === 'submitted' || status === 'streaming';
   const lastUser = messages.map((m) => m.role).lastIndexOf('user');
@@ -484,7 +497,20 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
   }, [waitUntil]);
   const waitSecs = Math.max(0, Math.ceil((waitUntil - now) / 1000));
   const errorCode = error ? lastResponse.current.status : 200;
-  const retryable = !(errorCode === 400 || errorCode === 413);
+  const nextStep = nextStepFor(errorCode);
+  // A question left without an answer (stopped early, or the page closed on it) keeps a way to get one.
+  const lastMessage = messages[messages.length - 1];
+  const unanswered = !busy && !error && lastMessage?.role === 'user';
+  const [offerAnswer, setOfferAnswer] = useState(false);
+  useEffect(() => {
+    if (!unanswered) return setOfferAnswer(false);
+    const t = window.setTimeout(() => setOfferAnswer(true), 800); // past the moment between sending and starting
+    return () => window.clearTimeout(t);
+  }, [unanswered]);
+  const [answered, setAnswered] = useState(false);
+  useEffect(() => {
+    if (busy) setAnswered(true);
+  }, [busy]);
   const send = useCallback(
     (text: string) => {
       const t = text.trim();
@@ -519,13 +545,32 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
       const m = messages[index];
       if (!m || busy) return;
       const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
+      const file = m.parts.find((p): p is Extract<typeof p, { type: 'file' }> => p.type === 'file');
       stop();
+      clearError();
       setMessages(messages.slice(0, index));
       setInput(text);
+      setPhoto(file?.url ?? null);
       requestAnimationFrame(() => inputRef.current?.focus());
     },
-    [messages, busy, stop, setMessages],
+    [messages, busy, stop, setMessages, clearError],
   );
+
+  /** Starts afresh. The conversation so far goes to History; a question it could not take moves to the new one. */
+  const startNew = (draft = '') => {
+    stop();
+    archive();
+    setMessages([]);
+    clearError();
+    setAnswered(false);
+    applied.current.clear();
+    try {
+      localStorage.removeItem(STORE_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (draft) setInput(draft);
+  };
 
   const dictation = useDictation({
     onText: (t) => setInput(t),
@@ -579,13 +624,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
         {messages.length > 0 && (
           <button
             className="btn btn--ghost btn--sm"
-            onClick={() => {
-              stop();
-              archive();
-              setMessages([]);
-              applied.current.clear();
-              localStorage.removeItem(STORE_KEY);
-            }}
+            onClick={() => startNew()}
           >
             <IconReset width={16} height={16} /> New conversation
           </button>
@@ -629,6 +668,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
                   writeHistory(rest);
                   // Open means current, not saved: drop the server copy too, or the next pull brings it back.
                   if (syncKey()) removeRemote(c.id).catch(() => {});
+                  clearError();
                   setMessages(c.messages);
                   setShowHistory(false);
                 }}
@@ -681,7 +721,11 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
         </ul>
       )}
 
-      <div className="coach__log" ref={listRef} role="log" aria-label="Conversation with the coach" aria-busy={busy} tabIndex={0}>
+      <div className="coach__log" ref={listRef} role="log" aria-label="Conversation with the coach" aria-busy={busy} tabIndex={0}
+        onWheel={(e) => e.deltaY < 0 && letGo()}
+        onTouchMove={letGo}
+        onKeyDown={(e) => ['ArrowUp', 'PageUp', 'Home'].includes(e.key) && letGo()}
+      >
         {messages.length === 0 ? (
           <div className="coach__empty">
             <p className="coach__intro">
@@ -736,24 +780,32 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
           ))}
           </AnswerContext.Provider>
         )}
-        {status === 'submitted' && <p className="coach__thinking">Thinking…</p>}
+        {busy && stillThinking(lastMessage) && (
+          <p className="coach__thinking">
+            Thinking… <Elapsed />
+          </p>
+        )}
+        {offerAnswer && (
+          <div className="msg__cut msg__cut--calm">
+            <span>This question has no answer yet.</span>
+            <button className="btn btn--secondary btn--sm" onClick={() => regenerate()}>
+              Get an answer
+            </button>
+          </div>
+        )}
         {error && (
           <div className="coach__error" role="alert">
-            <p>{friendlyError(error, errorCode)}</p>
-            {retryable ? (
+            <p>{friendlyError(error, errorCode, online)}</p>
+            {nextStep === 'retry' ? (
               <button className="btn btn--secondary btn--sm" disabled={waitSecs > 0} onClick={() => regenerate()}>
                 {waitSecs > 0 ? `Try again in ${waitSecs} s` : 'Try again'}
               </button>
+            ) : nextStep === 'edit' && lastUser >= 0 ? (
+              <button className="btn btn--secondary btn--sm" onClick={() => editLast(lastUser)}>
+                Edit your message
+              </button>
             ) : (
-              <button
-                className="btn btn--secondary btn--sm"
-                onClick={() => {
-                  setMessages([]);
-                  applied.current.clear();
-                  clearError();
-                  localStorage.removeItem(STORE_KEY);
-                }}
-              >
+              <button className="btn btn--secondary btn--sm" onClick={() => startNew(lastMessage?.role === 'user' ? lastMessage.parts.map((p) => (p.type === 'text' ? p.text : '')).join('') : '')}>
                 Start a new conversation
               </button>
             )}
@@ -762,7 +814,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
       </div>
 
       <p className="sr-only" role="status">
-        {status === 'submitted' ? 'The coach is thinking' : status === 'streaming' ? 'The coach is answering' : error ? 'The coach could not answer' : ''}
+        {status === 'submitted' ? 'The coach is thinking' : status === 'streaming' ? 'The coach is answering' : error ? 'The coach could not answer' : answered && lastMessage?.role === 'assistant' ? ((lastMessage.metadata as { stopped?: boolean } | undefined)?.stopped ? 'Answer stopped' : 'Answer ready') : ''}
       </p>
       {!online && (
         <p className="notice coach__offline" role="status">
@@ -955,18 +1007,6 @@ function VoiceBar({ voice }: { voice: ReturnType<typeof useVoiceMode> }) {
   );
 }
 
-function friendlyError(err: Error, status: number): string {
-  const msg = err.message || '';
-  if (status === 429) return 'You are sending messages quickly. Wait a minute, then try again.';
-  try {
-    const j = JSON.parse(msg);
-    if (j.error) return j.error;
-  } catch {
-    /* plain text */
-  }
-  return msg.length < 200 && msg ? msg : 'The coach could not answer just now. Try again.';
-}
-
 function Message({
   message,
   last,
@@ -1007,6 +1047,7 @@ function Message({
   // An answer the connection cut short says so as an error, with a way to carry on, not as prose.
   const cut = text.includes(CUT_NOTE);
   const uncut = (t: string) => (cut ? t.replace(`_${CUT_NOTE}_`, '').trimEnd() : t);
+  const stopped = !(last && busy) && !!(message.metadata as { stopped?: boolean } | undefined)?.stopped;
   const followups = last && !busy ? followupsOf(message) : [];
   // Chips a model wrote as JSON text instead of calling offer_followups.
   if (last && !busy && !followups.length) followups.push(...writtenChips(text).chips);
@@ -1023,6 +1064,8 @@ function Message({
             </div>
           ) : null;
         }
+        // A step cut off by Stop or a dropped connection never finishes: it is not shown as still running.
+        if (isToolPart(p) && !(last && busy) && !p.state.startsWith('output-') && p.type !== 'tool-ask_user') return null;
         if (isToolPart(p)) return <ToolView key={p.toolCallId} part={p} onSend={onSend} last={last} />;
         return null;
       })}
@@ -1047,8 +1090,18 @@ function Message({
           )}
         </div>
       )}
+      {stopped && !cut && (
+        <div className="msg__cut msg__cut--calm">
+          <span>You stopped this answer.</span>
+          {last && (
+            <button className="btn btn--secondary btn--sm" onClick={() => (text ? onSend('Carry on from where you stopped.') : onRegenerate())}>
+              {text ? 'Carry on' : 'Try again'}
+            </button>
+          )}
+        </div>
+      )}
       {/* A reply the error below cut short is not an answer to copy or rate; the error's Try again is the one next step. */}
-      {text && !(last && (busy || failed)) && <MessageActions id={message.id} text={uncut(text)} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} cut={cut} />}
+      {text && !(last && (busy || failed)) && <MessageActions id={message.id} text={uncut(text)} canRegenerate={last} onRegenerate={onRegenerate} onSend={onSend} cut={cut || stopped} />}
     </div>
   );
 }

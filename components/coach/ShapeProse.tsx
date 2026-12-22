@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { findShapes, type ShapeFinding } from '@/lib/coach/shapes';
 import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
@@ -13,6 +14,7 @@ import { useShell } from '../shell';
 import { useWorkbench } from '../state';
 
 const MARK = '⟦shape:';
+const PLUGINS = [[remarkGfm, { singleTilde: false }]] as [typeof remarkGfm, { singleTilde: boolean }][];
 
 /**
  * Coach text with every chord shape turned into a chip: tap to see and hear
@@ -37,9 +39,16 @@ export function ShapeProse({ text, onSend, interactive }: { text: string; onSend
 
   return (
     <ReactMarkdown
+      remarkPlugins={PLUGINS}
       disallowedElements={['img']}
       unwrapDisallowed
       components={{
+        // Wider than a phone scrolls inside its own box, reachable by keyboard, and never widens the chat.
+        table: ({ children }) => (
+          <div className="prose__table" role="region" aria-label="Table" tabIndex={0}>
+            <table>{children}</table>
+          </div>
+        ),
         code({ children, ...rest }) {
           const s = String(children);
           if (s.startsWith(MARK)) {
