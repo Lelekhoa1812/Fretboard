@@ -22,6 +22,8 @@ const GIVE_UP_MS = 20000;
  */
 export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: string) => void }) {
   const { state } = useWorkbench();
+  const a4Ref = useRef(state.a4);
+  a4Ref.current = state.a4;
   const [phase, setPhase] = useState<Phase>('idle');
   const [idx, setIdx] = useState(0);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
@@ -83,7 +85,7 @@ export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: 
       for (let i = buf.length - 4096; i < buf.length; i++) rms += buf[i] * buf[i];
       rms = Math.sqrt(rms / 4096);
       setLevel(Math.min(1, rms * 8));
-      const c = chroma(buf, ctx.sampleRate);
+      const c = chroma(buf, ctx.sampleRate, undefined, undefined, a4Ref.current);
       if (!c) {
         smoothed = null;
         held = null;

@@ -14,7 +14,8 @@ const clip = (n: number) => z.string().transform((s) => s.slice(0, n));
  */
 export const workspaceSchema = z.object({
   instrument: z.enum(['guitar', 'bass4', 'bass5', 'ukulele', 'violin', 'viola', 'cello', 'piano']).default('guitar'),
-  tuning: clip(20).default('standard'),
+  tuning: clip(48).default('standard'),
+  tuningName: clip(80).optional().describe('The tuning in words. With a capo, fret numbers and shapes count from the capo, and chord names are what sounds.'),
   accidentals: z.enum(['flats', 'sharps']).default('flats'),
   view: z.enum(['notes', 'chords', 'scales', 'keys']).default('chords'),
   focus: clip(160).optional().describe('What the fretboard shows, e.g. "Cmaj7, voicing x-3-2-0-0-0"'),

@@ -123,7 +123,8 @@ export async function POST(req: Request) {
   if (streamId) {
     untrack = trackRun(streamId, run);
     run.signal.addEventListener('abort', done, { once: true });
-    await startStream(streamId).catch(() => {});
+    // A slow database delays the answer by a second at most; the answer itself does not need it.
+    await Promise.race([startStream(streamId).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
   } else {
     req.signal.addEventListener('abort', done, { once: true });
   }

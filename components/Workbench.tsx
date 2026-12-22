@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { VOICES, VOICE_BY_ID, type VoiceFamily } from '@/lib/audio/voices';
-import { loadVoice, setVoice } from '@/lib/audio/synth';
+import { loadVoice, setVoice, tuneTo } from '@/lib/audio/synth';
+import { useInstall, useOffline } from '@/lib/pwa';
 
 const FAMILIES: [VoiceFamily, string][] = [
   ['plucked', 'Plucked strings'],
@@ -23,7 +24,12 @@ import { keepMain, openedPiece, readMain } from '@/lib/playground/resume';
 import { readOpenLesson } from '@/lib/lessons/current';
 import { Welcome, type Door } from './Welcome';
 import { OPEN_EVENT } from '@/lib/playground/score';
+import { MetronomeButton } from './Metronome';
+import { OwnTuning, TuningSelect } from './TuningFields';
 import { ShellProvider } from './shell';
+import { getTuning, hasStrings } from '@/lib/theory/instruments';
+import { readShare } from '@/lib/share';
+import { useArrowKeys } from './useArrowKeys';
 import { WorkbenchProvider, instrumentPatch, useWorkbench } from './state';
 
 type Tab = 'explore' | 'playground' | 'coach' | 'listen' | 'practice';
@@ -74,13 +80,14 @@ function focusSoon(selector: string, tries = 10) {
 
 function Shell() {
   const wide = useWide();
+  useArrowKeys();
   const [tab, setTab] = useState<Tab>('explore');
   const [side, setSide] = useState<Side>('coach');
   // The wide layout's main column: the fretboard explorer or the Playground.
   const [mainView, setMainView] = useState<'explore' | 'playground'>('explore');
   const [heard, setHeard] = useState<string | undefined>();
   const [prefill, setPrefill] = useState<{ text: string; n: number; send?: boolean } | undefined>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<null | 'open' | 'tuning'>(null);
 
   // Engaged-time accounting: activity marks, a half-minute credit every 30 s.
   useEffect(() => {
@@ -104,6 +111,9 @@ function Shell() {
     window.addEventListener('pointerdown', warm, { once: true });
     return () => window.removeEventListener('pointerdown', warm);
   }, [voice]);
+
+  useEffect(() => tuneTo(ws.a4), [ws.a4]);
+  useOffline(voice);
 
   const [seenPlayground, setSeenPlayground] = useState(false);
   // Opening a score from a card switches to the Playground (it reads the score when it mounts).
@@ -129,7 +139,8 @@ function Shell() {
   const [carryOn, setCarryOn] = useState<{ kind: 'piece' | 'lesson'; title: string } | null>(null);
   const restored = useRef(false);
   useEffect(() => {
-    const m = readMain();
+    // A shared link opens on the neck, wherever the last visit ended (the state provider has not yet cleared the address).
+    const m = sharedLink() ? null : readMain();
     if (m === 'playground') {
       setMainView('playground');
       setTab('playground');
@@ -150,6 +161,7 @@ function Shell() {
     keepMain(main);
     if (main !== 'explore') setCarryOn(null);
   }, [main]);
+  const closeSettings = useCallback(() => setSettings(null), []);
   const openPanel = useCallback(
     (t: Side) => {
       setSide(t);
@@ -199,7 +211,7 @@ function Shell() {
   const [welcome, setWelcome] = useState(false);
   useEffect(() => {
     try {
-      setWelcome(!localStorage.getItem(WELCOME_KEY));
+      setWelcome(!localStorage.getItem(WELCOME_KEY) && !sharedLink());
     } catch {
       /* storage off: no welcome rather than one on every visit */
     }
@@ -247,7 +259,7 @@ function Shell() {
     <ShellProvider showNeck={showNeck}>
     <div className="app" data-wide={wide || undefined}>
       <a className="skip" href="#main">Skip to the fretboard</a>
-      <Header onSettings={() => setSettingsOpen(true)} calm={welcome} />
+      <Header onSettings={(at) => setSettings(at ?? 'open')} calm={welcome} />
       <div className="app__body">
         <main id="main" className={welcome ? 'app__main app__main--welcome' : 'app__main'} hidden={!wide && tab !== 'explore' && tab !== 'playground'}>
           {welcome && main === 'explore' && <Welcome onDoor={door} onClose={exploreNow} />}
@@ -311,7 +323,7 @@ function Shell() {
           {SIDE_TABS.map(({ id }) => (
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={wide ? `tab-${id}` : `nav-${id}`} className="app__panel" hidden={active !== id}>
               {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} calm={welcome} />}
-              {id === 'listen' && <ListenPanel onHeard={onHeard} />}
+              {id === 'listen' && <ListenPanel onHeard={onHeard} visible={active === 'listen'} />}
               {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} onOpenLesson={openLesson} />}
             </div>
           ))}
@@ -325,7 +337,7 @@ function Shell() {
         </div>
       )}
       {!wide && <BottomNav tab={tab} setTab={navTo} />}
-      {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
+      {settings && <SettingsSheet at={settings} onClose={closeSettings} />}
     </div>
     </ShellProvider>
   );
@@ -345,7 +357,7 @@ function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   );
 }
 
-function Header({ onSettings, calm }: { onSettings: () => void; calm?: boolean }) {
+function Header({ onSettings, calm }: { onSettings: (at?: 'tuning') => void; calm?: boolean }) {
   const { state, dispatch } = useWorkbench();
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
   // The system preference is only known in the browser, so it is read after mount: the first
@@ -371,12 +383,13 @@ function Header({ onSettings, calm }: { onSettings: () => void; calm?: boolean }
       </a>
       <div className="topbar__controls">
         {/* The welcome asks for the instrument; the top bar's menu joins once it is answered. */}
-        {!calm && <InstrumentFields compact />}
-        <button className="icon-btn topbar__settings" aria-label="Settings" onClick={onSettings}>
+        {!calm && <InstrumentFields compact onMakeTuning={() => onSettings('tuning')} />}
+        <MetronomeButton />
+        <button className="icon-btn topbar__settings" aria-label="Settings" onClick={() => onSettings()}>
           <IconSettings />
         </button>
         <button
-          className="icon-btn"
+          className="icon-btn topbar__theme"
           aria-label={dark ? 'Use light theme' : 'Use dark theme'}
           onClick={() => dispatch({ type: 'set', patch: { theme: dark ? 'light' : 'dark' } })}
         >
@@ -384,13 +397,13 @@ function Header({ onSettings, calm }: { onSettings: () => void; calm?: boolean }
         </button>
       </div>
       <span className="sr-only" aria-live="polite">
-        {inst.name}, {inst.tunings.find((t) => t.id === state.tuning)?.name}
+        {inst.name}, {getTuning(state.instrument, state.tuning).name}
       </span>
     </header>
   );
 }
 
-function InstrumentFields({ compact = false }: { compact?: boolean }) {
+function InstrumentFields({ compact = false, ownTuning, onMakeTuning }: { compact?: boolean; ownTuning?: boolean; onMakeTuning?: () => void }) {
   const { state, dispatch } = useWorkbench();
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
   return (
@@ -411,16 +424,7 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
         </select>
       </label>}
       {/* On a phone the top bar has room for the instrument only, so the tuning lives in Settings there. */}
-      <label className={compact ? 'field' : 'field field--phone-only'}>
-        <span className="field__label">Tuning</span>
-        <select className="select" value={state.tuning} onChange={(e) => dispatch({ type: 'set', patch: { tuning: e.target.value, voicingId: null } })}>
-          {inst.tunings.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <TuningSelect className={compact ? 'field' : 'field field--phone-only'} onMakeOwn={compact ? onMakeTuning : undefined} />
       {!compact && (
         <>
           <label className="field">
@@ -468,6 +472,17 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
               ))}
             </select>
           </label>}
+          {hasStrings(state.instrument) && <OwnTuning key={state.instrument} open={ownTuning} />}
+          <fieldset className="field">
+            <legend className="field__label">Theme</legend>
+            <div className="seg" role="radiogroup" aria-label="Theme">
+              {(['system', 'light', 'dark'] as const).map((t) => (
+                <button key={t} role="radio" aria-checked={state.theme === t} className="seg__item" onClick={() => dispatch({ type: 'set', patch: { theme: t } })}>
+                  {t === 'system' ? 'Match device' : t === 'light' ? 'Light' : 'Dark'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <label className="field field--check">
             <input type="checkbox" checked={state.leftHanded} onChange={(e) => dispatch({ type: 'set', patch: { leftHanded: e.target.checked } })} />
             <span>
@@ -481,8 +496,37 @@ function InstrumentFields({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function SettingsSheet({ onClose }: { onClose: () => void }) {
+/** A link that opens something on the neck, read before the state provider clears it from the address. */
+let shared: boolean | undefined;
+const sharedLink = () => (shared ??= readShare(window.location.search) !== null);
+
+function InstallNote() {
+  const { way, install } = useInstall();
+  if (way === 'none') return null;
+  return (
+    <div className="field install">
+      <span className="field__label">On this device</span>
+      {way === 'button' && (
+        <button className="btn btn--secondary btn--sm" onClick={() => void install()}>
+          Install Fretboard
+        </button>
+      )}
+      <span className="field__hint">
+        {way === 'button'
+          ? 'Opens from its own icon. The neck, tuner, metronome and practice work without a connection.'
+          : way === 'ios'
+            ? 'To install, open the Share menu and choose Add to Home Screen. The neck, tuner, metronome and practice then work without a connection.'
+            : 'Installed. The neck, tuner, metronome and practice work without a connection.'}
+      </span>
+    </div>
+  );
+}
+
+function SettingsSheet({ at, onClose }: { at: 'open' | 'tuning'; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (at === 'tuning') focusSoon('#own-tuning select');
+  }, [at]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -507,7 +551,8 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
             <IconClose />
           </button>
         </div>
-        <InstrumentFields />
+        <InstrumentFields ownTuning={at === 'tuning'} />
+        <InstallNote />
       </div>
     </dialog>
   );

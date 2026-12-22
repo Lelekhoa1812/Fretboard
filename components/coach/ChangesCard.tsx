@@ -24,6 +24,8 @@ const SECONDS = 60;
  */
 export function ChangesCard({ chords, onAsk, interactive = true }: { chords: [string, string]; onAsk: (t: string) => void; interactive?: boolean }) {
   const { state, dispatch } = useWorkbench();
+  const a4Ref = useRef(state.a4);
+  a4Ref.current = state.a4;
   const { revealNeck } = useShell();
   const progress = useProgress();
   const parsed = chords.map((c) => parseChordSymbol(c));
@@ -131,7 +133,7 @@ export function ChangesCard({ chords, onAsk, interactive = true }: { chords: [st
     const loop = (t: number) => {
       if (counter.hasStarted && tick(t)) return;
       analyser.getFloatTimeDomainData(buf);
-      const c = chroma(buf, ctx.sampleRate);
+      const c = chroma(buf, ctx.sampleRate, undefined, undefined, a4Ref.current);
       sm = c ? smoothChroma(sm, c, 0.45) : null;
       if (c) markActive();
       const wasStarted = counter.hasStarted;

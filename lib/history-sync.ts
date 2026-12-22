@@ -34,6 +34,7 @@ const call = async (method: string, query = '', body?: unknown) => {
     method,
     headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000),
   });
   if (!r.ok) throw new Error(String(r.status));
   return r.json();

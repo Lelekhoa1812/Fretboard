@@ -2,7 +2,9 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { AccidentalPreference } from '@/lib/theory/notes';
-import { INSTRUMENT_BY_ID, type Instrument } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, isTuning, type Instrument } from '@/lib/theory/instruments';
+
+import { readShare } from '@/lib/share';
 
 export type View = 'notes' | 'chords' | 'scales' | 'keys';
 export type Labels = 'notes' | 'intervals';
@@ -45,7 +47,15 @@ export interface WorkbenchState {
   leftHanded: boolean;
   /** The sound played: a voice id from lib/audio/voices, or 'auto' for the instrument's own. */
   sound: string;
+  /** The pitch of A4 in hertz: the tuner measures against it and every sound follows it. */
+  a4: number;
+  /** The player's own tunings, by instrument, as tuning ids ("custom:38-45-50-55-59-64"). */
+  customTunings: Record<string, string[]>;
+  /** The find-the-note game is open in place of the explorer. */
+  training: boolean;
 }
+
+export const A4_RANGE = [415, 466] as const;
 
 export const initialState: WorkbenchState = {
   instrument: 'guitar',
@@ -70,6 +80,9 @@ export const initialState: WorkbenchState = {
   theme: 'system',
   leftHanded: false,
   sound: 'auto',
+  a4: 440,
+  customTunings: {},
+  training: false,
 };
 
 /**
@@ -104,10 +117,15 @@ function reducer(state: WorkbenchState, action: Action): WorkbenchState {
         const { instrument: _i, tuning: _t, ...rest } = action.patch;
         return { ...state, ...rest };
       }
-      return { ...state, ...action.patch };
+      const next = { ...state, ...action.patch };
+      // A tuning the instrument cannot have (an old setting, a model's guess) falls back to its first one.
+      if (!isTuning(next.instrument, next.tuning)) next.tuning = INSTRUMENT_BY_ID.get(next.instrument)!.tunings[0].id;
+      // Anything that puts something on the neck closes the game that was covering it.
+      if (action.patch.training === undefined && (action.patch.view || action.patch.coachNotes)) next.training = false;
+      return next;
     }
     case 'view':
-      return { ...state, view: action.view, voicingId: null, caption: null, coachNotes: null };
+      return { ...state, view: action.view, training: false, voicingId: null, caption: null, coachNotes: null };
     case 'root':
       return { ...state, rootPc: action.pc, voicingId: null, caption: null, coachNotes: null };
     case 'toggleNote': {
@@ -146,6 +164,8 @@ const PERSIST_KEYS: (keyof WorkbenchState)[] = [
   'leftHanded',
   'progression',
   'sound',
+  'a4',
+  'customTunings',
 ];
 const STORAGE_KEY = 'fretboard.workbench.v2';
 
@@ -164,7 +184,15 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
           delete saved.instrument;
           delete saved.tuning;
         }
+        if (typeof saved.a4 !== 'number' || saved.a4 < A4_RANGE[0] || saved.a4 > A4_RANGE[1]) delete saved.a4;
+        if (!saved.customTunings || typeof saved.customTunings !== 'object') delete saved.customTunings;
         dispatch({ type: 'set', patch: saved });
+      }
+      // A shared link shows what it names, over whatever was here before.
+      const shared = readShare(window.location.search);
+      if (shared) {
+        dispatch({ type: 'set', patch: shared });
+        history.replaceState(null, '', window.location.pathname);
       }
     } catch {
       /* first visit or storage unavailable */

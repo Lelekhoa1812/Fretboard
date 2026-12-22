@@ -14,6 +14,12 @@ let master: GainNode | null = null;
 const cache = new Map<number, AudioBuffer>();
 const active = new Set<AudioBufferSourceNode>();
 
+/** The reference pitch everything sounds at: A4 in hertz. Recordings and synth strings are made at 440. */
+let bend = 1;
+export function tuneTo(a4: number) {
+  bend = a4 > 0 ? a4 / 440 : 1;
+}
+
 function audio(): AudioContext {
   if (!ctx) {
     ctx = new AudioContext();
@@ -143,7 +149,7 @@ function voiceNote(v: Voice, midi: number, at: number, level: number, duration?:
   const g = c.createGain();
   if (sample && near) {
     src.buffer = sample.buffer;
-    src.playbackRate.value = Math.pow(2, (midi - near.note) / 12);
+    src.playbackRate.value = Math.pow(2, (midi - near.note) / 12) * bend;
     level *= sample.norm * v.gain;
     if (v.sustain) {
       src.loop = true;
@@ -152,6 +158,7 @@ function voiceNote(v: Voice, midi: number, at: number, level: number, duration?:
     }
   } else {
     src.buffer = bufferFor(midi);
+    src.playbackRate.value = bend;
   }
   const attack = v.sustain ? 0.04 : 0.003;
   g.gain.setValueAtTime(0.0001, at);
@@ -250,14 +257,14 @@ export function strum(midis: number[], opts: { gapMs?: number; when?: number; ga
 
 const clicks = new Set<OscillatorNode>();
 
-/** A short metronome tick; the first beat of a bar is higher. */
-export function click(when: number, accent = false) {
+/** A short metronome tick; the first beat of a bar is higher, and `level` below 1 makes a quieter one. */
+export function click(when: number, accent = false, level = 1) {
   const c = audio();
   const osc = c.createOscillator();
   const g = c.createGain();
   osc.frequency.value = accent ? 1760 : 1175;
   g.gain.setValueAtTime(0.0001, when);
-  g.gain.exponentialRampToValueAtTime(accent ? 0.35 : 0.2, when + 0.002);
+  g.gain.exponentialRampToValueAtTime((accent ? 0.35 : 0.2) * level, when + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
   osc.connect(g).connect(master!);
   osc.start(when);

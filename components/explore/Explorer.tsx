@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CHORD_QUALITIES, parseChordSymbol } from '@/lib/theory/chords';
-import { INSTRUMENT_BY_ID, getTuning, hasStrings } from '@/lib/theory/instruments';
+import { CHORD_QUALITIES, chordOnPc, parseChordSymbol } from '@/lib/theory/chords';
+import { INSTRUMENT_BY_ID, MAX_CAPO, getTuning, hasStrings, splitTuning, takesCapo, withCapo } from '@/lib/theory/instruments';
 import { noteFromPc, noteLabel, pc as pcOf } from '@/lib/theory/notes';
 import { SCALE_TYPES } from '@/lib/theory/scales';
 import type { Voicing } from '@/lib/theory/voicings';
@@ -13,8 +13,11 @@ import { pianoChord } from '@/lib/theory/piano';
 import { logEvent } from '@/lib/progress/store';
 import { Fretboard } from '../Fretboard';
 import { Keyboard } from '../Keyboard';
-import { IconPlay, IconPlus, IconReset } from '../icons';
+import { shareQuery } from '@/lib/share';
+import { IconLink, IconPlay, IconPlus, IconReset } from '../icons';
 import { useWorkbench, type View } from '../state';
+import { CircleOfFifths } from './CircleOfFifths';
+import { NoteTrainer } from './NoteTrainer';
 import { ProgressionBar } from './ProgressionBar';
 import { useShell } from '../shell';
 import { Acc, typeset } from '../Typeset';
@@ -49,6 +52,13 @@ export function Explorer() {
     const t = setTimeout(() => logEvent({ type: 'explore', view: state.view, focus: display.focusText, rootPc: state.view === 'notes' ? undefined : state.rootPc }), 1500);
     return () => clearTimeout(t);
   }, [display.focusText, state.view, state.rootPc]);
+
+  if (state.training)
+    return (
+      <div className="explorer">
+        <NoteTrainer orientation={orientation} wrap={NeckWrap} />
+      </div>
+    );
 
   return (
     <section className="explorer" aria-labelledby="focus-title">
@@ -93,7 +103,12 @@ export function Explorer() {
 
       {state.view === 'chords' && display.keys && display.chord && <Inversions display={display} />}
       {state.view === 'chords' && display.voicings && !fingeringsFirst && <Voicings display={display} />}
-      {state.view === 'keys' && <KeyTable />}
+      {state.view === 'keys' && (
+        <div className="keysplit">
+          <CircleOfFifths />
+          <KeyTable />
+        </div>
+      )}
       {state.view === 'notes' && <NotesTools display={display} />}
       <ProgressionBar />
     </section>
@@ -138,9 +153,11 @@ function TitleBlock({ display }: { display: Display }) {
           ))}
         </ol>
       )}
+      <div className="title__play">
+      <CopyLink />
       {playable && state.view === 'chords' && (
         <button
-          className="btn btn--secondary title__play"
+          className="btn btn--secondary"
           onClick={() => {
             strum(playable.notes.map((n) => n.midi));
             logEvent({ type: 'play', focus: display.focusText, rootPc: state.rootPc });
@@ -149,7 +166,50 @@ function TitleBlock({ display }: { display: Display }) {
           <IconPlay width={16} height={16} /> Hear it
         </button>
       )}
+      </div>
     </header>
+  );
+}
+
+/** Copies a link that opens exactly this on someone else's screen. */
+function CopyLink() {
+  const { state } = useWorkbench();
+  const { toast } = useShell();
+  return (
+    <button
+      className="btn btn--ghost"
+      onClick={async () => {
+        const url = `${window.location.origin}/?${shareQuery(state)}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          toast('Link copied');
+        } catch {
+          window.prompt('Copy this link:', url); // clipboard blocked: hand it over to copy by hand
+        }
+      }}
+    >
+      <IconLink width={16} height={16} /> Copy link
+    </button>
+  );
+}
+
+function CapoField() {
+  const { state, dispatch } = useWorkbench();
+  if (!takesCapo(state.instrument)) return null;
+  return (
+    <label className="field">
+      <span className="field__label">Capo</span>
+      <select
+        className="select"
+        value={splitTuning(state.tuning).capo}
+        onChange={(e) => dispatch({ type: 'set', patch: { tuning: withCapo(state.tuning, Number(e.target.value)), voicingId: null, range: null, tapped: [] } })}
+      >
+        <option value={0}>None</option>
+        {Array.from({ length: MAX_CAPO }, (_, i) => i + 1).map((n) => (
+          <option key={n} value={n}>Fret {n}</option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -165,7 +225,7 @@ function Pickers({ display }: { display: Display }) {
     return noteLabel(noteFromPc(p, state.accidentals));
   };
   const inst = INSTRUMENT_BY_ID.get(state.instrument)!;
-  const frets = Math.min(state.frets, inst.maxFrets);
+  const frets = Math.min(state.frets, inst.maxFrets - splitTuning(state.tuning).capo);
   const positions = [[0, 4], [2, 6], [4, 8], [5, 9], [7, 11], [9, 13], [12, 16]].filter(([, b]) => b <= frets) as [number, number][];
 
   if (state.view === 'notes') {
@@ -179,6 +239,12 @@ function Pickers({ display }: { display: Display }) {
             </button>
           ))}
         </fieldset>
+        <div className="pickers__row">
+          <CapoField />
+          <button className="btn btn--secondary pickers__game" onClick={() => dispatch({ type: 'set', patch: { training: true } })}>
+            Practise finding notes
+          </button>
+        </div>
       </div>
     );
   }
@@ -270,6 +336,7 @@ function Pickers({ display }: { display: Display }) {
             </select>
           </label>
         )}
+        <CapoField />
       </div>
     </div>
   );
@@ -280,6 +347,7 @@ function Voicings({ display, row = false }: { display: Display; row?: boolean })
   const voicings = display.voicings ?? [];
   // The Hand position menu already calls a bowed instrument's places "positions"; the cards say the same.
   const bowed = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'bowed';
+  const capo = takesCapo(state.instrument) ? splitTuning(state.tuning).capo : 0;
   const place = bowed ? 'position' : 'fret';
   if (!voicings.length)
     return (
@@ -292,6 +360,11 @@ function Voicings({ display, row = false }: { display: Display; row?: boolean })
       <h2 id="voicings-h" className="section-h">
         Fingerings{row && voicings.length > 2 && <span className="voicings__more"> · {voicings.length}, swipe for more</span>}
       </h2>
+      {capo > 0 && display.chord && (
+        <p className="voicings__note">
+          Counted from the capo: {typeset(display.chord.label)} is played with {typeset(chordOnPc((state.rootPc - capo + 12) % 12, display.chord.quality, state.accidentals).label)} shapes.
+        </p>
+      )}
       {bowed && (
         <p className="voicings__note">Bow two neighbouring strings at a time, or one string after another.</p>
       )}
@@ -375,7 +448,7 @@ function KeyTable() {
   const chords = keyChords(state);
   if (!chords.length) return null;
   return (
-    <section className="keys" aria-labelledby="keys-h">
+    <section aria-labelledby="keys-h">
       <h2 id="keys-h" className="section-h">Chords in this key</h2>
       <table className="ktable">
         <thead>

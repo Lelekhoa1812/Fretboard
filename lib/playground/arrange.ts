@@ -1,4 +1,4 @@
-import { INSTRUMENT_BY_ID, getTuning } from '../theory/instruments';
+import { INSTRUMENT_BY_ID, getTuning, isTuning } from '../theory/instruments';
 import { partRange } from '../music/parts';
 import { chordPlaces, type PNote, type Score } from './score';
 
@@ -31,7 +31,7 @@ export function arrangeFor(score: Score, instrument: string): { score: Score; le
   if (own.length) {
     const ids = new Set(own.map((t) => t.id));
     // A part written for this very instrument keeps its tuning (drop D stays drop D).
-    const ownTuning = own[0].instrument === instrument && inst.tunings.some((x) => x.id === own[0].tuning) ? own[0].tuning : inst.tunings[0].id;
+    const ownTuning = own[0].instrument === instrument && isTuning(instrument, own[0].tuning) ? own[0].tuning : inst.tunings[0].id;
     const strings = getTuning(instrument, ownTuning).strings;
     // A duet's parts are two players: each is placed on its own instrument. Voices of one player share it.
     const separate = !!score.ensemble && own.length > 1;

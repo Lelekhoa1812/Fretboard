@@ -7,6 +7,7 @@ import { DefaultChatTransport, type UIMessage } from 'ai';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { identifyChord, parseChordSymbol } from '@/lib/theory/chords';
 import { getTuning } from '@/lib/theory/instruments';
+import { useOnline } from '@/lib/pwa';
 import { mod12, noteFromPc, noteLabel, parseNote, pc } from '@/lib/theory/notes';
 import { SCALE_BY_ID } from '@/lib/theory/scales';
 import { findVoicings } from '@/lib/theory/voicings';
@@ -323,6 +324,7 @@ let prefillHandled = 0;
 
 export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; prefill?: { text: string; n: number; send?: boolean }; calm?: boolean }) {
   const { state, dispatch } = useWorkbench();
+  const online = useOnline();
   const stateRef = useRef(state);
   stateRef.current = state;
   const voiceOn = useRef(false);
@@ -368,6 +370,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
               workspace: {
                 instrument: s.instrument,
                 tuning: s.tuning,
+                tuningName: getTuning(s.instrument, s.tuning).name,
                 accidentals: s.accidentals,
                 view: s.view,
                 focus: d.focusText,
@@ -698,7 +701,7 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
                   ))}
                 </ul>
                 {/* The starters are the first step; the coach's pieces wait behind one line rather than filling its first screen. */}
-                <details className="coach__pieces">
+                <details className="coach__pieces disclosure">
                   <summary className="pieces__title" id="pieces-title">
                     Pieces the coach can teach · {PIECES.length}
                   </summary>
@@ -761,10 +764,15 @@ export function CoachPanel({ heard, prefill, calm = false }: { heard?: string; p
       <p className="sr-only" role="status">
         {status === 'submitted' ? 'The coach is thinking' : status === 'streaming' ? 'The coach is answering' : error ? 'The coach could not answer' : ''}
       </p>
+      {!online && (
+        <p className="notice coach__offline" role="status">
+          You are offline. The coach needs a connection; the neck, tuner, metronome and practice still work.
+        </p>
+      )}
       {photo && (
         <div className="attach">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photo} alt="Photo to send" className="attach__img" />
+          <img src={photo} alt="Photo to send" className="attach__img" width={56} height={56} />
           <p className="attach__note">This photo is sent to the AI provider with your message. It is not stored.</p>
           <button className="link" onClick={() => setPhoto(null)}>
             Remove
@@ -984,7 +992,7 @@ function Message({
       <div className="msg msg--user">
         {photos.map((f, i) => (
           // eslint-disable-next-line @next/next/no-img-element
-          <img key={i} src={f.url} alt="Photo you sent" className="msg__photo" />
+          <img key={i} src={f.url} alt="Photo you sent" className="msg__photo" width={240} height={180} />
         ))}
         <p>{text}</p>
         {onEdit && (

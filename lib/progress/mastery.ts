@@ -96,15 +96,29 @@ export function resetMastery() {
 export const accuracy = (s: SkillRecord) => (s.seen ? s.right / s.seen : 0);
 export const isDue = (s: SkillRecord, now = Date.now()) => s.dueAt <= now;
 
+/** Each place on a neck is a skill of its own in the find-the-note game; there are dozens, so they are counted together rather than listed. */
+const isPlace = (skill: string) => skill.startsWith('find:');
+
+/** How the find-the-note game stands on one instrument. */
+export function placesKnown(m: MasteryData, instrument: string, now = Date.now()): { seen: number; right: number; due: number } {
+  const all = Object.entries(m.skills).filter(([k]) => k.startsWith(`find:${instrument}:`));
+  return all.reduce((t, [, s]) => ({ seen: t.seen + s.seen, right: t.right + s.right, due: t.due + (isDue(s, now) ? 1 : 0) }), { seen: 0, right: 0, due: 0 });
+}
+
 /** Skills ordered for review: due first, then lowest accuracy, then least recently seen. */
 export function reviewOrder(m: MasteryData, now = Date.now()): Array<[string, SkillRecord]> {
-  return Object.entries(m.skills).sort(([, a], [, b]) => Number(isDue(b, now)) - Number(isDue(a, now)) || accuracy(a) - accuracy(b) || a.lastAt - b.lastAt);
+  return Object.entries(m.skills).filter(([k]) => !isPlace(k)).sort(([, a], [, b]) => Number(isDue(b, now)) - Number(isDue(a, now)) || accuracy(a) - accuracy(b) || a.lastAt - b.lastAt);
 }
 
 /** A few short lines the coach can use to aim practice. Only skills that need attention. */
 export function masterySummary(m: MasteryData, now = Date.now()): string[] {
+  const places = [...new Set(Object.keys(m.skills).filter(isPlace).map((k) => k.split(':')[1]))].map((i) => {
+    const p = placesKnown(m, i, now);
+    return `Finding notes on the ${i} (game): ${Math.round((p.right / p.seen) * 100)}% of ${p.seen}`;
+  });
   return reviewOrder(m, now)
     .filter(([, s]) => isDue(s, now) || accuracy(s) < 0.75)
     .slice(0, 5)
-    .map(([, s]) => `${s.label}: ${Math.round(accuracy(s) * 100)}% of ${s.seen}${isDue(s, now) ? ', due for review' : ''}`);
+    .map(([, s]) => `${s.label}: ${Math.round(accuracy(s) * 100)}% of ${s.seen}${isDue(s, now) ? ', due for review' : ''}`)
+    .concat(places.slice(0, 2));
 }

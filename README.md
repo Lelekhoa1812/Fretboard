@@ -29,6 +29,13 @@ Live: https://fretboard-mu-two.vercel.app
 - **Ear training.** Quizzes that play two notes or a chord and ask you to name the interval or the chord type, from major against minor up to half-diminished and augmented. The engine picks and grades them; you can replay a sound or hear a chord note by note, and results feed the same spaced review as other quizzes.
 - **Handouts.** Lesson and plan cards (and the plan in Practice) print as a plain handout, or save as PDF, with fingerings, scale notes and strumming counts written out by the theory engine.
 - **Practice.** Engaged minutes, streak, a two-week calendar, milestones and the current plan as a checklist. Quiz results build a per-skill record with spaced review (1, 3, 7, 14 and 30 days; a miss comes back in ten minutes) that you can see and clear; the coach uses it to choose what to quiz. Stored in the browser only.
+- **Metronome.** One tap away on every screen, and it keeps going when its panel is closed: 2/4 to 7/8, one to four clicks a beat, tap tempo, and a speed trainer that raises the tempo every few bars up to a target. Playing along counts as practice time.
+- **Find the note.** A one-minute game on the player's own neck or keys, in the tuning and capo they have on. Each place is a spaced-review item, so missed notes come back sooner.
+- **Circle of fifths.** In the Keys view: tap a key, or move with the arrow keys, to see its chords, signature, relative key and neighbours.
+- **Capo, own tunings and A4.** A capo at frets 1 to 9 (fretted instruments): frets count from it and chord names are what sounds. Any tuning within seven semitones of standard can be made in Settings. The tuner's A4 goes from 415 to 466 Hz and every sound follows it.
+- **Share links.** Copy link opens the same chord, scale, key or notes on the same instrument, tuning, capo and fingering.
+- **Backup.** Practice holds a button that saves everything on the device to one file, and another that loads it elsewhere. The file leaves out the synced-history key.
+- **Install and offline.** It installs from the browser. The neck, sounds already used, tuner, metronome and practice work without a connection; the coach and song search do not.
 
 ## How the coach works
 
@@ -37,12 +44,13 @@ Live: https://fretboard-mu-two.vercel.app
 - **Tools** (`lib/agent/tools.ts`), each with a zod schema: `lookup_chord`, `lookup_scale`, `key_harmony`, `identify_chord`, `chord_voicings`, `chord_from_frets`, `barre_shape`, `chord_changes`, `practice_session`, `placement_check`, `find_song`, `show_song`, `show_tab`, `web_lookup`, `fretboard_notes`, `interval`, `show_on_fretboard`, `show_chord_options`, `show_progression`, `set_instrument`, `save_practice_plan`, `create_quiz`, `style_guide`, `show_rhythm`, `lesson_path`, `start_lesson` and `offer_followups` (no `execute`: it ends the answer and the browser draws the chips). Display tools return directives that the browser applies once per tool call. `show_on_fretboard` only accepts fingerings the voicing engine produces, and `set_instrument` changes the instrument for the rest of the same answer.
 - **No keyword routing.** The model decides which tools to call from the instructions in `lib/agent/instructions.ts`; nothing parses the user's words.
 - **Model chain** (`lib/agent/models.ts`): a fallback model that tries each model in order and fails over before the first content arrives (15 s per attempt). An empty response counts as a failure. The default order comes from the live eval and measured latency; override it with `COACH_MODELS`.
+- **When FreeRouter is down** (`lib/agent/direct.ts`): the chain carries on to Google, NVIDIA, OpenRouter and Mistral directly, each only when its key is set (`GEMINI_API_KEY`, `NVIDIA_NIM_API_KEY`, `OPEN_ROUTER_API_KEY`, `MISTRAL_API_KEY`, with `_1`, `_2` for more). Web search does the same with `EXA_API_KEY`, `TAVILY_API_KEY` and `FIRECRAWL_API_KEY`, and `lib/agent/fetchpage.ts` reads public pages itself, refusing private addresses. `COACH_DIRECT=off` turns the model fallback off.
 - **Circuit breaker** (`lib/agent/health.ts`): a model that times out, rate-limits or returns a server error cools down for 20 s, doubling up to 5 minutes and honouring `Retry-After`, so other requests try healthy models first. Errors caused by one request (a 400) do not count.
 - **Concurrency gate** (`lib/server/gate.ts`): at most `COACH_MAX_CONCURRENT` runs (default 6) stream at once per instance, with up to `COACH_MAX_QUEUE` (24) waiting for at most `COACH_QUEUE_WAIT_MS` (25 s). Beyond that the route answers 503 with `Retry-After`, and the client counts down before it lets you retry.
 - **Context.** The system instructions never change; what is on screen goes in a `<workspace>` data block before your latest message. Old tool traffic and reasoning are pruned from the history.
 - **History is not trusted.** The browser sends it, so tool parts are validated against the live tool schemas; on a mismatch they are dropped and the text is kept. A photo is accepted only on the latest message (one image, a small JPEG, PNG or WebP data URL).
 - **Metrics.** Each model call reports time to first output, call time and input tokens through `@vercel/functions` metrics, labelled with the model that served it.
-- **Limits.** Six steps (the last one must write the answer), 3,000 output tokens per step, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 96 KB request bodies, 40 messages of history, and a per-instance rate limit (`COACH_RATE_PER_MINUTE`, default 20).
+- **Limits.** Six steps (the last one must write the answer), 3,000 output tokens per step, 110 s total, 60 s per step, 5 s per tool, 4,000-character messages, 96 KB request bodies, 40 messages of history, and a rate limit counted across servers when MongoDB is set, else per instance (`COACH_RATE_PER_MINUTE`, default 20).
 
 ## How voice mode works
 
@@ -68,6 +76,12 @@ Create `.env` (it is gitignored) with:
 ```
 FREE_ROUTER_API_URL=https://…/v1
 FREE_ROUTER_API_KEY=…
+```
+
+To add the fallback providers, copy the keys from a FreeRouter checkout beside this one (it prints counts, never values):
+
+```bash
+node scripts/sync-provider-keys.mjs
 ```
 
 ```bash

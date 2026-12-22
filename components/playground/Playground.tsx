@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { INSTRUMENTS, INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
+import { INSTRUMENTS, INSTRUMENT_BY_ID, openTuning } from '@/lib/theory/instruments';
 import { OPEN_EVENT, clearIncoming, readIncoming, takeIncoming, type Incoming, type Score } from '@/lib/playground/score';
 import { instrumentPatch, useWorkbench } from '../state';
 import { LearnMode, type Open } from './LearnMode';
@@ -129,7 +129,7 @@ export function Playground() {
   }, [instrument, tab]);
 
   const inst = INSTRUMENT_BY_ID.get(instrument as never) ?? INSTRUMENTS[0];
-  const tuning = inst.tunings.some((t) => t.id === state.tuning) ? state.tuning : inst.tunings[0].id;
+  const tuning = openTuning(inst.id, state.tuning).id;
 
   return (
     <section id="playground" className="pg" aria-label="Playground">

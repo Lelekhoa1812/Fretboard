@@ -157,12 +157,13 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
     if (!q.trim() && !instrumentName) return toast('Type a composer or a piece to search for.');
     setBusy('search');
     try {
-      const res = await fetch(`/api/library?${new URLSearchParams({ q: q.trim(), instrument: instrumentName, start: String(start) })}`);
+      const res = await fetch(`/api/library?${new URLSearchParams({ q: q.trim(), instrument: instrumentName, start: String(start) })}`, { signal: AbortSignal.timeout(20_000) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'The library did not answer.');
       setFound((f) => ({ pieces: start && f ? [...f.pieces, ...data.pieces] : data.pieces, more: data.more, start }));
     } catch (e) {
-      toast((e as Error).message || 'The library could not be reached.');
+      const slow = (e as Error).name === 'TimeoutError' || e instanceof TypeError;
+      toast(slow || !(e as Error).message ? 'The library could not be reached. Try again in a moment.' : (e as Error).message);
     } finally {
       setBusy(null);
     }

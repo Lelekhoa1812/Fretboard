@@ -13,6 +13,12 @@ interface Props {
   orientation: 'horizontal' | 'vertical';
   onTap?: (string: number, fret: number) => void;
   interactive?: boolean;
+  /** A game asks for the notes, so the cells do not say them. */
+  hideNames?: boolean;
+  /** Cells shown as chosen; by default the ones tapped in the notes view. */
+  selected?: string[];
+  /** Fewer frets than the setting. */
+  frets?: number;
 }
 
 const OPEN_ZONE = 40;
@@ -57,11 +63,13 @@ function layoutFor(frets: number, target: number | null) {
  * thicken toward the bass, and note-heads in place of dots. Filled heads are
  * chord tones; the root is blue and ringed; open heads are scale tones.
  */
-export function Fretboard({ display, orientation, onTap, interactive }: Props) {
+export function Fretboard({ display, orientation, onTap, interactive, hideNames, selected, frets: only }: Props) {
   const { state } = useWorkbench();
   const tuning = getTuning(state.instrument, state.tuning);
   const instrument = INSTRUMENT_BY_ID.get(state.instrument)!;
-  const frets = Math.min(state.frets, instrument.maxFrets);
+  const capo = tuning.capo ?? 0;
+  const frets = only ?? Math.min(state.frets, instrument.maxFrets - capo);
+  const chosen = selected ?? state.tapped;
   const nStrings = tuning.strings.length;
   const vertical = orientation === 'vertical';
 
@@ -104,7 +112,9 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
   const label = (m: Mark) => (state.labels === 'intervals' && m.interval ? typesetInterval(m.interval) : m.label);
 
   // Roving focus for the interactive grid: one tab stop, arrows move.
-  const [focus, setFocus] = useState<[number, number]>([0, 0]);
+  const [focusAt, setFocus] = useState<[number, number]>([0, 0]);
+  // Fewer strings or frets than before must not leave the neck without a tab stop.
+  const focus: [number, number] = [Math.min(focusAt[0], nStrings - 1), Math.min(focusAt[1], frets)];
   const cellRefs = useRef(new Map<string, SVGRectElement>());
   const move = (e: KeyboardEvent, s: number, f: number) => {
     // Mirrored for a left-handed neck, so the arrows still move the way the picture does.
@@ -132,7 +142,8 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
   };
 
   const barre = display.voicing?.barre;
-  const inlays = instrument.inlays.filter((f) => f <= frets);
+  // The neck is drawn from the capo up, and its marker dots stay where the wood has them.
+  const inlays = instrument.inlays.map((f) => f - capo).filter((f) => f > 0 && f <= frets);
   const fretless = instrument.family === 'bowed';
   const midAcross = (strPos(0) + strPos(nStrings - 1)) / 2;
 
@@ -169,7 +180,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
         <g aria-hidden>
           {inlays.map((f) => {
             const c = fretCenter(f) + G;
-            const dbl = f % 12 === 0;
+            const dbl = (f + capo) % 12 === 0;
             const offs = dbl ? [-stringGap, stringGap] : [0];
             return (
               <g key={f}>
@@ -195,7 +206,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
           const b = strPos(nStrings - 1);
           const p = x + G;
           // A bowed instrument has no frets: these are only guides to where each semitone falls.
-          const cls = i === 0 ? 'neck__nut' : fretless ? 'neck__fret--guide' : 'neck__fret';
+          const cls = i === 0 ? (capo ? 'neck__nut neck__nut--capo' : 'neck__nut') : fretless ? 'neck__fret--guide' : 'neck__fret';
           return vertical ? (
             <line key={i} x1={a} x2={b} y1={p} y2={p} className={cls} />
           ) : (
@@ -284,7 +295,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
                 const c = pt(s, fretCenter(f));
                 const key = `${s}:${f}`;
                 const name = noteLabel(noteFromPc(mod12(tuning.strings[s] + f), state.accidentals));
-                const on = state.tapped.includes(key);
+                const on = chosen.includes(key);
                 return (
                   <rect
                     key={key}
@@ -299,7 +310,7 @@ export function Fretboard({ display, orientation, onTap, interactive }: Props) {
                     className="neck__hit"
                     role="gridcell"
                     aria-selected={on}
-                    aria-label={`${stringName(s)} string, ${f === 0 ? 'open' : fretless ? `${f} semitone${f > 1 ? 's' : ''} up` : `fret ${f}`}: ${name}`}
+                    aria-label={`${stringName(s)} string, ${f === 0 ? 'open' : fretless ? `${f} semitone${f > 1 ? 's' : ''} up` : `fret ${f}`}${hideNames ? '' : `: ${name}`}`}
                     tabIndex={focus[0] === s && focus[1] === f ? 0 : -1}
                     onFocus={() => setFocus([s, f])}
                     onClick={() => onTap?.(s, f)}

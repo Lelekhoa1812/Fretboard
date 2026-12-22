@@ -120,7 +120,7 @@ export const pianoTaps = (s: WorkbenchState) => s.tapped.filter((k) => k.startsW
 
 function computeNeck(s: WorkbenchState): Display {
   const tuning = getTuning(s.instrument, s.tuning);
-  const frets = Math.min(s.frets, INSTRUMENT_BY_ID.get(s.instrument)?.maxFrets ?? 24);
+  const frets = Math.min(s.frets, (INSTRUMENT_BY_ID.get(s.instrument)?.maxFrets ?? 24) - (tuning.capo ?? 0));
 
   if (s.coachNotes && s.coachNotes.length) {
     const set = new Set(s.coachNotes);

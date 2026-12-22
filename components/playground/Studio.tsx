@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning, openTuning } from '@/lib/theory/instruments';
 import { loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { createPlayer, type Player } from '@/lib/playground/player';
 import { PIECES, pieceFor, pieceOn } from '@/lib/playground/pieces';
@@ -65,7 +65,7 @@ function initialScore(instrument: string, tuning: string): Score {
 function blankFor(instrument: string, tuning: string): Score {
   const inst = INSTRUMENT_BY_ID.get(instrument as never);
   if (!inst) return emptyScore();
-  return emptyScore(inst.voice, inst.id, inst.tunings.some((t) => t.id === tuning) ? tuning : inst.tunings[0].id);
+  return emptyScore(inst.voice, inst.id, openTuning(inst.id, tuning).id);
 }
 
 const fileName = (s: Score) => s.title.replace(/[^\w\- ]+/g, '').trim() || 'score';

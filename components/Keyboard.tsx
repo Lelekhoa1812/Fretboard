@@ -25,6 +25,8 @@ interface Props {
   octaveNames?: boolean;
   /** Computer keys that play each note, printed on the keys (musical typing). */
   keyCaps?: Map<number, string>;
+  /** A game asks for the notes, so the keys do not say them. */
+  hideNames?: boolean;
 }
 
 const MIN_KEY = 22;
@@ -34,7 +36,7 @@ const MIN_KEY = 22;
  * the keys as note-heads, and keys being played light up. Press with mouse, touch (slide across
  * for a glissando) or the arrow keys and Enter.
  */
-export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidentals, onPress, onRelease, keyWidth, height = 150, label = 'Piano keyboard', octaveNames = true, keyCaps }: Props) {
+export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidentals, onPress, onRelease, keyWidth, height = 150, label = 'Piano keyboard', octaveNames = true, keyCaps, hideNames }: Props) {
   const keys = useMemo(() => keyboardLayout(lo, hi), [lo, hi]);
   const whites = keys.filter((k) => !k.black).length;
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -143,7 +145,7 @@ export function Keyboard({ lo, hi, marks = [], lit, labels = 'notes', accidental
       ? {
           role: 'button' as const,
           tabIndex: focus === midi ? 0 : -1,
-          'aria-label': `${name(midi)}${Math.floor(midi / 12) - 1}${markBy.has(midi) ? `, ${markBy.get(midi)!.role === 'root' ? 'root' : 'marked'}` : ''}`,
+          'aria-label': hideNames ? `Key ${midi - lo + 1} of ${hi - lo + 1}, ${[1, 3, 6, 8, 10].includes(mod12(midi)) ? 'black' : 'white'}` : `${name(midi)}${Math.floor(midi / 12) - 1}${markBy.has(midi) ? `, ${markBy.get(midi)!.role === 'root' ? 'root' : 'marked'}` : ''}`,
           'aria-pressed': lit?.has(midi) ?? false,
           ref: (el: SVGRectElement | null) => {
             if (el) refs.current.set(midi, el);

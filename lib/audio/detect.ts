@@ -120,7 +120,7 @@ export function fft(re: Float32Array, im: Float32Array): void {
  * C2 to C7, from interpolated spectral peaks); fold to pitch classes.
  * Overtones are left in: chord templates in matchChord model them.
  */
-export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200, suppress = 0.8): number[] | null {
+export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200, suppress = 0.8, a4 = 440): number[] | null {
   let n = 1;
   while (n < frame.length) n <<= 1;
   const re = new Float32Array(n);
@@ -156,7 +156,7 @@ export function chroma(frame: Float32Array, sampleRate: number, maxHz = 1200, su
     const den = la - 2 * lb + lc;
     const delta = den === 0 ? 0 : (0.5 * (la - lc)) / den;
     const hz = (k + delta) * binHz;
-    const exact = 69 + 12 * Math.log2(hz / 440);
+    const exact = 69 + 12 * Math.log2(hz / a4);
     const m = Math.round(exact);
     if (m < LO || m > HI || Math.abs(exact - m) > 0.4) continue;
     peakOnly[m] = Math.max(peakOnly[m], m0);

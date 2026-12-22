@@ -13,7 +13,8 @@ export const metadata: Metadata = {
   description:
     'See any chord, scale or key on the neck, hear it, find playable fingerings, tune up, name the chord you are strumming, and ask a coach that can put the answer on the fretboard.',
   applicationName: 'Fretboard',
-  icons: { icon: '/icon.svg' },
+  icons: { icon: '/icon.svg', apple: '/apple-icon-180.png' },
+  appleWebApp: { capable: true, title: 'Fretboard', statusBarStyle: 'default' },
 };
 
 export const viewport: Viewport = {

@@ -20,7 +20,7 @@ import {
   type PlanItem,
   type ProgressData,
 } from '@/lib/progress/store';
-import { accuracy, isDue, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
+import { accuracy, isDue, placesKnown, resetMastery, reviewOrder, useMastery } from '@/lib/progress/mastery';
 import { dueReviews, forgetLearned, markLearned, reviewLearned, useLearned, type LearnedItem } from '@/lib/progress/learned';
 import { IconCheck } from '../icons';
 import { unitsFor } from '@/lib/lessons/curriculum';
@@ -28,6 +28,7 @@ import { readOpenLesson, type OpenLesson } from '@/lib/lessons/current';
 import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
+import { Backup } from './Backup';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { LEVELS } from '../coach/LevelPicker';
 
@@ -88,6 +89,7 @@ export function PracticePanel({ onAskCoach, onAsk, onOpenLesson }: { onAskCoach:
       <p className="practice__note">Minutes count while you are actively exploring, listening or working through a plan. Everything is stored on this device only.</p>
 
       <Plan p={p} onAskCoach={onAskCoach} />
+      <FindNotes />
       <LearnedReviews />
       <Skills />
 
@@ -111,6 +113,7 @@ export function PracticePanel({ onAskCoach, onAsk, onOpenLesson }: { onAskCoach:
         </ul>
       </section>
 
+      <Backup />
       <ResetProgress />
     </section>
   );
@@ -147,6 +150,7 @@ function LearningPath({ p, onAsk, onOpenLesson }: { p: ProgressData; onAsk?: (te
               {/* Only the next lesson says what it covers: the rest are a list to come back to. */}
               {u === next && <span className="path__goals">{u.goals.join(' · ')}</span>}
             </span>
+            <span className="path__acts">
             {learned.items[u.id] ? (
               <span className="path__learned">Learned · {reviewWhen(learned.items[u.id])}</span>
             ) : (
@@ -165,6 +169,7 @@ function LearningPath({ p, onAsk, onOpenLesson }: { p: ProgressData; onAsk?: (te
                 </button>
               )
             )}
+            </span>
           </li>
         ))}
       </ol>
@@ -296,6 +301,31 @@ function Plan({ p, onAskCoach }: { p: ProgressData; onAskCoach: () => void }) {
           Remove plan
         </button>
       </span>
+    </section>
+  );
+}
+
+/** The way into the find-the-note game, which is played on the neck or keys themselves. */
+function FindNotes() {
+  const { revealNeck } = useShell();
+  const { state, dispatch } = useWorkbench();
+  const keys = INSTRUMENT_BY_ID.get(state.instrument)?.family === 'keyboard';
+  const known = placesKnown(useMastery(), state.instrument);
+  return (
+    <section className="plan" aria-labelledby="find-h">
+      <h3 id="find-h" className="section-h">Find the note</h3>
+      <p className="practice__note">A one-minute game on the {keys ? 'keys' : 'neck'}. Notes you miss come back more often until you know them.
+        {known.seen > 0 && ` So far ${Math.round((known.right / known.seen) * 100)}% right${known.due ? `, with ${known.due} due again` : ''}.`}
+      </p>
+      <button
+        className="btn btn--secondary btn--sm"
+        onClick={() => {
+          dispatch({ type: 'set', patch: { training: true } });
+          revealNeck();
+        }}
+      >
+        Play a round
+      </button>
     </section>
   );
 }

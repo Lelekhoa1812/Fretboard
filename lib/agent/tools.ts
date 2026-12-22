@@ -1,7 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { CHORD_QUALITIES, identifyChord, parseChordSymbol, type Chord } from '../theory/chords';
-import { INSTRUMENTS, INSTRUMENT_BY_ID, getTuning, hasStrings, surfaceName, type Tuning } from '../theory/instruments';
+import { INSTRUMENTS, INSTRUMENT_BY_ID, MAX_CAPO, getTuning, hasStrings, openTuning, surfaceName, takesCapo, withCapo, type Tuning } from '../theory/instruments';
 import { pianoMajorFingering, pianoMinorFingering } from '../theory/piano-scales';
 import { parsePitch, READS, staffFacts } from '../theory/staff';
 import { bestRootSpelling, intervalBetween, mod12, noteFromPc, noteId, noteLabel, parseInterval, parseNote, pc } from '../theory/notes';
@@ -500,7 +500,7 @@ export function buildTools(initial: Workspace) {
           chords.map((c) => { const p = parseChordSymbol(c.chord); return { chord: p ? (lv === 'beginner' || lv === 'intermediate' ? simplifyChord(p, lv) : p.symbol) : c.chord, beats: c.beats }; }),
           ws.instrument,
           lv,
-          { title, bpm, meter, tuning: ws.tuning },
+          { title, bpm, meter, tuning: openTuning(ws.instrument, ws.tuning).id }, // pieces are written without the capo
         ),
       ]),
     ) as Record<PartLevel, Score>;
@@ -1503,7 +1503,7 @@ const guitarTabs = tabs.length
         // Piano and the bowed strings get their own part at the end; tab is read and arranged on guitar first.
         const asPart = needsPart(ws.instrument);
         const nativeTab = hasStrings(ws.instrument) && (!asPart || ws.instrument === 'bass4' || ws.instrument === 'bass5');
-        let t = nativeTab ? currentTuning() : getTuning('guitar', 'standard');
+        let t = nativeTab ? openTuning(ws.instrument, ws.tuning) : getTuning('guitar', 'standard');
         // Missing source: what the kind implies. A melody without one is treated as not free to write.
         if (!x.source) x = { ...x, source: x.kind === 'pasted' ? 'user-supplied' : 'chords-only' };
         // A long tab is read from the user's own message rather than copied through the model.
@@ -2019,10 +2019,14 @@ const guitarTabs = tabs.length
         tuning: z.string().max(20).optional().describe(
           INSTRUMENTS.map((i) => `${i.id}: ${i.tunings.map((t) => t.id).join('|')}`).join('; '),
         ),
+        capo: z.number().int().min(0).max(MAX_CAPO).optional().describe('Fret to put a capo at, on a guitar, bass or ukulele; 0 takes it off. Shapes and fret numbers then count from the capo, and chord names are what sounds.'),
       }),
-      execute: async ({ instrument, tuning }) => {
+      execute: async ({ instrument, tuning, capo }) => {
         const inst = INSTRUMENTS.find((i) => i.id === instrument)!;
-        const t = tuning ? inst.tunings.find((x) => x.id === tuning) : inst.tunings[0];
+        // Changing only the capo leaves the tuning they have, their own included.
+        const base = !tuning && ws.instrument === inst.id && capo !== undefined ? openTuning(inst.id, ws.tuning) : tuning ? inst.tunings.find((x) => x.id === tuning) : inst.tunings[0];
+        if (capo && !takesCapo(inst.id)) return { error: `${inst.name} does not take a capo.` };
+        const t = base && getTuning(inst.id, withCapo(base.id, capo ?? 0));
         if (!t) return { error: `${inst.name} has no tuning "${tuning}". Available: ${inst.tunings.map((x) => `${x.id} (${x.name})`).join(', ')}.` };
         ws.instrument = inst.id;
         ws.tuning = t.id;

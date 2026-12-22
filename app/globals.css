@@ -233,6 +233,8 @@ button:disabled {
   color: var(--ink);
   text-decoration: none;
   flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
 }
 
 .brand__mark {
@@ -653,6 +655,7 @@ button:disabled {
   color: var(--ink);
 }
 
+.seg__item[aria-pressed='true'],
 .seg__item[aria-selected='true'],
 .seg__item[aria-checked='true'] {
   background: var(--raised);
@@ -725,6 +728,16 @@ button:disabled {
 /* A phone's top bar has room for the mark, the instrument and two buttons, not the name as well. */
 @media (max-width: 479px) {
   .brand__name {
+    display: none;
+  }
+}
+
+/* The metronome is worth more than a theme switch up here; the theme is in Settings. */
+@media (max-width: 479px) {
+  .topbar {
+    gap: var(--s-1);
+  }
+  .topbar__theme {
     display: none;
   }
 }
@@ -808,6 +821,10 @@ button:disabled {
 
 .title__play {
   grid-area: play;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
 }
 
 .legend {
@@ -2990,6 +3007,8 @@ tspan.acc {
   display: block;
   max-width: 100%;
   max-height: 180px;
+  width: auto;
+  height: auto;
   margin-bottom: var(--s-2);
   border-radius: var(--r-sm, 4px);
 }
@@ -3360,6 +3379,14 @@ tspan.acc {
   font-size: var(--text-xs);
   color: var(--ink-3);
   line-height: 1.4;
+}
+
+.path__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-1) var(--s-2);
 }
 
 .path__learned {
@@ -6017,5 +6044,432 @@ tspan.acc {
     width: 100%;
     max-width: 760px;
     margin-bottom: 10vh;
+  }
+}
+
+/* ---------- metronome ---------- */
+.metro {
+  position: relative;
+}
+.icon-btn[data-running] {
+  color: var(--accent);
+  background: var(--accent-wash);
+}
+.metro__icon {
+  transition: transform var(--t-fast) var(--ease);
+}
+.icon-btn[data-running] .metro__icon {
+  transform: rotate(-6deg);
+}
+.icon-btn[data-running] .metro__icon--back {
+  transform: rotate(6deg);
+}
+.metro__panel {
+  position: absolute;
+  top: calc(100% + var(--s-2));
+  right: 0;
+  z-index: 30;
+  width: 332px;
+  max-height: calc(100dvh - var(--topbar-h) - var(--s-5));
+  overflow-y: auto;
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+.metro__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.metro__beats {
+  display: flex;
+  justify-content: center;
+  gap: var(--s-3);
+  height: 20px;
+  align-items: center;
+}
+.metro__beat {
+  width: 14px;
+  height: 11px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  transform: rotate(-18deg);
+}
+.metro__beat--one {
+  width: 18px;
+  height: 14px;
+  border-color: var(--accent);
+}
+.metro__beat--on {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.metro__beat--one.metro__beat--on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.metro__tempo {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--s-3);
+}
+.metro__tempo .btn {
+  width: 48px;
+  min-height: 48px;
+  font-size: var(--text-lg);
+}
+.metro__big {
+  align-items: center;
+}
+.metro__big .input--num {
+  width: 112px;
+  min-height: 48px;
+  text-align: center;
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+.metro__range {
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.metro__go,
+.metro__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+.metro__row--three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.metro__row .input--num {
+  width: 100%;
+}
+.metro__note {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.metro__check {
+  align-self: start;
+}
+@media (max-width: 479px) {
+  .metro__panel {
+    position: fixed;
+    top: calc(var(--topbar-h) + var(--s-1));
+    left: var(--s-2);
+    right: var(--s-2);
+    width: auto;
+    max-height: calc(100dvh - var(--topbar-h) - var(--nav-h) - var(--s-4));
+  }
+}
+
+/* ---------- capo ---------- */
+.neck__nut--capo {
+  stroke: var(--accent);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+/* ---------- own tuning ---------- */
+.owntuning > * + * {
+  margin-top: var(--s-2);
+}
+.owntuning__strings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2) var(--s-3);
+}
+.owntuning__string {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.owntuning__string .select {
+  flex: 1;
+  min-width: 0;
+}
+.owntuning__num {
+  font-family: var(--font-num);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+.owntuning > .btn {
+  justify-self: start;
+  align-self: flex-start;
+}
+.owntuning__kept {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.owntuning__kept li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.install {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+}
+
+/* ---------- tuner reference ---------- */
+.a4 {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-3);
+  padding: 0 var(--s-4) var(--s-4);
+}
+.a4 .field {
+  flex-shrink: 0;
+}
+.a4 .link {
+  min-height: 40px;
+}
+.a4__note {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+/* ---------- circle of fifths ---------- */
+.keysplit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--s-6) var(--s-5);
+  align-items: start;
+}
+.circle {
+  min-width: 0;
+}
+.circle__svg {
+  display: block;
+  width: 100%;
+  max-width: 380px;
+  height: auto;
+  margin: var(--s-3) auto 0;
+}
+.circle__key path {
+  fill: var(--raised);
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+  cursor: pointer;
+  transition: fill var(--t-fast) var(--ease);
+}
+.circle__key text {
+  pointer-events: none;
+  fill: var(--ink);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+}
+.circle__key--minor text {
+  font-size: 13px;
+}
+.circle__key--near path {
+  fill: var(--accent-wash);
+}
+.circle__key path:hover {
+  fill: var(--sunk);
+}
+.circle__key--on path,
+.circle__key--on path:hover {
+  fill: var(--accent);
+}
+.circle__key--on text {
+  fill: var(--accent-ink);
+}
+.circle__key path:focus {
+  outline: none;
+}
+.circle__key path:focus-visible {
+  stroke: var(--focus);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+.circle__key--on path:focus-visible {
+  stroke: var(--ink);
+}
+.circle__sig {
+  fill: var(--ink-2);
+  font-size: 12px;
+}
+.circle__count {
+  fill: var(--ink);
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+}
+.circle__note {
+  margin: var(--s-3) auto 0;
+  max-width: 44ch;
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+/* ---------- find the note ---------- */
+.trainer {
+  display: grid;
+  gap: var(--s-4);
+}
+.trainer > * {
+  min-width: 0;
+}
+.trainer__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.trainer__ask {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 500;
+  line-height: 1.15;
+}
+.trainer__ask strong {
+  color: var(--accent);
+  font-weight: 650;
+}
+.trainer__open {
+  font-size: var(--text-lg);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.trainer__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  /* Room for the longest correction, so the neck never moves under a finger. */
+  min-height: 3em;
+  align-content: flex-start;
+  font-size: var(--text-md);
+}
+.trainer__num {
+  font-variant-numeric: tabular-nums;
+  min-width: 4em;
+}
+.trainer__said {
+  color: var(--ok);
+  font-weight: 600;
+}
+.trainer__said--miss {
+  color: var(--signal);
+}
+.trainer__intro {
+  display: grid;
+  gap: var(--s-3);
+  max-width: 62ch;
+}
+.trainer__go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-5);
+}
+.pickers__game {
+  align-self: flex-end;
+}
+
+/* ---------- backup ---------- */
+.backup__what {
+  margin: var(--s-2) 0 var(--s-3);
+  font-size: var(--text-sm);
+}
+
+/* ---------- disclosures ---------- */
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 44px;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure > summary::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  margin: 0 2px;
+  border-right: 1.5px solid var(--ink-3);
+  border-bottom: 1.5px solid var(--ink-3);
+  transform: rotate(-45deg);
+  transition: transform var(--t-fast) var(--ease);
+}
+.disclosure[open] > summary::before {
+  transform: rotate(45deg);
+}
+.disclosure > summary:hover {
+  color: var(--ink);
+}
+
+/* ---------- a page that could not be shown ---------- */
+.problem {
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--s-3);
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: var(--s-5);
+}
+.problem__title {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: 1.15;
+}
+.problem__text {
+  color: var(--ink-2);
+}
+.problem__act {
+  margin-top: var(--s-2);
+}
+.problem__act a.btn {
+  text-decoration: none;
+}
+
+.coach__offline {
+  margin: 0 var(--s-4) var(--s-3);
+}
+
+.circle__key tspan.acc {
+  baseline-shift: 12%;
+}
+.metro__row--three {
+  align-items: end;
+}
+.trainer__head {
+  margin-top: var(--s-2);
+}
+.ktable__act .btn {
+  vertical-align: middle;
+}
+
+/* On a phone the two buttons go under the words, which need the width. */
+@media (max-width: 479px) {
+  .path__acts {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
   }
 }

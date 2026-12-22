@@ -81,3 +81,9 @@ export const IconTrash = (p: SVGProps<SVGSVGElement>) => (
 export const IconKeys = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><rect x="2.5" y="4.5" width="15" height="11" rx="1.5" /><path d="M6.25 4.5v11M10 4.5v11M13.75 4.5v11" /><path d="M5 4.5v6h2.5v-6M12.5 4.5v6H15v-6" fill="currentColor" stroke="none" /></svg>
 );
+export const IconMetronome = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M7.5 3h5l3 14h-11zM5.4 13h9.2" /><path d="M10 13 14.5 5" /></svg>
+);
+export const IconLink = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1" /></svg>
+);

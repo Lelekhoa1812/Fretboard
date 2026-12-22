@@ -6,12 +6,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
-import { INSTRUMENT_BY_ID, getTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, openTuning } from '@/lib/theory/instruments';
 import { loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { midiToHz, noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
 import { logEvent, markActive } from '@/lib/progress/store';
 import { IconMic, IconStop } from '../icons';
-import { useWorkbench } from '../state';
+import { NumberField } from '../Metronome';
+import { A4_RANGE, useWorkbench } from '../state';
 
 type Mode = 'tuner' | 'chords';
 type MicState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'error';
@@ -38,7 +39,7 @@ export function chordsIntro(family: string | undefined, instrument: string): str
   return 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.';
 }
 
-export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined) => void }) {
+export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: string | undefined) => void; visible?: boolean }) {
   const { revealNeck } = useShell();
   const { state, dispatch } = useWorkbench();
   const [mode, setMode] = useState<Mode>('tuner');
@@ -61,12 +62,17 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   modeRef.current = mode;
   const prefRef = useRef(state.accidentals);
   prefRef.current = state.accidentals;
+  const a4Ref = useRef(state.a4);
+  a4Ref.current = state.a4;
   // The detector's floor sits just under the instrument's lowest open string. A 5-string
   // bass goes down to about 31 Hz, below the 35 Hz default, and a note under the floor reads wrong.
   const minHzRef = useRef(35);
-  minHzRef.current = Math.min(35, midiToHz(Math.min(...getTuning(state.instrument, state.tuning).strings)) * 0.8);
+  minHzRef.current = Math.min(35, midiToHz(Math.min(...openTuning(state.instrument, state.tuning).strings)) * 0.8);
 
+  /** Counts starts and stops: permission given after Stop or after leaving opens nothing. */
+  const turn = useRef(0);
   const stop = useCallback(() => {
+    turn.current++;
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -78,6 +84,10 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
   }, []);
 
   useEffect(() => stop, [stop]);
+  // Out of sight the microphone is off: nothing listens without the panel that says so.
+  useEffect(() => {
+    if (!visible) stop();
+  }, [visible, stop]);
   useEffect(
     () => () => {
       refNote.current?.cancel();
@@ -92,13 +102,19 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
       return;
     }
     setMic('asking');
+    const mine = ++turn.current;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
     } catch (e) {
+      if (mine !== turn.current) return;
       setMic((e as DOMException)?.name === 'NotAllowedError' ? 'denied' : 'error');
+      return;
+    }
+    if (mine !== turn.current) {
+      stream.getTracks().forEach((t) => t.stop());
       return;
     }
     const ctx = new AudioContext();
@@ -135,7 +151,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
         // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
         const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
         if (hz == null) return;
-        const n = nearestNote(hz);
+        const n = nearestNote(hz, a4Ref.current);
         setPitch({ ...n, hz });
         if (Math.abs(n.cents) <= 5) {
           if (!inTune || inTune.midi !== n.midi) inTune = { midi: n.midi, since: t, logged: false };
@@ -147,7 +163,7 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
         return;
       }
 
-      const c = chroma(buf, ctx.sampleRate);
+      const c = chroma(buf, ctx.sampleRate, undefined, undefined, a4Ref.current);
       if (!c) {
         smoothed = null;
         return;
@@ -180,7 +196,8 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
     onHeard(heard ? `${heard.label} (confidence ${Math.round(heard.confidence * 100)}%)` : undefined);
   }, [heard, onHeard]);
 
-  const tuning = getTuning(state.instrument, state.tuning);
+  // An instrument is tuned with its capo off.
+  const tuning = openTuning(state.instrument, state.tuning);
   const inst = INSTRUMENT_BY_ID.get(state.instrument as never);
   const strung = !!inst && inst.family !== 'keyboard';
   const REF_SECONDS = 3;
@@ -227,6 +244,16 @@ export function ListenPanel({ onHeard }: { onHeard: (summary: string | undefined
           inTune={mic === 'on' && !!pitch && target === pitch.midi && Math.abs(pitch.cents) <= 5}
           onPlay={playRef}
         />
+      )}
+      {mode === 'tuner' && (
+        <div className="a4">
+          <NumberField label="A4 (Hz)" value={state.a4} min={A4_RANGE[0]} max={A4_RANGE[1]} onChange={(n) => dispatch({ type: 'set', patch: { a4: Math.round(n) } })} />
+          {state.a4 === 440 ? (
+            <p className="a4__note">Standard pitch. Change it to match an orchestra or a recording; every sound in the app follows.</p>
+          ) : (
+            <button className="link" onClick={() => dispatch({ type: 'set', patch: { a4: 440 } })}>Back to 440</button>
+          )}
+        </div>
       )}
 
       {mic !== 'on' ? (

@@ -91,7 +91,9 @@ export function scoresFromLibrary(data: LibraryFiles, writtenFor?: string): Libr
 
 /** Loads a library piece by its Mutopia id (writtenFor: the instrument the library lists it for); throws an Error whose message can be shown as is. */
 export async function loadLibraryScores(id: number, writtenFor?: string): Promise<LibraryOpen> {
-  const res = await fetch(`/api/library?id=${id}`);
+  const res = await fetch(`/api/library?id=${id}`, { signal: AbortSignal.timeout(30_000) }).catch(() => {
+    throw new Error('The library could not be reached. Try again in a moment.');
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? 'That piece could not be loaded.');
   const open = scoresFromLibrary(data as LibraryFiles, writtenFor);
