@@ -35,7 +35,7 @@ export async function webSearch(query: string, opts: SearchOptions = {}): Promis
   const ends = Date.now() + (opts.timeoutMs ?? 30_000);
   const spare = DIRECT_SEARCH.some((d) => keysFor(d.envPrefix).length > 0);
   // With somewhere else to ask, the gateway gets part of the time rather than all of it.
-  const first = await gatewaySearch(query, spare ? { ...opts, timeoutMs: Math.max(4_000, (ends - Date.now()) * 0.6) } : opts);
+  const first = await gatewaySearch(query, spare ? { ...opts, timeoutMs: Math.max(4_000, Math.round((ends - Date.now()) * 0.6)) } : opts);
   if (first.ok || !spare) return first;
   return (await directSearch(query, { ...opts, timeoutMs: ends - Date.now() })) ?? first;
 }

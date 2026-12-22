@@ -305,6 +305,21 @@ button:disabled {
   padding-bottom: 0;
 }
 
+/* The server sends the wide layout, and a small screen drops it once the app starts. Until then (seconds on a slow
+   connection) the page already shows as it will be: the neck alone, at full width. */
+@media (max-width: 1023px) {
+  .app[data-wide] .app__side,
+  .app[data-wide] .maintabs {
+    display: none;
+  }
+  .app[data-wide] .app__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app[data-wide] .app__main {
+    padding: var(--s-5) var(--s-4) calc(var(--nav-h) + var(--s-6));
+  }
+}
+
 .app:not([data-wide]) .app__side {
   height: calc(100dvh - var(--topbar-h));
 }

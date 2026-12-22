@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, expect, it } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { APICallError } from 'ai';
 import { DIRECT_PROVIDERS, directModels, keysFor } from '@/lib/agent/direct';
 import { chainDown, recordChainFailure, resetHealth } from '@/lib/agent/health';
@@ -133,6 +133,20 @@ describe('search and reading without the gateway', () => {
     const urls: string[] = [];
     await webSearch('capo', { fetchImpl: (async (u: string) => { urls.push(u); return reply(200, { data: [] }); }) as any });
     expect(urls).toHaveLength(1);
+  });
+
+  it('still asks the gateway first when the clock moves on between steps', async () => {
+    // 60% of 29,999 ms is not a whole number, and AbortSignal.timeout refuses one that is not.
+    let t = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => t++);
+    const urls: string[] = [];
+    try {
+      const out = await webSearch('capo', { fetchImpl: (async (u: string) => { urls.push(u); return reply(200, { data: [] }); }) as any });
+      expect(out).toMatchObject({ ok: true, model: 'exa/search' });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(urls).toEqual(['https://gw.example.com/v1/search']);
   });
 
   it('reads a page itself when the gateway cannot', async () => {
