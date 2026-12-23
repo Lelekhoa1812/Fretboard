@@ -24,6 +24,7 @@ import { StringHighway } from './StringHighway';
 import { useInstrumentInput, type NoteEvent } from './useInstrumentInput';
 import { useMicNotes } from './useMicNotes';
 import { canRecord, useTake } from './useTake';
+import { AudioLoop } from './AudioLoop';
 import { bestOctave, bestTop } from '@/lib/playground/typing';
 
 type Comparing = 'take' | 'both' | 'piece';
@@ -246,6 +247,8 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
           </li>
         </ul>
       </section>
+
+      <AudioLoop />
 
       <section className="learn__sec" aria-labelledby="learn-lib">
         <h3 id="learn-lib" className="learn__h">Public-domain library</h3>

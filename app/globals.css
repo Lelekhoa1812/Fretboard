@@ -6892,3 +6892,45 @@ tspan.acc {
     min-height: 44px;
   }
 }
+
+/* Your own recording: slowed down and looped. */
+.aloop__file {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.aloop__file:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.aloop__name {
+  margin: var(--s-3) 0 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.aloop__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.aloop__time {
+  font-variant-numeric: tabular-nums;
+}
+.aloop__seek {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: var(--s-2);
+}
+.aloop__range {
+  margin: var(--s-2) 0 0;
+}
+@media (max-width: 767px) {
+  .aloop .btn,
+  .aloop .select {
+    min-height: 44px;
+  }
+}
