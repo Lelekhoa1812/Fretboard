@@ -26,8 +26,8 @@ const answer = async (m: any, abortSignal?: AbortSignal) => {
   for await (const p of stream as any) if (p.type === 'text-delta') out += p.delta;
   return out;
 };
-const chain = (specs: Record<string, { ms: number; fails?: boolean }>, asked: string[], hedgeMs = 30, direct: any[] = []) =>
-  fallbackModel(Object.keys(specs), { hedgeMs, direct, resolve: (id) => model(id, asked, specs[id]!.ms, specs[id]!.fails) });
+const chain = (specs: Record<string, { ms: number; fails?: boolean }>, asked: string[], hedgeMs = 30, direct: any[] = [], directHedgeMs = 5_000) =>
+  fallbackModel(Object.keys(specs), { hedgeMs, directHedgeMs, direct, resolve: (id) => model(id, asked, specs[id]!.ms, specs[id]!.fails) });
 
 beforeEach(() => resetHealth());
 
@@ -70,6 +70,36 @@ describe('a model that is slow to start is not waited for alone', () => {
     setTimeout(() => stop.abort(new Error('stopped')), 60);
     await expect(answer(chain({ a: { ms: 150 }, b: { ms: 150 } }, asked), stop.signal)).rejects.toThrow('stopped');
     expect(isCooling('a') || isCooling('b')).toBe(false);
+  });
+});
+
+describe('a slow FreeRouter is raced by NVIDIA', () => {
+  const nvidia = (asked: string[], ms: number) => [
+    { id: 'direct:google/g#1', resolve: () => model('google', asked, 1) },
+    { id: 'direct:nvidia/n#1', resolve: () => model('nvidia', asked, ms) },
+  ];
+  it('asks NVIDIA, not the other direct providers, and uses it when it answers first', async () => {
+    const asked: string[] = [];
+    expect(await answer(chain({ a: { ms: 200 } }, asked, 30, nvidia(asked, 1), 40))).toBe('nvidia');
+    expect(asked).toEqual(['a', 'nvidia']);
+    // FreeRouter is asked first again on the next step.
+    expect(isCooling('a')).toBe(false);
+  });
+  it('leaves NVIDIA alone when FreeRouter starts in time', async () => {
+    const asked: string[] = [];
+    expect(await answer(chain({ a: { ms: 1 } }, asked, 30, nvidia(asked, 1), 200))).toBe('a');
+    expect(asked).toEqual(['a']);
+  });
+  it('uses FreeRouter when it still wins, without sitting NVIDIA out', async () => {
+    const asked: string[] = [];
+    expect(await answer(chain({ a: { ms: 80 } }, asked, 30, nvidia(asked, 600), 30))).toBe('a');
+    expect(asked).toEqual(['a', 'nvidia']);
+    expect(isCooling('direct:nvidia/n#1')).toBe(false);
+  });
+  it('joins two slow FreeRouter models; once both fail the direct providers carry on, NVIDIA asked only once', async () => {
+    const asked: string[] = [];
+    expect(await answer(chain({ a: { ms: 150, fails: true }, b: { ms: 150, fails: true } }, asked, 20, nvidia(asked, 200), 50))).toBe('google');
+    expect(asked).toEqual(['a', 'b', 'nvidia', 'google']);
   });
 });
 

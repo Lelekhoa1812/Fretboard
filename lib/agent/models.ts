@@ -110,9 +110,16 @@ const GATEWAY_BUDGET_MS = 40_000;
  */
 const HEDGE_MS = 5_000;
 
+/**
+ * When FreeRouter has not started after this long, NVIDIA is asked directly as well, with our own key, and the first to
+ * answer is used. FreeRouter is still asked first on every step: losing this race does not sit its model out.
+ */
+const DIRECT_HEDGE_MS = 10_000;
+const RACER = 'direct:nvidia/';
+
 export function fallbackModel(
   modelIds: string[],
-  opts: { firstContentMs?: number; contentMs?: number; hedgeMs?: number; gatewayBudgetMs?: number; resolve?: (id: string) => LanguageModelV4; direct?: DirectModel[] } & FallbackEvents = {},
+  opts: { firstContentMs?: number; contentMs?: number; hedgeMs?: number; directHedgeMs?: number; gatewayBudgetMs?: number; resolve?: (id: string) => LanguageModelV4; direct?: DirectModel[] } & FallbackEvents = {},
 ): LanguageModelV4 {
   // Tests pass their own models; a real run adds whatever direct providers have a key.
   const direct = opts.direct ?? (opts.resolve ? [] : directModels());
@@ -153,6 +160,7 @@ export function fallbackModel(
   // complete, and a practice plan or session is ~1,000 tokens, about 25 s at their speed.
   const firstContentMs = opts.firstContentMs ?? 15_000;
   const hedgeMs = opts.hedgeMs ?? HEDGE_MS;
+  const directHedgeMs = opts.directHedgeMs ?? DIRECT_HEDGE_MS;
   const contentMs = opts.contentMs ?? Math.max(firstContentMs, 45_000);
 
   return {
@@ -197,13 +205,21 @@ export function fallbackModel(
       type Outcome = { c: Candidate; run: Attempt; ok?: Awaited<ReturnType<typeof open>>; err?: unknown };
       const live = new Map<Attempt, Promise<Outcome>>();
 
+      const used = new Set<Candidate>();
+      let lastStart = began;
+      let order = 0;
       const start = (c: Candidate) => {
         const run = new Attempt(options.abortSignal);
+        used.add(c);
+        lastStart = Date.now();
+        run.gateway = c.gateway;
+        run.order = order++;
         live.set(run, open(c, run, options).then((ok) => ({ c, run, ok }), (err: unknown) => ({ c, run, err })));
       };
       const startNext = () => {
         while (next < queue.length) {
           const c = queue[next++];
+          if (used.has(c)) continue;
           skipGateway ||= down.gaveUp(c, began);
           if (skipGateway && c.gateway) continue;
           start(c);
@@ -218,13 +234,19 @@ export function fallbackModel(
 
       startNext();
       while (live.size) {
-        // Only a healthy model of the same kind is asked early: a direct provider waits until FreeRouter has failed.
+        // A healthy model of the same kind is asked early; while only FreeRouter is being waited on, NVIDIA may join too.
         const waiting = [...live.values()];
+        const running = [...live.keys()];
         const after = queue[next];
-        const canHedge = live.size === 1 && !!after && after.gateway === queue[next - 1].gateway && !isCooling(after.id);
-        const first = await firstOf(waiting, canHedge ? hedgeMs : null);
+        const peer = running.length === 1 && !!after && !used.has(after) && after.gateway === running[0]!.gateway && !isCooling(after.id) ? after : undefined;
+        const racer = running.every((r) => r.gateway) ? queue.find((q) => q.id.startsWith(RACER) && !used.has(q) && !isCooling(q.id)) : undefined;
+        const peerIn = peer ? lastStart + hedgeMs - Date.now() : Infinity;
+        const racerIn = racer ? began + directHedgeMs - Date.now() : Infinity;
+        const wait = Math.min(peerIn, racerIn);
+        const first = await firstOf(waiting, wait === Infinity ? null : Math.max(0, wait));
         if (!first) {
-          startNext();
+          if (racer && racerIn <= peerIn) start(racer);
+          else startNext();
           continue;
         }
         const { c, run, ok, err } = first;
@@ -238,9 +260,9 @@ export function fallbackModel(
           recordSuccess(c.id, run.firstContentMs);
           if (c.gateway) recordChainSuccess(modelIds);
           opts.onModelSelected?.(c.id);
-          // The slower model sits out the next steps. It is still listened to, so a spent quota is learned as one.
+          // A model overtaken by one of its own kind sits out the next steps. It is still listened to, so a spent quota is learned as one.
           for (const [other, outcome] of live) {
-            recordFailure(other.id);
+            if (other.order < run.order && other.gateway === run.gateway) recordFailure(other.id);
             void outcome.then((o) => {
               if (o.err && !options.abortSignal?.aborted) failed(o);
               other.stop(new Error('another model answered first'));
@@ -325,6 +347,8 @@ export function fallbackModel(
 /** One request to one model, which can be stopped without stopping the others. */
 class Attempt {
   id = '';
+  gateway = false;
+  order = 0;
   firstContentMs = 0;
   readonly controller = new AbortController();
   private readonly onOuter: () => void;
