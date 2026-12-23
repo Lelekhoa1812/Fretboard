@@ -6810,3 +6810,85 @@ tspan.acc {
     min-height: 44px;
   }
 }
+
+/* Read the note: a staff, and a key for each letter. */
+.reading {
+  margin-top: var(--s-5);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--rule);
+}
+.reading__set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.staff {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin: var(--s-3) auto 0;
+}
+.staff__line,
+.staff__stem {
+  stroke: currentColor;
+  stroke-width: 1;
+}
+.staff__stem {
+  stroke-width: 1.4;
+}
+.staff__clef,
+.staff__acc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.staff__head,
+.staff__dot {
+  fill: currentColor;
+}
+.reading__keys {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin-top: var(--s-3);
+}
+.reading__acc {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin-top: var(--s-3);
+}
+.reading__key {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.reading__keys .reading__key {
+  min-width: 0;
+}
+.reading__key[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.reading__status {
+  margin: var(--s-3) 0 0;
+}
+.reading__status:empty {
+  display: none;
+}
+@media (max-width: 767px) {
+  .reading .btn,
+  .reading .select {
+    min-height: 44px;
+  }
+}
