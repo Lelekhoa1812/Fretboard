@@ -5606,6 +5606,7 @@ tspan.acc {
 
 .inst__ctl {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: var(--text-sm);
@@ -6579,6 +6580,7 @@ tspan.acc {
 /* The four string names stay together. */
 .inst__val {
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Pointer targets are at least 24px high. */
