@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
-import { click, loadVoice, now, outputDelay, stopAll, voiceReady } from '@/lib/audio/synth';
+import { click, loadVoice, now, outputDelay, playBuffer, stopAll, voiceReady } from '@/lib/audio/synth';
 import { markActive } from '@/lib/progress/store';
 import { credit, loadResults, newPass, result, saveResult, tellable, timingText, WINDOW, type Pass, type Result } from '@/lib/playground/playalong';
 import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
@@ -23,8 +23,10 @@ import { InstrumentSurface } from './InstrumentSurface';
 import { StringHighway } from './StringHighway';
 import { useInstrumentInput, type NoteEvent } from './useInstrumentInput';
 import { useMicNotes } from './useMicNotes';
+import { canRecord, useTake } from './useTake';
 import { bestOctave, bestTop } from '@/lib/playground/typing';
 
+type Comparing = 'take' | 'both' | 'piece';
 type Mode = 'watch' | 'along' | 'wait';
 const MINE_KEY = 'fretboard.playground.mine';
 const MAX_MINE = 12;
@@ -364,6 +366,11 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const judged = useRef<PNote[]>([]);
   const counting = useRef<{ startAt: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [countingIn, setCountingIn] = useState(false);
+  // ---- Record and compare: one take, kept while the piece is open. ----
+  const takes = useTake();
+  const [record, setRecord] = useState(false);
+  const [shown, setComparing] = useState<Comparing | null>(null);
+  const comparing = useRef<{ source: { stop: () => void } | null; tail?: ReturnType<typeof setTimeout> } | null>(null);
   const closing = useRef<{ at: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [report, setReport] = useState<(Result & { best: number | null }) | null>(null);
   const pieceKey = `${score.title}|${instrument}|${[...practise].sort().join()}`;
@@ -399,7 +406,15 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   );
   ended.current = () => {
     setPlaying(false);
+    const c = comparing.current;
+    if (c) {
+      // The last note rings on for a moment in the recording too.
+      c.tail = setTimeout(stopCompare, 1200);
+      return;
+    }
     if (mode !== 'along') return;
+    // A moment more, so the last note is not cut off.
+    if (takes.recording) setTimeout(takes.finish, 800);
     cancelClosing();
     const done = pass.current;
     const notes = judged.current;
@@ -491,7 +506,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         if (g && b >= g.start - 0.75) setHeard(e.midi);
         setTally((t) => (t ? { ...t, miss: t.miss + 1 } : t));
       }
-    } else if (m === 'along' && (pl || closing.current)) {
+    } else if (m === 'along' && !comparing.current && (pl || closing.current)) {
       const spb = 60 / (s.bpm * sp);
       const at = beatNow() - (ago + outputDelay()) / spb;
       const window = ago ? WINDOW.mic : WINDOW.keys;
@@ -510,7 +525,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   // and once the music has stopped to wait, anything else heard is said. In Play along each note is timed.
   const wanted = () => {
     const { mode: m, playing: pl, groups: gs, speed: sp, score: s } = live.current;
-    if (!pl) return undefined;
+    if (!pl || comparing.current) return undefined;
     if (m === 'wait') return gs[wait.current.idx];
     if (m !== 'along') return undefined;
     const spb = 60 / (s.bpm * sp);
@@ -536,9 +551,48 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     if (mode === 'watch') mic.stop();
   }, [mode, mic.stop]);
 
+  const stopCompare = () => {
+    const c = comparing.current;
+    if (!c) return;
+    comparing.current = null;
+    clearTimeout(c.tail);
+    c.source?.stop();
+    setComparing(null);
+    setPlaying(false);
+    // Back to the top, so the next Play starts a fresh, scored run.
+    player.current!.play(lo);
+    player.current!.pause();
+    // What the app leaves to the learner goes quiet again.
+    player.current!.setSilent(live.current.mode === 'watch' ? new Set() : practise);
+  };
+  useEffect(() => () => stopCompare(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Plays the take, the piece, or both from the same first beat. */
+  const compare = async (what: Comparing) => {
+    const p = player.current!;
+    stopCompare();
+    cancelCount();
+    cancelClosing();
+    takes.abort();
+    p.pause();
+    setWaiting(null);
+    const ids = [...new Set(score.tracks.map((t) => t.voice))];
+    if (!ids.every(voiceReady)) {
+      setLoading(true);
+      await Promise.all(ids.map(loadVoice));
+      setLoading(false);
+    }
+    p.setSilent(what === 'take' ? new Set(score.tracks.map((t) => t.id)) : new Set());
+    const source = what !== 'piece' && takes.take ? playBuffer(takes.take.buffer, now() + 0.05, takes.take.offset, takes.take.gain) : null;
+    comparing.current = { source };
+    setComparing(what);
+    setPlaying(true);
+    p.play(lo);
+  };
   const play = async () => {
     const p = player.current!;
+    if (comparing.current) return stopCompare();
     if (playing) {
+      takes.finish();
       cancelCount();
       p.pause();
       setPlaying(false);
@@ -571,6 +625,13 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       wait.current = { idx: groupFrom(from), got: new Set() };
     }
     setWaiting(null);
+    // Only a run from the top can be lined up with the piece, so only that is recorded.
+    if (mode === 'along' && record && !loop && from <= lo + 1e-3) {
+      setLoading(true);
+      await takes.begin();
+      setLoading(false);
+      if (!player.current || live.current.mode !== 'along') return takes.abort();
+    }
     setPlaying(true);
     if (mode !== 'along' || from > lo + 1e-3) return p.play(from);
     // A bar of clicks first, so the first note can be played in time.
@@ -579,6 +640,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     const first = now() + 0.1;
     for (let i = 0; i < beats; i++) click(first + i * each, i === 0);
     const startAt = first + beats * each;
+    takes.musicStarts(startAt);
     setCountingIn(true);
     counting.current = {
       startAt,
@@ -591,6 +653,8 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   };
   const restart = () => {
     const p = player.current!;
+    stopCompare();
+    takes.abort();
     cancelCount();
     cancelClosing();
     setReport(null);
@@ -607,6 +671,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     restart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, practise, lo, hi]);
+  useEffect(() => takes.discard(), [score, practise, lo, hi, speed, takes.discard]);
   // Moves past a note that will not come: a microphone that cannot hear it, or a stretch too far.
   const skip = () => {
     const g = groups[wait.current.idx];
@@ -852,6 +917,11 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
             </label>
           </>
         )}
+        {mode === 'along' && !loop && canRecord() && (
+          <label className="field--check pg__check">
+            <input type="checkbox" checked={record} disabled={playing} onChange={(e) => setRecord(e.target.checked)} /> Record me
+          </label>
+        )}
         {keys && (
           <label className="field--check pg__check">
             <input type="checkbox" checked={names} onChange={(e) => setNames(e.target.checked)} /> Note names
@@ -859,7 +929,9 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         )}
       </div>
       <p ref={statusRef} className="study__status" aria-live="polite">
-        {waiting
+        {shown
+          ? shown === 'take' ? 'Playing your take.' : shown === 'piece' ? 'Playing the piece.' : 'Playing your take with the piece.'
+          : waiting
           ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.${mic.state === 'on' ? ' The microphone is listening.' : ''}${mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available, so play on the fretboard or with a MIDI keyboard.' : ''}`
           : countingIn
             ? 'Counting in…'
@@ -871,6 +943,25 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
                 ? 'Press Play: the music stops at each of your notes until you play it.'
                 : `Press Play and play your ${keys ? (hands ? 'hand' : 'part') : 'part'} in time after a bar of clicks; the app plays the rest.${mic.state === 'on' ? ' Headphones help, as the microphone also hears the speakers.' : mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available.' : ''}${bestSoFar !== undefined ? ` Best so far: ${Math.round(bestSoFar * 100)}%.` : ''}`}
       </p>
+      {mode === 'along' && !loop && takes.recording && <p className="study__note">Recording. It stays on this device and is gone when you leave the piece.</p>}
+      {mode === 'along' && !loop && takes.failed && <p className="notice" role="alert">The take could not be recorded. Check that the microphone is allowed and try again.</p>}
+      {mode === 'along' && !loop && takes.take && (
+        <div className="study__take" role="group" aria-label="Compare your take">
+          <span>Your take:</span>
+          {(
+            [
+              ['take', 'Play it'],
+              ['piece', 'Play the piece'],
+              ['both', 'Play both'],
+            ] as const
+          ).map(([what, label]) => (
+            <button key={what} className="btn btn--secondary btn--sm" aria-pressed={shown === what} disabled={loading} onClick={() => (shown === what ? stopCompare() : void compare(what))}>
+              {shown === what ? 'Stop' : label}
+            </button>
+          ))}
+          <small>Kept only until you leave this piece.</small>
+        </div>
+      )}
       {report && mode === 'along' && report.weak.length > 0 && barCount > 1 && (
         <p className="study__weak">
           <span>Work on:</span>

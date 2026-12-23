@@ -250,6 +250,31 @@ export function drone(midis: number[]): { stop: () => void } {
   };
 }
 
+/** Turns a recording back into sound that can be started to the sample. */
+export function decodeAudio(data: ArrayBuffer): Promise<AudioBuffer> {
+  return audio().decodeAudioData(data);
+}
+
+/** Plays a recording from `offset` seconds in. `stopAll` leaves it alone: only `stop` ends it. */
+export function playBuffer(buffer: AudioBuffer, when: number, offset: number, gain: number): { stop: () => void } {
+  const c = audio();
+  const src = c.createBufferSource();
+  const g = c.createGain();
+  src.buffer = buffer;
+  g.gain.value = gain;
+  src.connect(g).connect(master!);
+  src.start(when, offset);
+  return {
+    stop: () => {
+      try {
+        src.stop();
+      } catch {
+        /* already over */
+      }
+    },
+  };
+}
+
 export function stopAll() {
   for (const s of active) {
     try {

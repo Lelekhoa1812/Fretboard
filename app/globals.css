@@ -6710,3 +6710,24 @@ tspan.acc {
   margin-top: 4px;
   font-size: 0.875rem;
 }
+
+/* Record and compare: what to play back after a recorded run. */
+.study__take {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.study__take small {
+  flex-basis: 100%;
+}
+.study__note {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
+@media (max-width: 767px) {
+  .study__take .btn {
+    min-height: 44px;
+  }
+}
