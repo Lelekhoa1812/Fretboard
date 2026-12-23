@@ -498,7 +498,7 @@ export const TASKS: Task[] = ([
       ['loads only the right song', (t: Trace) => okCall(t, 'show_tab').every((c) => !c.output.from || song.test(`${c.output.from.title ?? ''} ${c.output.from.url ?? ''}`))],
       ...(mustTab
         ? ([
-            ['links to the tab', (t: Trace) => /songsterr\.com\/a\/wsa\//.test(t.text) || okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
+            ['links to the tab', (t: Trace) => /songsterr\.com\/\?pattern=/.test(t.text) || okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
           ] as Task['checks'])
         : ([
             // No real arrangement exists: an accompaniment from the chords, or the tab with an honest word about what it is.
@@ -610,7 +610,7 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'advanced' } },
     checks: [
       ['looked the song up', (t) => okCall(t, 'find_song').length >= 1],
-      ['links to the real tab', (t) => /songsterr\.com\/a\/wsa\//.test(t.text) || [...okCall(t, 'show_tab'), ...okCall(t, 'show_song')].some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
+      ['links to the real tab', (t) => /songsterr\.com\/\?pattern=/.test(t.text) || [...okCall(t, 'show_tab'), ...okCall(t, 'show_song')].some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
       ['plays the chords meanwhile', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'fingerstyle') || okCall(t, 'show_song').length >= 1],
       ['names the song', (t) => /perfect/i.test(t.text)],
       ['no jazz talk for a pop ballad', (t) => !/\bii[–-]V\b|guide tones?|shell voicings?/i.test(t.text)],

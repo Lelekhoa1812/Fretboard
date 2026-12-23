@@ -32,18 +32,9 @@ describe('fixes from the live eval', () => {
     expect(d5.voicings.map((v: { byString: string }) => v.byString)).toContain('low D muted, A fret 5 (D, index finger), D fret 7 (A, ring finger), G fret 7 (D, little finger), B muted, E muted');
   });
 
-  it('counts an original as a version when a cover is played far more', () => {
-    // Songsterr: Cohen has 7% of Buckley's views; the web results name both.
-    const tabs = [
-      { title: 'Hallelujah', artist: 'Jeff Buckley', views: 293302 },
-      { title: 'Hallelujah', artist: 'Leonard Cohen', views: 21359 },
-      { title: 'Hallelujah', artist: 'TheDooo', views: 10952 },
-    ];
-    expect(songVersions('Hallelujah', tabs, new Map([['Leonard Cohen', 3]])).map((v) => v.artist)).toEqual(['Jeff Buckley', 'Leonard Cohen']);
-    // A one-artist song stays one version.
-    expect(songVersions('Wonderwall', [{ title: 'Wonderwall', artist: 'Oasis', views: 9 }], new Map([['Ryan Adams', 1]]))).toEqual([]);
-    // The views do not give two artists: the web results decide.
-    expect(songVersions('X', [], new Map([['A', 3], ['B', 2], ['C', 1]])).map((v) => v.artist)).toEqual(['A', 'B']);
+  it('offers versions only when the web results name two artists more than once', () => {
+    expect(songVersions('Hallelujah', new Map([['Leonard Cohen', 2], ['Jeff Buckley', 3]])).map((v) => v.artist)).toEqual(['Jeff Buckley', 'Leonard Cohen']);
+    expect(songVersions('Wonderwall', new Map([['Oasis', 5], ['Ryan Adams', 1]]))).toHaveLength(1);
   });
 
   it('turns follow-ups written as JSON into chips and hides the code', () => {

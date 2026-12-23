@@ -431,34 +431,6 @@ describe('show_tab input the model sends loosely', () => {
   });
 });
 
-describe('finding a tab to link to', () => {
-  const guitar = (instrument: string, difficulty: number, views: number) => ({ instrument, difficulty, views, tuning: [64, 59, 55, 50, 45, 40] });
-  const records = [
-    { songId: 11, artist: 'Band', title: 'Song Two', tracks: [guitar('Acoustic Guitar (steel)', 2, 50)] },
-    { songId: 12, artist: 'Band', title: 'Song (Fingerstyle)', tracks: [guitar('Acoustic Guitar (nylon)', 4, 9000)] },
-    { songId: 13, artist: 'Band', title: 'Song', tracks: [guitar('Electric Guitar (clean)', 1, 300), { instrument: 'Drums' }] },
-    { songId: 15, artist: 'Band', title: 'Song', tracks: [{ instrument: 'Electric Bass (finger)', tuning: [43, 38, 33, 28] }] },
-  ];
-  it('keeps guitar parts that match every word of the title, and asks only the public search', async () => {
-    const { findTabs } = await import('@/lib/songs/tabpage');
-    const seen: string[] = [];
-    const f = (async (u: string) => {
-      seen.push(String(u));
-      return new Response(JSON.stringify({ records }), { status: 200 });
-    }) as unknown as typeof fetch;
-    const got = (await findTabs('Song', 'Band', { fetchImpl: f })).tabs;
-    // "Song Two" is another song, not an arrangement of "Song".
-    expect(got.map((t) => t.url)).toEqual(['https://www.songsterr.com/a/wsa/band-song-fingerstyle-tab-s12', 'https://www.songsterr.com/a/wsa/band-song-tab-s13']);
-    expect((await findTabs('Song', 'Band', { level: 'beginner', fetchImpl: f })).tabs[0].url).toMatch(/s13$/);
-    expect(seen.every((u) => u.startsWith('https://www.songsterr.com/api/search?'))).toBe(true);
-  });
-  it('makes a tab page address as the API description says', async () => {
-    const { tabUrl } = await import('@/lib/songs/tabpage');
-    expect(tabUrl('The Beatles', 'Let It Be', 79)).toBe('https://www.songsterr.com/a/wsa/beatles-let-it-be-tab-s79');
-    expect(tabUrl('Beyoncé', 'Halo / Live!', 5)).toBe('https://www.songsterr.com/a/wsa/beyonce-halo-live-tab-s5');
-  });
-});
-
 describe('tab facts off the guitar', () => {
   it('lists each bar in the order played, with string and fret, and no picking fingers', async () => {
     const { lessonFacts } = await import('../lib/music/tab');

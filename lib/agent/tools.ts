@@ -12,7 +12,7 @@ import { describeRootFifth } from '../theory/bass';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
-import { searchLink, findTabs, loadTabPage, tabLinkIn, type FoundTab } from '../songs/tabpage';
+import { searchLink, loadTabPage, tabLinkIn } from '../songs/tabpage';
 import { linkOnly } from '../songs/linkonly';
 import { keyOfChords, keyOfNotes, keysMatch, numeralsOf, sameHarmony, soundingKey } from '../songs/harmony';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
@@ -227,21 +227,10 @@ function userNamed(artist: string | undefined, messages: unknown): boolean {
 }
 
 /**
- * The artists players mean by a title, most played first: those with a real share of Songsterr's
- * tab views, or whom the web results name more than once (a famous original can sit under a cover:
- * Cohen's "Hallelujah" has a small share of Buckley's views). The web results decide alone when the
- * views do not give two artists.
+ * The artists players may mean by a title: those the web results name more than once,
+ * the most named first. One name, or none, leaves nothing to ask.
  */
-export function songVersions(
-  title: string,
-  tabVersions: Array<{ title: string; artist: string; views: number }>,
-  fromWeb: Map<string, number> = new Map(),
-): Array<{ title: string; artist: string; popularity: number }> {
-  const key = (a: string) => a.toLowerCase().replace(/^the\s+/, '').trim();
-  const named = new Set([...fromWeb].filter(([, n]) => n >= 2).map(([a]) => key(a)));
-  const top = tabVersions[0]?.views ?? 0;
-  const out = tabVersions.filter((v) => v.views >= top * 0.08 || named.has(key(v.artist))).map((v) => ({ title: v.title, artist: v.artist, popularity: v.views }));
-  if (out.length >= 2) return out;
+export function songVersions(title: string, fromWeb: Map<string, number>): Array<{ title: string; artist: string; popularity: number }> {
   return [...fromWeb.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ title, artist: a, popularity: n }));
 }
 
@@ -475,10 +464,8 @@ export function buildTools(initial: Workspace) {
   const listedPieces: Array<{ title: string; surname: string }> = [];
   const surnameOf = (c: string) => (c.replace(/\(.*?\)/g, '').trim().split(/\s+/).pop() ?? '').toLowerCase();
   let foundCapo = 0;
-  // Songsterr tabs the search found for the song in this answer: links the user opens there.
-  let foundTabs: FoundTab[] = [];
-  // The link a card carries: the tab found, else Songsterr's search page for the song.
-  let tabOffer: { title: string; artist: string; url: string; search?: true } | undefined;
+  // The link a card carries: Songsterr's search page for the song looked up.
+  let tabOffer: ReturnType<typeof searchLink> | undefined;
   // Change drills already put in this answer: a second card for the same pair would only repeat the first.
   const drills = new Set<string>();
   // The versions find_song last offered, most played first: the card marks that one when the model forgets to.
@@ -1059,83 +1046,52 @@ export function buildTools(initial: Workspace) {
         // Weaker models sometimes send a one-item list; take its first entry rather than refuse the call.
         title: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.string().min(1).max(120)).describe('The song\'s name only, as it is published (e.g. "Endless Love", "Always With Me"), without the artist, film, album or "fingerstyle"'),
         artist: z.preprocess((v) => (Array.isArray(v) ? v.filter(Boolean).join(', ') || undefined : v), z.string().max(80).optional()).describe('Only an artist, or the film, game, show or album, that the user named, now or earlier in this conversation ("from Spirited Away" counts). Leave it out otherwise, even if you think you know it: the app then checks whether the title belongs to more than one song.'),
-        aka: z.array(z.string().min(1).max(120)).max(3).optional().describe('Other titles the song is known by, when you know them: its English title, its romanised title, its title in its own script (e.g. for "Itsumo Nando Demo": ["Always With Me", "いつも何度でも"]). Tab sites file songs under any of these.'),
         suggested: z.boolean().optional().describe('True only when you chose this song yourself, because the user asked for songs in general and did not name this one: the artist you give is then used as given, so a title with several recordings is not put to the user. Never true for a song the user named.'),
         standard: z.boolean().optional().describe('True when the title is a jazz standard, a classical piece or a traditional tune (Autumn Leaves, Fly Me to the Moon, Canon in D, Greensleeves): its many recordings are one composition, so the app does not ask which one. False or left out for pop, rock and other songs.'),
       }),
-      execute: async ({ title, artist: given, standard, aka, suggested }, opts) => {
+      execute: async ({ title, artist: given, standard, suggested }, opts) => {
         // An artist the model supplied from its own memory does not settle which song the user means; one it gave for a song it chose itself does.
         const artist = suggested || userNamed(given, opts?.messages) ? given : undefined;
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
-        // Songsterr's tabs of the song, looked for at the same time as the chord sheets, to link to.
         const fingerAsk = FINGERPICK.test(userSaid(lastUserTurn(opts?.messages)));
-        const tabSearch = findTabs(title, artist, { aka, level: ws.practice?.level, fingerstyle: fingerAsk });
         // Two searches at once: the open web, and the sites with rated and edited chord sheets.
         const [open, trusted] = await Promise.all([
           webSearch(query, { numResults: 8, timeoutMs: 15_000 }),
           webSearch(query, { numResults: 6, includeDomains: TRUSTED_SITES, timeoutMs: 15_000 }),
         ]);
-        const { tabs, versions: tabVersions, steps: tabSteps } = await tabSearch;
-        foundTabs = tabs;
-        tabOffer = tabs[0] ? { title: tabs[0].title, artist: tabs[0].artist, url: tabs[0].url } : searchLink(title, artist);
+        tabOffer = searchLink(title, artist);
         const seen = new Set<string>();
         const hits = [...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
           if (!h.url || seen.has(h.url) || siteTrust(h.url).trust === 0) return false;
           seen.add(h.url);
           return true;
         });
-        const tabNote = tabs.length
-          ? ' guitarTabs lists note-for-note tabs of this song on Songsterr, best first. The app may not read or play them: give the first one as a link the user opens on Songsterr (its url exactly) when they want to play it note for note, its melody or a fingerstyle arrangement, and never call show_tab with it.' +
-            (fingerAsk ? ' For a fingerstyle card here, build an accompaniment from the chords (show_tab kind fingerstyle) and say in one sentence that it picks the chords, not the recording\'s tune.' : '')
-          : fingerAsk
-            ? ` No guitar tab of this song was found (searched: ${tabSteps.join('; ')}). Say so in one plain sentence. If the results below give the song's chords, build a fingerstyle accompaniment from them (show_tab kind fingerstyle); if they do not, do not guess chords: offer to read a tab or chord sheet the user pastes. Songs with a similar name in the web results (another title, another artist) are other songs: do not offer one in its place.`
-            : '';
-
-        // Songsterr credits each tab to its arranger, so a piece asked for fingerstyle comes back as several
-        // "artists" that are one composition: the most played arrangement is the answer, with nothing to ask.
-        // Naming one version's artist settles it too.
-        const wantsTab = tabs.length > 0 && fingerAsk;
-        const namedVersion = tabVersions.some((v) => userNamed(v.artist, opts?.messages));
-const guitarTabs = tabs.length
-          ? {
-              // Asked to fingerpick it, the model sees the best one: nothing to ask the user about.
-              guitarTabs: (fingerAsk ? tabs.slice(0, 1) : tabs).map((t) => ({
-                title: t.title,
-                artist: t.artist,
-                ...(t.arranger ? { arrangedBy: t.arranger } : {}),
-                url: t.url,
-                difficulty: t.difficulty ?? null,
-              })),
-              tabSearch: tabSteps,
-            }
-          : fingerAsk
-            ? { tabSearch: tabSteps }
-            : {};
-        const pickedNote = wantsTab && !artist && tabVersions.length >= 2
-          ? ` Several arrangements of "${title}" exist; the first guitarTabs entry is the one most players use. Name it in one clause (title and who it is by), so the user can say if they meant another.`
-          : '';
+        const tabNote =
+          ' tabSearchLink is Songsterr\'s search page for this song. The app reads nothing from Songsterr and does not know what is there: when the user wants the song note for note, its melody or a fingerstyle arrangement, give that url exactly as a link where they can look for a tab, and never call show_tab with it.' +
+          (fingerAsk ? ' For a fingerstyle card here, build an accompaniment from the chords (show_tab kind fingerstyle) and say in one sentence that it picks the chords, not the recording\'s tune.' : '');
+        const tabLink = { tabSearchLink: tabOffer.url };
         // No artist named and the title belongs to more than one: the user decides which, before any teaching.
-        // A song the coach chose itself is never put to the user: the most played version stands.
-        if (!artist && !standard && !wantsTab && !namedVersion && !suggested) {
+        // A song the coach chose itself is never put to the user: the most named version stands.
+        if (!artist && !standard && !suggested) {
           const fromWeb = new Map<string, number>();
           for (const h of hits) {
             const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
             if (a) fromWeb.set(a, (fromWeb.get(a) ?? 0) + 1);
           }
-          const versions = songVersions(title, tabVersions, fromWeb);
-          if (versions.length >= 2) {
+          const versions = songVersions(title, fromWeb);
+          if (versions.length >= 2 && !versions.some((v) => userNamed(v.artist, opts?.messages))) {
             offeredVersions = versions;
             return {
               needsChoice: true,
               versions: versions.slice(0, 4).map((v, i) => ({ ...v, recommended: i === 0 })),
-              note: `More than one song or recording is called "${title}", and the user did not say whose. Do not teach yet. If the title is in fact a jazz standard, a classical piece or a traditional tune, call find_song again with standard true instead of asking. Otherwise call ask_user with one question (header "Song") whose options are these versions, labelled "<title> by <artist>", each with a one-line description that tells them apart (the year, the style, whether it is the original or a famous cover, as far as you know it; never lyrics). versions is ordered by how many players open its tabs, and the one marked recommended is the one most people mean: set recommended true on that option (or on another only if the conversation points to it), and say in its description why. Before the card write one short sentence at most, with no list of the versions (the card shows them). Then stop; when they answer, call find_song again with that artist.`,
+              note: `More than one song or recording is called "${title}", and the user did not say whose. Do not teach yet. If the title is in fact a jazz standard, a classical piece or a traditional tune, call find_song again with standard true instead of asking. Otherwise call ask_user with one question (header "Song") whose options are these versions, labelled "<title> by <artist>", each with a one-line description that tells them apart (the year, the style, whether it is the original or a famous cover, as far as you know it; never lyrics). versions is ordered by how many web results name it, and the one marked recommended is the one most people likely mean: set recommended true on that option (or on another only if the conversation points to it), and say in its description why. Before the card write one short sentence at most, with no list of the versions (the card shows them). Then stop; when they answer, call find_song again with that artist.`,
             };
           }
         }
 
         if (!open.ok && !trusted.ok) {
           return {
-            ...guitarTabs,
+            ...tabLink,
             searched: false,
             reason: open.reason,
             note: open.reason === 'not_allowed' || open.reason === 'not_configured'
@@ -1152,7 +1108,7 @@ const guitarTabs = tabs.length
           .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
-          return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? (tabNote + pickedNote).trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
+          return { ...tabLink, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: tabNote.trim() + ' ' + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
         }
         // Instrumental when the sheets have no sung lines under their chords, or when most results are
         // piano, sheet-music or soundtrack pages (the search results' own evidence, not the user's words).
@@ -1177,7 +1133,7 @@ const guitarTabs = tabs.length
         const shapesKey = best.sheet.chords.length >= 2 ? keyOfChords(best.sheet.chords) : null;
         const numerals = shapesKey && shapesKey.fit >= 0.75 ? numeralsOf(best.sheet.chords.slice(0, 12), { tonic: shapesKey.tonic, minor: shapesKey.mode === 'minor' }) : null;
         return {
-          ...guitarTabs,
+          ...tabLink,
           searched: true,
           found: true,
           source: { site: best.site, url: best.url, title: best.title, reliability: siteTrust(best.url).why },
@@ -1201,8 +1157,7 @@ const guitarTabs = tabs.length
             'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
             (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
             ' If sources disagree, say so. Name a progression only with the numerals given (they are worked out in the song\'s key); never recall or work out numerals yourself. The others are other sheets\' versions, each with its own capo: do not mix them into one set or call one simpler unless it has fewer different chords.' +
-            tabNote +
-            pickedNote,
+            tabNote,
         };
       },
     }),
@@ -1328,7 +1283,7 @@ const guitarTabs = tabs.length
             ...(ws.instrument.startsWith('bass') ? { bassPositions: [...new Set(played.map((x) => x.chord))].slice(0, 12).map((c) => { const ch = parseChordSymbol(c); return ch ? describeRootFifth(ch, currentTuning().strings) : null; }).filter(Boolean) } : {}),
             fromMemory,
             check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
-            // The note-for-note tab, to open on Songsterr.
+            // Where to look for a note-for-note tab.
             ...(tabOffer ? { tabOffer } : {}),
             yourLevel: lv,
             note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Name chords only as soundingChords gives them (the part has no capo, so the chords on the source's capo are not what it plays). Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
@@ -1351,7 +1306,7 @@ const guitarTabs = tabs.length
           fromMemory,
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
-          // The note-for-note tab, to open on Songsterr.
+          // Where to look for a note-for-note tab.
           ...(tabOffer ? { tabOffer } : {}),
           yourLevel: lv,
           note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again. To say how a change feels, use only that pair's moves and sharedFretted in changes (fingers, not frets); never describe a shape or a finger from memory or from another instrument.`,
@@ -1653,7 +1608,7 @@ const guitarTabs = tabs.length
           fromMemory,
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(from ? { from } : {}),
-          // A chords-only card can still link to the tab the search found on Songsterr.
+          // A chords-only card still says where to look for a note-for-note tab.
           ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && tabOffer ? { tabOffer } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names, { picking: ws.instrument === 'guitar', spelling: [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats' }),

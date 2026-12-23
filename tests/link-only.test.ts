@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { linkOnly } from '@/lib/songs/linkonly';
 import { readPages, webSearch } from '@/lib/agent/search';
 import { fetchPage } from '@/lib/agent/fetchpage';
@@ -30,14 +30,22 @@ describe('sites the app links to but never reads', () => {
   });
 });
 
-describe('when Songsterr declines', () => {
-  it('asks once, does not ask again, and still gives a search link', async () => {
-    const { findTabs, searchLink } = await import('@/lib/songs/tabpage');
+describe('looking a song up', () => {
+  it('asks Songsterr for nothing and gives its search page as the link', async () => {
+    const { buildTools } = await import('@/lib/agent/tools');
     const seen: string[] = [];
-    const f = (async (u: string) => (seen.push(String(u)), new Response('', { status: 403 }))) as unknown as typeof fetch;
-    expect((await findTabs('Perfect', 'Ed Sheeran', { fetchImpl: f, fingerstyle: true })).tabs).toEqual([]);
-    await findTabs('Another Song', undefined, { fetchImpl: f });
-    expect(seen).toHaveLength(1);
-    expect(searchLink('Perfect', 'Ed Sheeran').url).toBe('https://www.songsterr.com/?pattern=Ed%20Sheeran%20Perfect');
+    vi.stubEnv('FREE_ROUTER_API_URL', 'https://router.test/v1');
+    vi.stubEnv('FREE_ROUTER_API_KEY', 'k');
+    vi.stubGlobal('fetch', async (u: string) => (seen.push(String(u)), new Response(JSON.stringify({ data: [] }), { status: 200 })));
+    try {
+      const ws = { instrument: 'guitar' as const, tuning: 'standard', accidentals: 'flats' as const, view: 'chords' as const };
+      const out = await (buildTools(ws) as any).find_song.execute({ title: 'Perfect', artist: 'Ed Sheeran' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Perfect by Ed Sheeran' }] });
+      expect(out.tabSearchLink).toBe('https://www.songsterr.com/?pattern=Ed%20Sheeran%20Perfect');
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((u) => !u.startsWith('https://router.test/'))).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });

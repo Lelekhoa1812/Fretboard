@@ -83,29 +83,19 @@ describe('how far a chord source is trusted', () => {
 });
 
 describe('a title that belongs to more than one artist', () => {
-  const track = (views: number) => ({ instrument: 'Acoustic Guitar (steel)', difficulty: 2, views, tuning: [64, 59, 55, 50, 45, 40] });
-  const list = [
-    { songId: 1, artist: 'Singer A', title: 'Song', tracks: [track(5000)] },
-    { songId: 2, artist: 'Band B', title: 'Song', tracks: [track(3000)] },
-    { songId: 3, artist: 'Fingerstyle Guitar', title: 'Song (Fingerstyle)', tracks: [track(9000)] },
-    { songId: 4, artist: 'Tiny C', title: 'Song', tracks: [track(10)] },
-  ];
-  const stub = async (u: string) => (String(u).includes('/api/search') ? new Response(JSON.stringify({ records: list }), { status: 200 }) : new Response('', { status: 404 }));
-
-  it('lists the recordings by how often they are played, leaving out arrangers', async () => {
-    const { findTabs } = await import('@/lib/songs/tabpage');
-    const { versions, tabs } = await findTabs('Song', undefined, { fetchImpl: stub as any });
-    expect(versions.map((v) => v.artist)).toEqual(['Singer A', 'Band B', 'Tiny C']);
-    expect(tabs.length).toBeGreaterThan(0);
-  });
+  // Web results: two artists named more than once, and one named a single time.
+  const hits = ['Singer A', 'Singer A', 'Singer A', 'Band B', 'Band B', 'Tiny C'].map((a, n) => ({ title: `Song Chords by ${a}`, url: `https://www.e-chords.com/${n}` }));
+  const stub = async () => new Response(JSON.stringify({ data: hits }), { status: 200 });
 
   it('find_song asks which one before teaching when no artist was named', async () => {
+    vi.stubEnv('FREE_ROUTER_API_URL', 'https://router.test/v1');
+    vi.stubEnv('FREE_ROUTER_API_KEY', 'k');
     vi.stubGlobal('fetch', stub);
     try {
       const { buildTools } = await import('@/lib/agent/tools');
       const out = await (buildTools(ws) as any).find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [] });
       expect(out.needsChoice).toBe(true);
-      // Tiny C is under 8% of the most played: not worth asking about.
+      // Tiny C is named only once: not worth asking about.
       expect(out.versions.map((v: { artist: string }) => v.artist)).toEqual(['Singer A', 'Band B']);
       expect(out.note).toMatch(/ask_user/);
       // An artist only the model supplied does not count; one the user typed or picked does.
@@ -122,13 +112,6 @@ describe('a title that belongs to more than one artist', () => {
       expect(typed.needsChoice).toBeUndefined();
       const picked = await tools.find_song.execute({ title: 'Song', artist: 'Singer A' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Teach me Song' }, { role: 'tool', content: [{ type: 'tool-result', toolName: 'ask_user', toolCallId: 'q', output: { type: 'json', value: { answers: [{ header: 'Song', question: 'Which?', picked: ['Song by Singer A'] }] } } }] }] });
       expect(picked.needsChoice).toBeUndefined();
-      // Asked to fingerpick it, the tabs are arrangements of one piece: no question, the most played tab leads.
-      const picking = await tools.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [{ role: 'user', content: 'How do I play Song fingerstyle?' }] });
-      expect(picking.needsChoice).toBeUndefined();
-      expect(picking.guitarTabs?.length).toBeGreaterThan(0);
-      // An earlier fingerstyle request does not decide a later strumming one.
-      const later = await tools.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [{ role: 'user', content: 'Something fingerstyle please' }, { role: 'user', content: 'Teach me to strum Song' }] });
-      expect(later.needsChoice).toBe(true);
       // The question the model then writes gets the most played version tagged if it left the tag off.
       const asking = buildTools(ws) as any;
       await asking.find_song.execute({ title: 'Song' }, { toolCallId: 't', messages: [] });
@@ -136,6 +119,7 @@ describe('a title that belongs to more than one artist', () => {
       expect(q.questions[0].options.map((o: { recommended?: boolean }) => !!o.recommended)).toEqual([false, true]);
     } finally {
       vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
     }
   });
 });
