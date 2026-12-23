@@ -85,7 +85,8 @@ describe('how far a chord source is trusted', () => {
 describe('a title that belongs to more than one artist', () => {
   // Web results: two artists named more than once, and one named a single time.
   const hits = ['Singer A', 'Singer A', 'Singer A', 'Band B', 'Band B', 'Tiny C'].map((a, n) => ({ title: `Song Chords by ${a}`, url: `https://www.e-chords.com/${n}` }));
-  const stub = async () => new Response(JSON.stringify({ data: hits }), { status: 200 });
+  // Page reads are answered too, so nothing falls through to the real network.
+  const stub = async (u: string) => new Response(JSON.stringify(String(u).endsWith('/extract') ? { content: '[Verse]\nC  G  Am  F' } : { data: hits }), { status: 200 });
 
   it('find_song asks which one before teaching when no artist was named', async () => {
     vi.stubEnv('FREE_ROUTER_API_URL', 'https://router.test/v1');
