@@ -35,6 +35,8 @@ export function useTake() {
     if (!c) return;
     current.current = null;
     setRecording(false);
+    // Stopped during the count-in, there is nothing to compare and nothing has gone wrong.
+    if (c.music !== null && now() < c.music) c.keep = false;
     if (c.rec.state !== 'inactive') c.rec.stop();
   }, []);
 
@@ -69,24 +71,32 @@ export function useTake() {
       };
       rec.onstop = async () => {
         close(c);
-        // Stopped before the music began, or thrown away: there is nothing to compare.
-        if (!c.keep || c.music === null || !chunks.length) return;
+        if (!c.keep || c.music === null) return;
         try {
           const buffer = await decodeAudio(await new Blob(chunks).arrayBuffer());
           if (mine !== turn.current) return;
           const offset = takeOffset(c.from, c.music, outputDelay());
-          if (offset < buffer.duration) setTake({ buffer, offset, gain: takeGain(buffer.getChannelData(0)) });
+          // A take that ends before the music does is said to have failed, not quietly dropped.
+          if (offset >= buffer.duration) setFailed(true);
+          else setTake({ buffer, offset, gain: takeGain(buffer.getChannelData(0)) });
         } catch {
-          setFailed(true);
+          if (mine === turn.current) setFailed(true);
         }
       };
       // Some browsers only report the start once sound arrives, so it is not waited on for long.
       await new Promise<void>((started) => {
-        const t = setTimeout(started, 400);
+        let waiting = true;
+        const done = () => {
+          waiting = false;
+          started();
+        };
+        const t = setTimeout(done, 400);
         rec.onstart = () => {
           clearTimeout(t);
+          // A report that comes after the wait is not when the recording began.
+          if (!waiting) return;
           c.from = now();
-          started();
+          done();
         };
         rec.start();
         c.from = now();
