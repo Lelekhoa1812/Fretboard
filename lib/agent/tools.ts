@@ -77,7 +77,7 @@ const chordFacts = (c: Chord) => ({
  */
 /** The first "finger 5" (or "5th finger", "finger 6"…) in a step: a fretting hand has fingers 1 to 4. */
 export function badFinger(text: string): string | null {
-  const m = text.match(/\bfingers?\s+(?:\d\s*(?:,|and|or)\s*)*([5-9]|\d{2,})\b|\b([5-9])(?:st|nd|rd|th)\s+finger\b/i);
+  const m = text.match(/\bfingers?[^\S\n]+(?:\d\s*(?:,|and|or)\s*)*([5-9]|\d{2,})\b|\b([5-9])(?:st|nd|rd|th)[^\S\n]+finger\b/i);
   return m ? m[0] : null;
 }
 

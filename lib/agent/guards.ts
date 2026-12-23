@@ -153,13 +153,13 @@ export function givesFingers(toolName: string, output: unknown): boolean {
   return toolName === 'lookup_scale' && (typeof o?.pianoFingering === 'object' || Array.isArray(o?.inOrder));
 }
 /** A finger given in any wording: "finger 3", "1-2-3-1", "thumb (1)", "A (2)". */
-const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|fingers?\s+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
+const FINGER_CLAIM = /\b(?:[1-5](?:\s*[-–]\s*[1-5]){3,}|(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|fingers?[^\S\n]+[1-5]|[1-5]\s*\((?:thumb|index|middle|ring|pinky|pinkie|little)\)|[1-5] on [A-G][♯♭#b]?\b)/gi;
 
 const BOWED = new Set(['violin', 'viola', 'cello']);
 /** "finger 5", "6th finger", "fifth finger": a number a hand playing frets or strings never has. */
-const FINGER_ABOVE_FOUR = /\bfingers?\s*[5-9]\b|\b[5-9](?:th)?\s+finger\b|\bfifth\s+finger\b/i;
+const FINGER_ABOVE_FOUR = /\bfingers?[^\S\n]*[5-9]\b|\b[5-9](?:th)?[^\S\n]+finger\b|\bfifth[^\S\n]+finger\b/i;
 /** "the 12th fret", "fret 3": a place on a fretted instrument, said of one that has no frets. ("No frets" is a fact, not a claim.) */
-const BOWED_FRET = /\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+fret\b|\bfret\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|(?<!\bun|\bnot\s)\bfretted\b/i;
+const BOWED_FRET = /\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+fret\b|\bfret[^\S\n]+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|(?<!\bun|\bnot\s)\bfretted\b/i;
 /** A string the instrument does not have, by its letter. The cello and viola have no E string, the violin no C string. */
 const NO_SUCH_STRING: Record<string, RegExp> = { violin: /\bC\s+string\b/i, viola: /\bE\s+string\b/i, cello: /\bE\s+string\b/i };
 /** Pitches with octave, joined by hyphens: a tuning or a string list, not a chord written in letters. */
@@ -237,7 +237,7 @@ function notedFingers(text: string): number {
 }
 
 /** Finger numbers in a row (1-2-3-1-2-3-4-5), or a finger given a note ("thumb (1) on A", "finger 3"). */
-const FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b|\b(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|\bfingers?\s*[1-5]\b|\b[A-G][♯♭#b]?\s*\([1-5]\)/i;
+const FINGER_RUN = /\b[1-5](?:\s*[-–]\s*[1-5]){3,}\b|\b(?:thumb|index|middle|ring|pinky|pinkie)\s*\([1-5]\)|\bfingers?[^\S\n]*[1-5]\b|\b[A-G][♯♭#b]?\s*\([1-5]\)/i;
 
 const TAG = '[App check, not from the user]';
 const SILENT = 'The user cannot see this check: do not mention it.';
@@ -276,7 +276,7 @@ export function stopNote(i: Issue, held: string): string {
  * same step), so the sentence is held back until then. With `final` set the step has ended and nothing is deferred.
  */
 /** A piano fingering given as a pair of fingers ("fingers 1 and 5"), anywhere in the text (a line need not name a note). */
-const PIANO_FINGER_PAIR = /\bfingers?\s+[1-5]\s*(?:and|or|,|&|-|–)\s*[1-5]\b/i;
+const PIANO_FINGER_PAIR = /\bfingers?[^\S\n]+[1-5]\s*(?:and|or|,|&|-|–)\s*[1-5]\b/i;
 /** Finger numbers in any common form: "finger 1", "fingers 2, 3", "thumb 1", "index (2)", "1st finger". */
 function fingerMentions(text: string): number {
   let n = 0;
@@ -284,7 +284,7 @@ function fingerMentions(text: string): number {
     n += (m[1].match(/[1-5]/g) ?? []).length;
   }
   // Ordinals count in words too: "first finger", "third finger" (the caprice answer wrote them out and was not held).
-  for (const _ of text.matchAll(/\b(?:[1-5](?:st|nd|rd|th)|first|second|third|fourth)\s+finger\b/gi)) n++;
+  for (const _ of text.matchAll(/\b(?:[1-5](?:st|nd|rd|th)|first|second|third|fourth)[^\S\n]+finger\b/gi)) n++;
   return n;
 }
 /** A run of three or more finger numbers from 0 (open) to 4, such as 0-1-2-3: a bowed fingering, not a string list. */
@@ -360,9 +360,9 @@ function voicingClash(text: string, tuning: Tuning): { chord: string; notes: str
 const ORDINAL_FRET: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12 };
 const FINGER_WORD: Record<string, number> = { index: 1, middle: 2, ring: 3, little: 4 };
 /** A fret named in words or digits: "9th fret", "fret 9", "ninth fret". Group 1, 2 or 3 holds the number. */
-const FRET_CLAIM = /\b(\d{1,2})(?:st|nd|rd|th)\s+frets?\b|\bfrets?\s*:?\s*(\d{1,2})\b|\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+frets?\b/gi;
+const FRET_CLAIM = /\b(\d{1,2})(?:st|nd|rd|th)\s+frets?\b|\bfrets?[^\S\n]*:?[^\S\n]*(\d{1,2})\b|\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+frets?\b/gi;
 /** A finger by number: "finger 3", "fingers 2", "3rd finger". A range ("fingers 1 to 4") is not a claim about one finger. */
-const FINGER_NUMBER_CLAIM = /\bfingers?\s+([1-5])\b(?!\s*(?:to|and|or|through|–|-)\s)|\b([1-5])(?:st|nd|rd|th)\s+finger\b/gi;
+const FINGER_NUMBER_CLAIM = /\bfingers?[^\S\n]+([1-5])\b(?!\s*(?:to|and|or|through|–|-)\s)|\b([1-5])(?:st|nd|rd|th)[^\S\n]+finger\b/gi;
 const FINGER_WORD_CLAIM = /\b(index|middle|ring|little)\s+finger\b/gi;
 
 function fretOf(m: RegExpMatchArray): number {
