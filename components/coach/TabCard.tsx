@@ -12,6 +12,7 @@ import { IconPlay, IconStop } from '../icons';
 import { ChordBox } from '../explore/Explorer';
 import { useShell } from '../shell';
 import { useWorkbench } from '../state';
+import { useKeepAwake } from '@/lib/device';
 
 export interface TabInput {
   title: string;
@@ -152,6 +153,7 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
   const cur = steps.find((x) => x.id === step) ?? steps.at(-1)!;
   const [mode, setMode] = useState<Mode>('all');
   const [playing, setPlaying] = useState(false);
+  useKeepAwake(playing);
   // Tempo in bpm, from a slow practice pace up to well past the original.
   const pace = (pct: number) => Math.max(MIN_BPM, Math.round((input.bpm * pct) / 100));
   const maxBpm = Math.max(MAX_BPM, input.bpm);

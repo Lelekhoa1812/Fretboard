@@ -13,6 +13,7 @@ import { logEvent, markActive } from '@/lib/progress/store';
 import { IconMic, IconStop } from '../icons';
 import { NumberField } from '../Metronome';
 import { A4_RANGE, useWorkbench } from '../state';
+import { openMic } from '@/lib/device';
 
 type Mode = 'tuner' | 'chords';
 type MicState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'error';
@@ -105,7 +106,7 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
     const mine = ++turn.current;
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      stream = await openMic({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
     } catch (e) {

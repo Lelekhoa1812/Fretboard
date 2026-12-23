@@ -2,6 +2,7 @@
 
 import { midiToHz } from '../theory/notes';
 import { SAMPLE_NOTES as SAMPLE_LIST, VOICE_BY_ID, nearestSample, type Voice } from './voices';
+import { playSession } from '../device';
 
 /**
  * Plucked-string playback (Karplus–Strong), rendered once per pitch into an
@@ -21,6 +22,7 @@ export function tuneTo(a4: number) {
 }
 
 function audio(): AudioContext {
+  playSession();
   if (!ctx) {
     ctx = new AudioContext();
     master = ctx.createGain();

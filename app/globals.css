@@ -6624,3 +6624,25 @@ tspan.acc {
     font-size: 16px;
   }
 }
+
+/* Learn a piece: the bars a loop goes round, and how loud the microphone hears the player. */
+.study__bars {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mic-level {
+  display: inline-block;
+  width: 56px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--rule);
+}
+.mic-level > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+}

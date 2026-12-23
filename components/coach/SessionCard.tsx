@@ -16,6 +16,7 @@ import { QuizCard } from './QuizCard';
 import { ChordCheck } from './ChordCheck';
 import { ChangesCard } from './ChangesCard';
 import { RhythmPlayer, voiceChords, type Rhythm } from './RhythmPlayer';
+import { useKeepAwake } from '@/lib/device';
 
 export interface SessionBlock {
   kind: string;
@@ -50,6 +51,8 @@ export function SessionCard({ session, extras, onSend, interactive }: { session:
   const started = clock.running || clock.spent.some((x) => x > 0) || clock.idx > 0;
   const block = session.blocks[clock.idx];
   const extra = extras[clock.idx] ?? {};
+
+  useKeepAwake(clock.running);
 
   // A timer, not rAF: it keeps time with the window covered.
   useEffect(() => {

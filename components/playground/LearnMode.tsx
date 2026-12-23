@@ -9,12 +9,13 @@ import { createPlayer, type Player } from '@/lib/playground/player';
 import { PIECES, pieceOn } from '@/lib/playground/pieces';
 import { arrangeFor } from '@/lib/playground/arrange';
 import { readMidi } from '@/lib/playground/midi';
-import { isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
+import { barBeats, isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
 import type { LibraryPiece } from '@/lib/playground/library';
 import { loadLibraryScores } from '@/lib/playground/library-client';
 import { whiteCount } from '@/lib/theory/piano';
 import { useWorkbench } from '../state';
 import { useShell } from '../shell';
+import { useKeepAwake } from '@/lib/device';
 import { FallingNotes } from './FallingNotes';
 import { InstrumentSurface } from './InstrumentSurface';
 import { StringHighway } from './StringHighway';
@@ -306,12 +307,23 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [loop, setLoop] = useState(false);
+  /** The bars a loop goes round, counted from 0, first and last included. */
+  const [bars, setBars] = useState<[number, number] | null>(null);
+  /** Loop slowly, then a step faster every other pass, up to full speed. */
+  const [ramp, setRamp] = useState(false);
   const [names, setNames] = useState(false);
-  const [tally, setTally] = useState<{ hit: number; miss: number; total: number } | null>(null);
+  const [tally, setTally] = useState<{ hit: number; miss: number; total: number; last?: number } | null>(null);
   const [waiting, setWaiting] = useState<number[] | null>(null);
   const [loading, setLoading] = useState(false);
   const end = scoreEnd(score);
   const learnerTrack = score.tracks.find((t) => practise.has(t.id)) ?? score.tracks[0];
+  const barLength = barBeats(score.meter);
+  const barCount = Math.max(1, Math.ceil(end / barLength - 1e-6));
+  const [firstBar, lastBar] = bars && bars[1] < barCount ? bars : [0, barCount - 1];
+  // Where this practice starts and stops: the looped bars, or the whole piece.
+  const lo = loop ? firstBar * barLength : 0;
+  const hi = loop ? Math.min(end, (lastBar + 1) * barLength) : end;
+  useEffect(() => setBars(null), [score]);
 
   const player = useRef<Player | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -320,7 +332,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   useEffect(() => player.current?.setScore(score), [score]);
   useEffect(() => player.current?.setSpeed(speed), [speed]);
   useEffect(() => player.current?.setSilent(mode === 'watch' ? new Set() : practise), [mode, practise]);
-  useEffect(() => player.current?.setLoop(loop && end > 0 ? [0, end] : null), [loop, end]);
+  useEffect(() => player.current?.setLoop(loop && hi > lo ? [lo, hi] : null), [loop, lo, hi]);
   const beat = useCallback(() => player.current?.beat() ?? 0, []);
 
   // ---- Wait for me: the music stops at each of the learner's notes until they play it. ----
@@ -333,6 +345,11 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([start, midis]) => ({ start, midis }));
   }, [score.notes, practise]);
   const wait = useRef({ idx: 0, got: new Set<number>() });
+  /** The first moment the learner has a note at or after this beat. */
+  const groupFrom = useCallback((beat: number) => {
+    const i = groups.findIndex((g) => g.start >= beat - 1e-3);
+    return i < 0 ? groups.length : i;
+  }, [groups]);
   // The last wrong note in Wait for me, so the learner hears what they played and which way to go.
   const [heard, setHeard] = useState<number | null>(null);
   const hits = useRef(new Set<PNote>());
@@ -355,6 +372,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   }, [playing, mode, groups]);
 
   // A loop starts a fresh pass: what was waited for, hit and counted last time round is owed again.
+  const passes = useRef(0);
   useEffect(() => {
     if (!playing || !loop) return;
     let raf = 0;
@@ -363,16 +381,18 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       const beat = player.current!.beat();
       // Only the jump back to the start is this far behind the frame before.
       if (beat < last - 0.5) {
-        wait.current = { idx: 0, got: new Set() };
+        passes.current++;
+        wait.current = { idx: groupFrom(lo), got: new Set() };
         hits.current = new Set();
-        setTally((t) => (t ? { ...t, hit: 0, miss: 0 } : t));
+        setTally((t) => (t ? { ...t, hit: 0, miss: 0, last: t.hit } : t));
+        if (ramp && passes.current % 2 === 0) setSpeed((x) => Math.min(1, Math.round((x + 0.1) * 100) / 100));
       }
       last = beat;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, loop]);
+  }, [playing, loop, ramp, lo, groupFrom]);
 
   const live = useRef({ mode, playing, groups, practise, speed, score });
   live.current = { mode, playing, groups, practise, speed, score };
@@ -409,13 +429,27 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   }, []);
   const input = useInstrumentInput({ instrument, tuning: learnerTrack.tuning, voice: learnerTrack.voice, surface: 'notes', colour: '#a0beff', onNote });
   // Wait for me on a real instrument: the microphone hears the note the music is waiting for. Other sounds (the
-  // accompaniment from the speakers) are ignored, so they are never counted as misses.
-  const micHeard = useCallback((midi: number) => {
+  // accompaniment from the speakers) are never counted as misses; once the music has stopped to wait,
+  // nothing else is playing, so what was heard is said.
+  const wanted = () => {
     const { mode: m, playing: pl, groups: gs } = live.current;
-    const g = gs[wait.current.idx];
-    if (m === 'wait' && pl && g && g.midis.has(midi)) onNote({ midi, on: true });
+    return m === 'wait' && pl ? gs[wait.current.idx] : undefined;
+  };
+  const allHeard = () => {
+    const g = wanted();
+    for (const midi of g?.midis ?? []) onNote({ midi, on: true });
+  };
+  const micHeard = useCallback((midi: number) => {
+    const g = wanted();
+    if (!g) return;
+    // The same note in two octaves is one note to a microphone.
+    if (new Set([...g.midis].map(mod12)).size === 1 && g.midis.size > 1 && g.midis.has(midi)) allHeard();
+    else if (g.midis.has(midi)) onNote({ midi, on: true });
+    else if (waitingRef.current) setHeard(midi);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const mic = useMicNotes(micHeard);
+  const mic = useMicNotes(micHeard, { wanted: () => (waitingRef.current ? [...(wanted()?.midis ?? [])] : null), heard: allHeard });
+  useKeepAwake(playing);
   useEffect(() => {
     if (mode !== 'wait') mic.stop();
   }, [mode, mic.stop]);
@@ -435,16 +469,16 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       setLoading(false);
     }
     let from = p.beat();
-    if (from >= end - 1e-3) from = 0;
+    if (from >= hi - 1e-3 || from < lo) from = lo;
     const practising = mode !== 'watch';
-    if (from <= 1e-3) {
-      from = 0;
-      wait.current = { idx: 0, got: new Set() };
+    if (from <= lo + 1e-3) {
+      from = lo;
+      passes.current = 0;
+      wait.current = { idx: groupFrom(lo), got: new Set() };
       hits.current = new Set();
-      setTally(practising ? { hit: 0, miss: 0, total: score.notes.filter((n) => practise.has(n.track)).length } : null);
+      setTally(practising ? { hit: 0, miss: 0, total: score.notes.filter((n) => practise.has(n.track) && n.start >= lo - 1e-3 && n.start < hi - 1e-3).length } : null);
     } else if (mode === 'wait') {
-      const i = groups.findIndex((g) => g.start >= from - 1e-3);
-      wait.current = { idx: i < 0 ? groups.length : i, got: new Set() };
+      wait.current = { idx: groupFrom(from), got: new Set() };
     }
     setWaiting(null);
     p.play(from);
@@ -453,17 +487,29 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const restart = () => {
     const p = player.current!;
     p.pause();
-    p.play(0);
+    p.play(lo);
     p.pause();
     setPlaying(false);
     setWaiting(null);
     setTally(null);
-    wait.current = { idx: 0, got: new Set() };
+    setHeard(null);
+    wait.current = { idx: groupFrom(lo), got: new Set() };
   };
   useEffect(() => {
     restart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, practise]);
+  }, [mode, practise, lo, hi]);
+  // Moves past a note that will not come: a microphone that cannot hear it, or a stretch too far.
+  const skip = () => {
+    const g = groups[wait.current.idx];
+    if (!g) return;
+    const owed = g.midis.size - wait.current.got.size;
+    wait.current = { idx: wait.current.idx + 1, got: new Set() };
+    setTally((t) => (t ? { ...t, miss: t.miss + owed } : t));
+    setWaiting(null);
+    setHeard(null);
+    player.current!.play(g.start);
+  };
 
   // Keys and strings lit by the music: what sounds now, in its part's colour.
   const [playLit, setPlayLit] = useState<{ keys: Map<number, string>; neck: Map<string, string> }>({ keys: new Map(), neck: new Map() });
@@ -604,6 +650,16 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
             {mic.state === 'on' ? 'Stop listening' : mic.state === 'asking' ? 'Asking for the microphone…' : 'Hear my instrument'}
           </button>
         )}
+        {mode === 'wait' && mic.state === 'on' && (
+          <span className="mic-level" aria-hidden title="How loud the microphone hears you">
+            <span style={{ transform: `scaleX(${mic.level})` }} />
+          </span>
+        )}
+        {waiting && (
+          <button className="btn btn--ghost" onClick={skip}>
+            Skip
+          </button>
+        )}
         {hands && (
           <div className="seg seg--quiet" role="radiogroup" aria-label="Which hand you play">
             {(
@@ -636,7 +692,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         <label className="field field--inline">
           <span className="field__label">Speed</span>
           <select className="select select--sm" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-            {[0.25, 0.5, 0.75, 1].map((x) => (
+            {[...new Set([0.25, 0.5, 0.75, 1, speed])].sort((a, b) => a - b).map((x) => (
               <option key={x} value={x}>
                 {Math.round(x * 100)}%
               </option>
@@ -646,6 +702,47 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         <label className="field--check pg__check">
           <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
         </label>
+        {loop && (
+          <>
+            {barCount > 1 && (
+              <div className="study__bars" role="group" aria-label="Bars to loop">
+                <label className="field field--inline">
+                  <span className="field__label">From bar</span>
+                  <select className="select select--sm" value={firstBar} onChange={(e) => setBars([Number(e.target.value), Math.max(Number(e.target.value), lastBar)])}>
+                    {Array.from({ length: barCount }, (_, i) => (
+                      <option key={i} value={i}>
+                        {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field field--inline">
+                  <span className="field__label">to</span>
+                  <select className="select select--sm" value={lastBar} onChange={(e) => setBars([firstBar, Number(e.target.value)])}>
+                    {Array.from({ length: barCount - firstBar }, (_, i) => (
+                      <option key={i} value={firstBar + i}>
+                        {firstBar + i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            <label className="field--check pg__check">
+              <input
+                type="checkbox"
+                checked={ramp}
+                onChange={(e) => {
+                  setRamp(e.target.checked);
+                  passes.current = 0;
+                  // There has to be somewhere to climb from.
+                  if (e.target.checked && speed >= 1) setSpeed(0.5);
+                }}
+              />{' '}
+              Speed up
+            </label>
+          </>
+        )}
         {keys && (
           <label className="field--check pg__check">
             <input type="checkbox" checked={names} onChange={(e) => setNames(e.target.checked)} /> Note names
@@ -656,7 +753,7 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         {waiting
           ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.${mic.state === 'on' ? ' The microphone is listening.' : ''}${mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available, so play on the fretboard or with a MIDI keyboard.' : ''}`
           : tally
-            ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.`
+            ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.${tally.last !== undefined ? ` Last time round: ${tally.last}.` : ''}`
             : mode === 'watch'
               ? 'Watch and listen first. Then choose Play along, or Wait for me to have the music wait for each note.'
               : mode === 'wait'

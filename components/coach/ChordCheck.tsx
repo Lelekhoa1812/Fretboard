@@ -9,6 +9,7 @@ import { logEvent, markActive } from '@/lib/progress/store';
 import { typeset } from '../Typeset';
 import { useWorkbench } from '../state';
 import { IconMic, IconStop } from '../icons';
+import { openMic } from '@/lib/device';
 
 type Phase = 'idle' | 'asking' | 'listening' | 'done' | 'denied' | 'unsupported' | 'timeout';
 
@@ -57,7 +58,7 @@ export function ChordCheck({ chords, onAsk }: { chords: string[]; onAsk: (text: 
     setVerdict(null);
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await openMic({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     } catch (e) {
       return setPhase((e as DOMException)?.name === 'NotAllowedError' ? 'denied' : 'unsupported');
     }

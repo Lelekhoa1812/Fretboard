@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { markActive } from '../progress/store';
 import { click, now } from './synth';
+import { keepAwake } from '../device';
 
 /**
  * A metronome that keeps time wherever you are in the app. Clicks are scheduled a little ahead on
@@ -118,6 +119,7 @@ function load() {
 }
 
 let timer: ReturnType<typeof setInterval> | undefined;
+let letSleep = () => {};
 let place: Position = { bar: 0, beat: 0, sub: 0 };
 let nextAt = 0;
 const pending = new Set<ReturnType<typeof setTimeout>>();
@@ -160,10 +162,13 @@ export function startMetronome() {
   markActive();
   schedule();
   timer = setInterval(schedule, 40);
+  letSleep();
+  letSleep = keepAwake();
   emit();
 }
 
 export function stopMetronome() {
+  letSleep();
   clearInterval(timer);
   pending.forEach(clearTimeout);
   pending.clear();

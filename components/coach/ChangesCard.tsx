@@ -13,6 +13,7 @@ import { useShell } from '../shell';
 import { useWorkbench } from '../state';
 import { IconMic } from '../icons';
 import { voiceChords } from './RhythmPlayer';
+import { openMic } from '@/lib/device';
 
 type Phase = 'ready' | 'asking' | 'running' | 'done' | 'nomic';
 const SECONDS = 60;
@@ -112,7 +113,7 @@ export function ChangesCard({ chords, onAsk, interactive = true }: { chords: [st
     setPhase('asking');
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await openMic({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     } catch {
       return setPhase('nomic');
     }

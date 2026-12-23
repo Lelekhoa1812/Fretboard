@@ -104,7 +104,8 @@ export function createPlayer(initial: Score, o: { onEnd?: () => void } = {}): Pl
       schedule();
     },
     pause() {
-      if (running) b0 = Math.max(0, beatAt(now()));
+      // In the moment before a loop comes round, the clock has not yet reached its start again.
+      if (running) b0 = Math.max(b0, beatAt(now()));
       running = false;
       clearInterval(timer);
       cancelPending();

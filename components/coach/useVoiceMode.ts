@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BargeIn, DEFAULT_ENDPOINT, Endpointer, isBackchannel } from '@/lib/voice/endpoint';
 import { speakable, takeSentences } from '@/lib/voice/speakable';
 import { downsample, encodeWav, toBase64 } from '@/lib/voice/wav';
+import { openMic } from '@/lib/device';
 
 /*
  * Hands-free conversation with the coach: listen → send → speak the answer as
@@ -214,7 +215,7 @@ export function useVoiceMode({
 
   const ensureMic = useCallback(async () => {
     if (mic.current) return mic.current;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await openMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const ctx = new AudioContext();
     // ~32 ms frames: one RMS value and the raw samples per message.
     const code = `class F extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(${Math.round(0.032 * 48000)});this.n=0;this.size=Math.round(sampleRate*0.032)}

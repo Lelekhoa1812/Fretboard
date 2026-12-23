@@ -17,6 +17,8 @@ export interface OnsetOptions {
 export interface OnsetDetector {
   /** Feed one frame: a MIDI note with its offset in cents, or null for silence or no clear pitch. Returns the onset note, if one starts now. */
   push(midi: number | null, cents: number): number | null;
+  /** The player struck again: the next steady reading counts, even of the note still ringing. */
+  rearm(): void;
   reset(): void;
 }
 
@@ -55,11 +57,35 @@ export function createOnsetDetector(o: OnsetOptions = {}): OnsetDetector {
       }
       return null;
     },
+    rearm() {
+      candidate = null;
+      count = 0;
+      sounding = null;
+    },
     reset() {
       candidate = null;
       count = 0;
       sounding = null;
       silent = 0;
     },
+  };
+}
+
+/**
+ * Hears a new pluck or bow stroke as a sudden rise in level, which a pitch reading alone cannot:
+ * struck again while ringing, a note keeps the same pitch and never falls silent.
+ */
+export function createAttackDetector(o: { rise?: number; floor?: number; gap?: number } = {}) {
+  const rise = o.rise ?? 1.7;
+  const floor = o.floor ?? 0.02;
+  /** Frames after an attack in which the same stroke may still be getting louder. */
+  const gap = o.gap ?? 4;
+  let last = 0;
+  let since = gap;
+  return (level: number): boolean => {
+    const struck = since >= gap && level > floor && level > last * rise;
+    since = struck ? 0 : since + 1;
+    last = level;
+    return struck;
   };
 }

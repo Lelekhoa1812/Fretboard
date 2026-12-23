@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { SAMPLE_NOTES, VOICE_BY_ID } from './audio/voices';
+import { keepSaved } from './device';
 
 /** Installing the app and using it without a connection. */
 
@@ -10,6 +11,8 @@ export function useOffline(voice: string) {
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) return;
     let gone = false;
+    // An installed app is one the learner means to keep, with what they saved in it.
+    if (matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone) keepSaved();
     const id = setTimeout(async () => {
       try {
         await navigator.serviceWorker.register('/sw.js');

@@ -128,4 +128,15 @@ export function verdictText(v: Verdict, target: string): string {
   }
 }
 
+/**
+ * Whether every one of these notes is sounding: what "Wait for me" needs of a chord. Each must
+ * stand well above what is left, so noise, which fills every note, is not taken for a chord.
+ */
+export function hearsAll(chromaVec: number[], midis: number[]): boolean {
+  const wanted = new Set(midis.map(mod12));
+  const rest = chromaVec.filter((_, i) => !wanted.has(i));
+  const background = rest.reduce((a, v) => a + v, 0) / (rest.length || 1);
+  return [...wanted].every((pc) => chromaVec[pc] >= 0.25 && chromaVec[pc] >= background * 2.5);
+}
+
 export const _test = { listenable, mod12 };
