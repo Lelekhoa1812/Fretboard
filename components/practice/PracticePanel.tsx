@@ -29,6 +29,7 @@ import { planHandout, printHandout } from '@/lib/lessons/handout';
 import type { Level } from '@/lib/theory/rhythm';
 import { useWorkbench } from '../state';
 import { Backup } from './Backup';
+import { RhythmTap } from './RhythmTap';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
 import { LEVELS } from '../coach/LevelPicker';
 
@@ -90,6 +91,7 @@ export function PracticePanel({ onAskCoach, onAsk, onOpenLesson }: { onAskCoach:
 
       <Plan p={p} onAskCoach={onAskCoach} />
       <FindNotes />
+      <RhythmTap />
       <LearnedReviews />
       <Skills />
 

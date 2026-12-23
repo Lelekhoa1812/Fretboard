@@ -6731,3 +6731,82 @@ tspan.acc {
     min-height: 44px;
   }
 }
+
+/* Tap the rhythm: settings, a large pad to tap, and what was tapped against what was heard. */
+.taprhythm {
+  margin-top: var(--s-5);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--rule);
+}
+.taprhythm__set,
+.taprhythm__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.taprhythm__pad {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  margin-top: var(--s-3);
+  border: 2px solid var(--rule-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.taprhythm__pad--go {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.taprhythm__pad:active {
+  transform: scale(0.99);
+}
+.taprhythm__status {
+  margin: var(--s-3) 0 0;
+}
+.taprhythm__status:empty {
+  display: none;
+}
+.taprhythm__map {
+  margin: var(--s-3) 0 0;
+}
+.taprhythm__map svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+}
+.taprhythm__map line {
+  stroke: var(--rule);
+  vector-effect: non-scaling-stroke;
+}
+.taprhythm__map .taprhythm__bar {
+  stroke: var(--rule-strong);
+}
+.taprhythm__note {
+  fill: var(--accent);
+}
+.taprhythm__missed {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+.taprhythm__tap {
+  fill: currentColor;
+}
+.taprhythm__map figcaption {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+@media (max-width: 767px) {
+  .taprhythm .btn,
+  .taprhythm .select {
+    min-height: 44px;
+  }
+}
