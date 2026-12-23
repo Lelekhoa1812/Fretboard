@@ -21,3 +21,15 @@ describe('a finger word at the end of a numbered line', () => {
     expect(findIssue(step(list), guitar, true)).toBeNull();
   });
 });
+
+describe('a scale written with octaves', () => {
+  // It was taken for a list of string tunings, and the answer was corrected.
+  it('is not read as the strings of a tuning', () => {
+    expect(findIssue(step('**G2 - A2 - B2 - C3 - D3 - E3 - F♯3 - G3**'), guitar, true)).toBeNull();
+    expect(findIssue(step('A2 - C3 - D3 - E3 - G3 - A3'), guitar, true)).toBeNull();
+  });
+  it('still catches a tuning the app does not have', () => {
+    const found = findIssue(step('Tune the strings C2-G2-C3-F3-A3-D4.'), guitar, true);
+    expect(found && found !== 'defer' && found.problem).toMatch(/as strings/);
+  });
+});

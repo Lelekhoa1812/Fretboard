@@ -475,6 +475,9 @@ export function findIssue(step: StepView, ws: Workspace, final = true): Issue | 
     const tuned = new Set(TUNINGS_OF(ws.instrument).flatMap((t) => t.strings));
     for (const run of text.matchAll(PITCH_RUN)) {
       const pitches = [...run[0].matchAll(PITCH)].map((m) => 12 * (Number(m[3]) + 1) + pc(parseNote(`${m[1]}${m[2]}`)!));
+      // A scale written with octaves moves mostly by step; strings are mostly a third or more apart.
+      const steps = pitches.slice(1).map((p, i) => Math.abs(p - pitches[i]!));
+      if (steps.filter((d) => d <= 2).length * 2 > steps.length) continue;
       if (pitches.some((p) => !tuned.has(p))) {
         const real = TUNINGS_OF(ws.instrument).map((t) => t.name).join('; ');
         return { mode: 'stop', problem: `Your answer lists the notes "${run[0]}" as strings, but the app's ${ws.instrument} tunings are ${real}.`, says: 'lists the strings of a tuning exactly as the app gives it (or says it has no verified list)' };
