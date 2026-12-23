@@ -6646,3 +6646,19 @@ tspan.acc {
   background: var(--accent);
   transform-origin: left;
 }
+
+.study__weak {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.study__weak .btn {
+  min-height: 32px;
+}
+@media (max-width: 767px) {
+  .study__weak .btn {
+    min-height: 44px;
+  }
+}

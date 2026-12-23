@@ -279,6 +279,11 @@ export function pluck(midi: number) {
   strum([midi], { gapMs: 0 });
 }
 
+/** How long after it is played a sound is heard, as far as the browser knows, in seconds. */
+export function outputDelay(): number {
+  return ctx ? ctx.outputLatency || ctx.baseLatency || 0 : 0;
+}
+
 export function now(): number {
   return audio().currentTime;
 }

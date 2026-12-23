@@ -33,6 +33,8 @@ export function createPlayer(initial: Score, o: { onEnd?: () => void } = {}): Pl
   let silent = new Set<number>();
   let loop: [number, number] | null = null;
   let running = false;
+  /** A loop has been booked ahead: until its start is reached, the old pass is still sounding. */
+  let wrapped = false;
   let openEnded = false;
   let t0 = 0; // audio time at beat b0
   let b0 = 0;
@@ -79,6 +81,7 @@ export function createPlayer(initial: Score, o: { onEnd?: () => void } = {}): Pl
         b0 = loop[0];
         t0 = at;
         scheduledTo = loop[0];
+        wrapped = true;
       } else if (beatAt(now()) >= end) {
         running = false;
         clearInterval(timer);
@@ -90,6 +93,7 @@ export function createPlayer(initial: Score, o: { onEnd?: () => void } = {}): Pl
 
   const restart = (from: number) => {
     cancelPending();
+    wrapped = false;
     b0 = from;
     t0 = now() + 0.05;
     scheduledTo = from;
@@ -106,11 +110,17 @@ export function createPlayer(initial: Score, o: { onEnd?: () => void } = {}): Pl
     pause() {
       // In the moment before a loop comes round, the clock has not yet reached its start again.
       if (running) b0 = Math.max(b0, beatAt(now()));
+      wrapped = false;
       running = false;
       clearInterval(timer);
       cancelPending();
     },
-    beat: () => (running ? Math.max(b0, beatAt(now())) : b0),
+    beat: () => {
+      if (!running) return b0;
+      const beat = beatAt(now());
+      if (beat >= b0) return beat;
+      return wrapped && loop ? beat + loop[1] - loop[0] : b0;
+    },
     playing: () => running,
     setScore(s) {
       score = s;

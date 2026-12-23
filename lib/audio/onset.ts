@@ -30,6 +30,8 @@ export function createOnsetDetector(o: OnsetOptions = {}): OnsetDetector {
   let count = 0;
   let sounding: number | null = null;
   let silent = 0;
+  /** The note that was ringing when the player struck again. */
+  let struck: number | null = null;
 
   return {
     push(midi, cents) {
@@ -51,18 +53,22 @@ export function createOnsetDetector(o: OnsetOptions = {}): OnsetDetector {
         candidate = midi;
         count = 1;
       }
-      if (count === agree && midi !== sounding) {
+      // Straight after a stroke the old note can still be in the reading, so it needs one frame more.
+      if (count === (midi === struck ? agree + 1 : agree) && midi !== sounding) {
         sounding = midi;
+        struck = null;
         return midi;
       }
       return null;
     },
     rearm() {
+      struck = sounding;
       candidate = null;
       count = 0;
       sounding = null;
     },
     reset() {
+      struck = null;
       candidate = null;
       count = 0;
       sounding = null;

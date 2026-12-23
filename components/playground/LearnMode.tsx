@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INSTRUMENT_BY_ID } from '@/lib/theory/instruments';
-import { loadVoice, voiceReady } from '@/lib/audio/synth';
+import { click, loadVoice, now, outputDelay, stopAll, voiceReady } from '@/lib/audio/synth';
+import { markActive } from '@/lib/progress/store';
+import { credit, loadResults, newPass, result, saveResult, tellable, timingText, WINDOW, type Pass, type Result } from '@/lib/playground/playalong';
 import { mod12, noteFromPc, noteLabel } from '@/lib/theory/notes';
 import { fingerFor } from '@/lib/music/parts';
 import { createPlayer, type Player } from '@/lib/playground/player';
@@ -327,7 +329,8 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
 
   const player = useRef<Player | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
-  if (!player.current && typeof window !== 'undefined') player.current = createPlayer(score, { onEnd: () => setPlaying(false) });
+  const ended = useRef<() => void>(() => {});
+  if (!player.current && typeof window !== 'undefined') player.current = createPlayer(score, { onEnd: () => ended.current() });
   useEffect(() => () => player.current?.dispose(), []);
   useEffect(() => player.current?.setScore(score), [score]);
   useEffect(() => player.current?.setSpeed(speed), [speed]);
@@ -352,7 +355,62 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   }, [groups]);
   // The last wrong note in Wait for me, so the learner hears what they played and which way to go.
   const [heard, setHeard] = useState<number | null>(null);
-  const hits = useRef(new Set<PNote>());
+  // ---- Play along: what was heard, when, and what that says. ----
+  const pass = useRef<Pass>(newPass());
+  /** Notes of the next time round, played a moment before the loop turns. */
+  const early = useRef<Pass>(newPass());
+  /** The time round before, still open for a note that is only now being read. */
+  const before = useRef<{ pass: Pass; notes: PNote[] } | null>(null);
+  const judged = useRef<PNote[]>([]);
+  const counting = useRef<{ startAt: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [countingIn, setCountingIn] = useState(false);
+  const closing = useRef<{ at: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [report, setReport] = useState<(Result & { best: number | null }) | null>(null);
+  const pieceKey = `${score.title}|${instrument}|${[...practise].sort().join()}`;
+  const secondsPerBeat = 60 / (score.bpm * speed);
+  const finishPass = useRef<(p: Pass, notes: PNote[]) => void>(() => {});
+  finishPass.current = (done, notes) => {
+    // Nothing heard at all is someone listening, not a score of nought.
+    if (!done.hits.size) return;
+    const r = result(done, notes, barLength);
+    const whole = !loop || (firstBar === 0 && lastBar === barCount - 1);
+    setReport({ ...r, best: whole ? saveResult(localStorage, pieceKey, r).best : null });
+    setTally((t) => (t ? (t.last === undefined ? { ...t, hit: r.hit } : { ...t, last: r.hit }) : t));
+  };
+  const cancelCount = () => {
+    if (counting.current) {
+      clearTimeout(counting.current.timer);
+      counting.current = null;
+      stopAll();
+    }
+    setCountingIn(false);
+  };
+  const cancelClosing = () => {
+    if (closing.current) clearTimeout(closing.current.timer);
+    closing.current = null;
+  };
+  useEffect(
+    () => () => {
+      cancelCount();
+      cancelClosing();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  ended.current = () => {
+    setPlaying(false);
+    if (mode !== 'along') return;
+    cancelClosing();
+    const done = pass.current;
+    const notes = judged.current;
+    closing.current = {
+      at: now(),
+      timer: setTimeout(() => {
+        closing.current = null;
+        finishPass.current(done, notes);
+      }, 800),
+    };
+  };
   const waitingRef = useRef<number[] | null>(null);
   waitingRef.current = waiting;
   useEffect(() => {
@@ -383,8 +441,13 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       if (beat < last - 0.5) {
         passes.current++;
         wait.current = { idx: groupFrom(lo), got: new Set() };
-        hits.current = new Set();
-        setTally((t) => (t ? { ...t, hit: 0, miss: 0, last: t.hit } : t));
+        const done = pass.current;
+        const notes = judged.current;
+        before.current = { pass: done, notes };
+        pass.current = early.current;
+        early.current = newPass();
+        setTally((t) => (t ? { ...t, hit: pass.current.hits.size, miss: 0, last: done.hits.size } : t));
+        setTimeout(() => finishPass.current(done, notes), 800);
         if (ramp && passes.current % 2 === 0) setSpeed((x) => Math.min(1, Math.round((x + 0.1) * 100) / 100));
       }
       last = beat;
@@ -394,11 +457,20 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     return () => cancelAnimationFrame(raf);
   }, [playing, loop, ramp, lo, groupFrom]);
 
-  const live = useRef({ mode, playing, groups, practise, speed, score });
-  live.current = { mode, playing, groups, practise, speed, score };
-  const onNote = useCallback((e: NoteEvent) => {
+  const live = useRef({ mode, playing, groups, speed, score, lo, hi, loop });
+  live.current = { mode, playing, groups, speed, score, lo, hi, loop };
+  /** Where the music is, counting down to the first beat and on past the last. */
+  const beatNow = () => {
+    const { score: s, speed: sp, lo: from, hi: to } = live.current;
+    const bps = (s.bpm * sp) / 60;
+    if (counting.current) return from - Math.max(0, counting.current.startAt - now()) * bps;
+    if (closing.current) return to + (now() - closing.current.at) * bps;
+    return player.current!.beat();
+  };
+  /** `ago` is how long since the note was struck: nought from the screen or a MIDI key, more from the microphone. */
+  const onNote = useCallback((e: NoteEvent, ago = 0) => {
     if (!e.on) return;
-    const { mode: m, playing: pl, groups: gs, practise: pr, speed: sp, score: s } = live.current;
+    const { mode: m, playing: pl, groups: gs, speed: sp, score: s, lo: from, hi: to, loop: looping } = live.current;
     const p = player.current!;
     const b = p.beat();
     if (m === 'wait' && pl) {
@@ -419,44 +491,55 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
         if (g && b >= g.start - 0.75) setHeard(e.midi);
         setTally((t) => (t ? { ...t, miss: t.miss + 1 } : t));
       }
-    } else if (m === 'along' && pl) {
-      // Within a sixth of a second of a note owed counts as a hit.
-      const tol = (0.17 * s.bpm * sp) / 60;
-      const n = s.notes.find((x) => pr.has(x.track) && x.midi === e.midi && !hits.current.has(x) && Math.abs(x.start - b) <= tol);
-      if (n) hits.current.add(n);
-      setTally((t) => (t ? (n ? { ...t, hit: t.hit + 1 } : { ...t, miss: t.miss + 1 }) : t));
+    } else if (m === 'along' && (pl || closing.current)) {
+      const spb = 60 / (s.bpm * sp);
+      const at = beatNow() - (ago + outputDelay()) / spb;
+      const window = ago ? WINDOW.mic : WINDOW.keys;
+      const round = to - from;
+      // A note on the turn of a loop may belong to the pass just ended, or to the one about to start.
+      if (looping && before.current && at < from && credit(before.current.pass, before.current.notes, e.midi, at + round, spb, window, ago > 0)) return;
+      let ok = credit(pass.current, judged.current, e.midi, at, spb, window, ago > 0);
+      if (!ok && looping) ok = credit(early.current, judged.current, e.midi, at - round, spb, window, ago > 0);
+      if (ok) markActive();
+      // A microphone also hears the room and the speakers, so what it cannot place is not a mistake.
+      setTally((t) => (t ? (ok ? { ...t, hit: pass.current.hits.size } : ago ? t : { ...t, miss: t.miss + 1 }) : t));
     }
   }, []);
   const input = useInstrumentInput({ instrument, tuning: learnerTrack.tuning, voice: learnerTrack.voice, surface: 'notes', colour: '#a0beff', onNote });
-  // Wait for me on a real instrument: the microphone hears the note the music is waiting for. Other sounds (the
-  // accompaniment from the speakers) are never counted as misses; once the music has stopped to wait,
-  // nothing else is playing, so what was heard is said.
+  // On a real instrument, the microphone hears the player. In Wait for me only the note waited for counts,
+  // and once the music has stopped to wait, anything else heard is said. In Play along each note is timed.
   const wanted = () => {
-    const { mode: m, playing: pl, groups: gs } = live.current;
-    return m === 'wait' && pl ? gs[wait.current.idx] : undefined;
+    const { mode: m, playing: pl, groups: gs, speed: sp, score: s } = live.current;
+    if (!pl) return undefined;
+    if (m === 'wait') return gs[wait.current.idx];
+    if (m !== 'along') return undefined;
+    const spb = 60 / (s.bpm * sp);
+    const at = beatNow();
+    return gs.find((g) => g.start > at - 0.9 / spb && g.start < at + 0.2 / spb && judged.current.some((n) => !pass.current.hits.has(n) && Math.abs(n.start - g.start) < 0.05));
   };
-  const allHeard = () => {
-    const g = wanted();
-    for (const midi of g?.midis ?? []) onNote({ midi, on: true });
+  const allHeard = (ago: number) => {
+    for (const midi of wanted()?.midis ?? []) onNote({ midi, on: true }, ago);
   };
-  const micHeard = useCallback((midi: number) => {
+  const micHeard = useCallback((midi: number, ago: number) => {
+    if (live.current.mode === 'along') return onNote({ midi, on: true }, ago);
     const g = wanted();
     if (!g) return;
     // The same note in two octaves is one note to a microphone.
-    if (new Set([...g.midis].map(mod12)).size === 1 && g.midis.size > 1 && g.midis.has(midi)) allHeard();
-    else if (g.midis.has(midi)) onNote({ midi, on: true });
+    if (new Set([...g.midis].map(mod12)).size === 1 && g.midis.size > 1 && g.midis.has(midi)) allHeard(ago);
+    else if (g.midis.has(midi)) onNote({ midi, on: true }, ago);
     else if (waitingRef.current) setHeard(midi);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const mic = useMicNotes(micHeard, { wanted: () => (waitingRef.current ? [...(wanted()?.midis ?? [])] : null), heard: allHeard });
+  const mic = useMicNotes(micHeard, { wanted: () => (waitingRef.current || live.current.mode === 'along' ? [...(wanted()?.midis ?? [])] : null), heard: allHeard });
   useKeepAwake(playing);
   useEffect(() => {
-    if (mode !== 'wait') mic.stop();
+    if (mode === 'watch') mic.stop();
   }, [mode, mic.stop]);
 
   const play = async () => {
     const p = player.current!;
     if (playing) {
+      cancelCount();
       p.pause();
       setPlaying(false);
       setWaiting(null);
@@ -471,21 +554,46 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     let from = p.beat();
     if (from >= hi - 1e-3 || from < lo) from = lo;
     const practising = mode !== 'watch';
+    cancelClosing();
     if (from <= lo + 1e-3) {
       from = lo;
       passes.current = 0;
       wait.current = { idx: groupFrom(lo), got: new Set() };
-      hits.current = new Set();
-      setTally(practising ? { hit: 0, miss: 0, total: score.notes.filter((n) => practise.has(n.track) && n.start >= lo - 1e-3 && n.start < hi - 1e-3).length } : null);
+      pass.current = newPass();
+      early.current = newPass();
+      before.current = null;
+      setReport(null);
+      let mine = score.notes.filter((n) => practise.has(n.track) && n.start >= lo - 1e-3 && n.start < hi - 1e-3);
+      if (mode === 'along' && mic.state === 'on') mine = tellable(mine, score.notes.filter((n) => !practise.has(n.track) && !score.tracks.find((t) => t.id === n.track)?.muted));
+      judged.current = mine;
+      setTally(practising ? { hit: 0, miss: 0, total: mine.length } : null);
     } else if (mode === 'wait') {
       wait.current = { idx: groupFrom(from), got: new Set() };
     }
     setWaiting(null);
-    p.play(from);
     setPlaying(true);
+    if (mode !== 'along' || from > lo + 1e-3) return p.play(from);
+    // A bar of clicks first, so the first note can be played in time.
+    const beats = score.meter[0];
+    const each = (barLength / beats) * secondsPerBeat;
+    const first = now() + 0.1;
+    for (let i = 0; i < beats; i++) click(first + i * each, i === 0);
+    const startAt = first + beats * each;
+    setCountingIn(true);
+    counting.current = {
+      startAt,
+      timer: setTimeout(() => {
+        counting.current = null;
+        setCountingIn(false);
+        p.play(lo);
+      }, (startAt - now() - 0.05) * 1000),
+    };
   };
   const restart = () => {
     const p = player.current!;
+    cancelCount();
+    cancelClosing();
+    setReport(null);
     p.pause();
     p.play(lo);
     p.pause();
@@ -577,7 +685,8 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
   const parts = arranged.parts && arranged.parts.length > 1 ? arranged.parts : null;
   const others = score.tracks.filter((t) => !practise.has(t.id) && score.notes.some((n) => n.track === t.id));
   const othersOn = others.length && others.every((t) => t.instrument === instrument) ? ` on the ${inst.name.toLowerCase()}` : others.every((t) => t.voice === 'piano') ? ' on piano' : '';
-  const credit = open.original.info?.credit;
+  const byline = open.original.info?.credit;
+  const bestSoFar = useMemo(() => (typeof window === 'undefined' ? undefined : loadResults(localStorage)[pieceKey]?.best), [pieceKey, report]);
 
   return (
     <div className="study" ref={stageRef}>
@@ -589,15 +698,15 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
           <h3 tabIndex={-1}>{score.title}</h3>
           <p>
             {open.original.info?.composer ?? (keys ? '' : `Arranged for ${inst.name.toLowerCase()}`)}
-            {credit && (
+            {byline && (
               <>
                 {open.original.info?.composer ? ' · ' : ''}
                 {open.original.info?.url ? (
                   <a href={open.original.info.url} target="_blank" rel="noreferrer">
-                    {credit}
+                    {byline}
                   </a>
                 ) : (
-                  credit
+                  byline
                 )}
               </>
             )}
@@ -645,12 +754,12 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
             </button>
           ))}
         </div>
-        {mode === 'wait' && (
+        {mode !== 'watch' && (
           <button className="btn btn--ghost" aria-pressed={mic.state === 'on'} disabled={mic.state === 'asking' || mic.state === 'unsupported'} onClick={() => (mic.state === 'on' ? mic.stop() : void mic.start())}>
             {mic.state === 'on' ? 'Stop listening' : mic.state === 'asking' ? 'Asking for the microphone…' : 'Hear my instrument'}
           </button>
         )}
-        {mode === 'wait' && mic.state === 'on' && (
+        {mode !== 'watch' && mic.state === 'on' && (
           <span className="mic-level" aria-hidden title="How loud the microphone hears you">
             <span style={{ transform: `scaleX(${mic.level})` }} />
           </span>
@@ -752,14 +861,33 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
       <p ref={statusRef} className="study__status" aria-live="polite">
         {waiting
           ? `${heard !== null ? `${missHint(heard, waiting, name)} ` : ''}Play ${waiting.map(name).join(' and ')} to go on.${mic.state === 'on' ? ' The microphone is listening.' : ''}${mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available, so play on the fretboard or with a MIDI keyboard.' : ''}`
-          : tally
-            ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} missed` : ''}.${tally.last !== undefined ? ` Last time round: ${tally.last}.` : ''}`
+          : countingIn
+            ? 'Counting in…'
+            : tally
+              ? `${tally.hit} of ${tally.total} notes${tally.miss ? `, ${tally.miss} ${mode === 'along' ? 'wrong' : 'missed'}` : ''}.${tally.last !== undefined ? ` Last time round: ${tally.last}.` : ''}${report ? ` ${timingText(report.offsetMs)}${report.best !== null ? ` Best so far: ${Math.round(report.best * 100)}%.` : ''}` : ''}`
             : mode === 'watch'
               ? 'Watch and listen first. Then choose Play along, or Wait for me to have the music wait for each note.'
               : mode === 'wait'
                 ? 'Press Play: the music stops at each of your notes until you play it.'
-                : `Press Play and play your ${keys ? (hands ? 'hand' : 'part') : 'part'} in time; the app plays the rest.`}
+                : `Press Play and play your ${keys ? (hands ? 'hand' : 'part') : 'part'} in time after a bar of clicks; the app plays the rest.${mic.state === 'on' ? ' Headphones help, as the microphone also hears the speakers.' : mic.state === 'denied' || mic.state === 'unsupported' || mic.state === 'error' ? ' The microphone is not available.' : ''}${bestSoFar !== undefined ? ` Best so far: ${Math.round(bestSoFar * 100)}%.` : ''}`}
       </p>
+      {report && mode === 'along' && report.weak.length > 0 && barCount > 1 && (
+        <p className="study__weak">
+          <span>Work on:</span>
+          {report.weak.slice(0, 3).map((bar) => (
+            <button
+              key={bar}
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                setLoop(true);
+                setBars([bar, bar]);
+              }}
+            >
+              Loop bar {bar + 1}
+            </button>
+          ))}
+        </p>
+      )}
 
       <InstrumentSurface
         input={input}

@@ -17,6 +17,7 @@ export const BACKUP_KEYS = [
   'fretboard.playground.open',
   'fretboard.playground.tab',
   'fretboard.playground.instrument',
+  'fretboard.playalong.v1',
   'fretboard.main',
   'fretboard.welcomed',
   'fretboard.lesson.open',

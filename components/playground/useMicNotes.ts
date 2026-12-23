@@ -19,7 +19,7 @@ const EVERY_MS = 90;
  * One pitch at a time is all a note reading can give, so a chord is judged apart: when `wanted`
  * names two or more different notes, hearing all of them after a fresh stroke calls `onChord`.
  */
-export function useMicNotes(onNote: (midi: number) => void, chord?: { wanted: () => number[] | null; heard: () => void }) {
+export function useMicNotes(onNote: (midi: number, ago: number) => void, chord?: { wanted: () => number[] | null; heard: (ago: number) => void }) {
   const [state, setState] = useState<MicState>('off');
   /** How loud it is, 0 to 1, so the learner can see the microphone is hearing them. */
   const [level, setLevel] = useState(0);
@@ -64,6 +64,10 @@ export function useMicNotes(onNote: (midi: number) => void, chord?: { wanted: ()
     // A chord counts once per stroke: still ringing, it must not answer for the next one too.
     let struck = true;
     let chordFrames = 0;
+    // When the sound now being read began, so a note can be timed from its stroke, not its reading.
+    let began = 0;
+    let candidate = -1;
+    const agoOf = (t: number) => (t - began) / 1000 + 0.045;
     let raf = 0;
     let last = 0;
     let alive = true;
@@ -82,6 +86,7 @@ export function useMicNotes(onNote: (midi: number) => void, chord?: { wanted: ()
       if (attacked(rms)) {
         onsets.rearm();
         struck = true;
+        began = t;
       }
       if (rms <= 0.01) struck = true;
       const wanted = chordRef.current?.wanted() ?? null;
@@ -91,7 +96,7 @@ export function useMicNotes(onNote: (midi: number) => void, chord?: { wanted: ()
         if (chordFrames >= 2) {
           chordFrames = 0;
           struck = false;
-          chordRef.current!.heard();
+          chordRef.current!.heard(agoOf(t));
         }
         return;
       }
@@ -107,8 +112,13 @@ export function useMicNotes(onNote: (midi: number) => void, chord?: { wanted: ()
       // Still settling after a new pluck: neither a note nor silence yet.
       if (hz == null) return;
       const n = nearestNote(hz);
+      // A new pitch with no stroke behind it (a slur, a soft bow change) is timed from its first reading.
+      if (n.midi !== candidate) {
+        candidate = n.midi;
+        if (t - began > 400) began = t;
+      }
       const heard = onsets.push(n.midi, n.cents);
-      if (heard != null) onNoteRef.current(heard);
+      if (heard != null) onNoteRef.current(heard, agoOf(t));
     };
 
     stopRef.current = () => {

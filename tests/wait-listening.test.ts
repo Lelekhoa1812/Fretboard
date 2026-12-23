@@ -16,7 +16,14 @@ describe('a note struck again while it rings', () => {
     const d = createOnsetDetector();
     expect([d.push(64, 0), d.push(64, 0), d.push(64, 0)]).toEqual([null, 64, null]);
     d.rearm();
-    expect([d.push(64, 0), d.push(64, 0)]).toEqual([null, 64]);
+    expect([d.push(64, 0), d.push(64, 0), d.push(64, 0)]).toEqual([null, null, 64]);
+  });
+  it('does not count the old note again while a new one takes over', () => {
+    const d = createOnsetDetector();
+    d.push(64, 0);
+    d.push(64, 0);
+    d.rearm();
+    expect([d.push(64, 0), d.push(64, 0), d.push(65, 0), d.push(65, 0)]).toEqual([null, null, null, 65]);
   });
 });
 
