@@ -219,6 +219,37 @@ export function holdNote(midi: number, o: { voice?: string; gain?: number } = {}
   return { stop: () => release(n, audio().currentTime, v.release) };
 }
 
+/**
+ * Notes that sound on and on, to tune by ear against. A soft, plain tone with enough overtones to
+ * hear beats against it. It is not one of the sounds `stopAll` cuts: only `stop` ends it.
+ */
+export function drone(midis: number[]): { stop: () => void } {
+  const c = audio();
+  const out = c.createGain();
+  const filter = c.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 1400;
+  out.gain.setValueAtTime(0, c.currentTime);
+  out.gain.linearRampToValueAtTime(0.22 / Math.max(1, midis.length), c.currentTime + 0.4);
+  filter.connect(out).connect(master!);
+  const tones = midis.map((m) => {
+    const osc = c.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = midiToHz(m) * bend;
+    osc.connect(filter);
+    osc.start();
+    return osc;
+  });
+  return {
+    stop: () => {
+      out.gain.cancelScheduledValues(c.currentTime);
+      out.gain.setValueAtTime(out.gain.value, c.currentTime);
+      out.gain.linearRampToValueAtTime(0, c.currentTime + 0.15);
+      for (const t of tones) t.stop(c.currentTime + 0.2);
+    },
+  };
+}
+
 export function stopAll() {
   for (const s of active) {
     try {

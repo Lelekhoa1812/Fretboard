@@ -6662,3 +6662,51 @@ tspan.acc {
     min-height: 44px;
   }
 }
+
+/* Listen, for bowed strings: a drone to play against and the pitch of the last ten seconds. */
+.drone {
+  padding: 0 var(--s-4) var(--s-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.drone__fifth {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.drone__hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.trace {
+  margin: 0;
+  width: 100%;
+}
+.trace svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+}
+.trace__ok {
+  fill: var(--accent-wash);
+}
+.trace__mid {
+  stroke: var(--rule-strong);
+  vector-effect: non-scaling-stroke;
+}
+.trace__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.trace figcaption {
+  margin-top: 4px;
+  font-size: 0.875rem;
+}

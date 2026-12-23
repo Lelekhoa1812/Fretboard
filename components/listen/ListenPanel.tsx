@@ -7,7 +7,9 @@ import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
 import { INSTRUMENT_BY_ID, openTuning } from '@/lib/theory/instruments';
-import { loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
+import { drone, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
+import { addReading, intonation, intonationText, segments, TRACE_MS, type Reading } from '@/lib/audio/trace';
+import { useKeepAwake } from '@/lib/device';
 import { midiToHz, noteFromPc, noteLabel, parseInterval } from '@/lib/theory/notes';
 import { logEvent, markActive } from '@/lib/progress/store';
 import { IconMic, IconStop } from '../icons';
@@ -48,6 +50,8 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
   const [pitch, setPitch] = useState<{ midi: number; cents: number; hz: number } | null>(null);
   const [heard, setHeard] = useState<Heard | null>(null);
   const [history, setHistory] = useState<string[]>([]);
+  // What the last few seconds sounded like, for players who have no frets to hold them in tune.
+  const [trace, setTrace] = useState<{ at: number; readings: Reading[] }>({ at: 0, readings: [] });
   const [level, setLevel] = useState(0);
   // A reference note playing from a tapped string; the detector ignores the room while it sounds.
   const [sounding, setSounding] = useState<number | null>(null);
@@ -82,6 +86,7 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
     setMic((m) => (m === 'on' || m === 'asking' ? 'off' : m));
     setPitch(null);
     setLevel(0);
+    setTrace({ at: 0, readings: [] });
   }, []);
 
   useEffect(() => stop, [stop]);
@@ -151,8 +156,10 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
         const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate, { minHz: minHzRef.current });
         // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
         const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
-        if (hz == null) return;
-        const n = nearestNote(hz, a4Ref.current);
+        const sound = rms > 0.01 && !!r && r.clarity >= 0.85;
+        const n = hz == null ? null : nearestNote(hz, a4Ref.current);
+        setTrace((was) => ({ at: t, readings: addReading(was.readings, sound && n ? { t, midi: n.midi, cents: n.cents } : null, t) }));
+        if (hz == null || !n) return;
         setPitch({ ...n, hz });
         if (Math.abs(n.cents) <= 5) {
           if (!inTune || inTune.midi !== n.midi) inTune = { midi: n.midi, since: t, logged: false };
@@ -257,6 +264,8 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
         </div>
       )}
 
+      {mode === 'tuner' && inst?.family === 'bowed' && <Drone strings={tuning.strings} visible={visible} />}
+
       {mic !== 'on' ? (
         <div className="listen__start">
           <p className="listen__intro">
@@ -280,7 +289,10 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
             <span className="meter__bar" style={{ transform: `scaleX(${level})` }} />
           </div>
           {mode === 'tuner' ? (
-            <Tuner pitch={pitch} targetMidi={target} />
+            <>
+              <Tuner pitch={pitch} targetMidi={target} />
+              {inst?.family === 'bowed' && <PitchTrace at={trace.at} readings={trace.readings} />}
+            </>
           ) : (
             <div className="heard" aria-live="polite">
               {heard ? (
@@ -321,6 +333,70 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
         </div>
       )}
     </section>
+  );
+}
+
+/** The last ten seconds against the note: above the line is sharp, below is flat. */
+function PitchTrace({ at, readings }: { at: number; readings: Reading[] }) {
+  const { state } = useWorkbench();
+  const x = (t: number) => 300 - ((at - t) / TRACE_MS) * 300;
+  const y = (cents: number) => 40 - (Math.max(-50, Math.min(50, cents)) / 50) * 38;
+  return (
+    <figure className="trace">
+      <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Your pitch over the last ten seconds, sharp above the middle line and flat below it">
+        <rect className="trace__ok" x="0" y={y(5)} width="300" height={y(-5) - y(5)} />
+        <line className="trace__mid" x1="0" y1="40" x2="300" y2="40" />
+        {segments(readings).map((s) => (
+          <polyline key={s[0].t} className="trace__line" points={(s.length > 1 ? s : [s[0], { ...s[0], t: s[0].t + 60 }]).map((r) => `${x(r.t).toFixed(1)},${y(r.cents).toFixed(1)}`).join(' ')} />
+        ))}
+      </svg>
+      <figcaption>
+        {intonationText(intonation(readings))} Measured against equal temperament at A4 = {state.a4} Hz; a third tuned pure to a drone sits a little off the line.
+      </figcaption>
+    </figure>
+  );
+}
+
+const NOTE_CHOICES = Array.from({ length: 12 }, (_, i) => i);
+
+/** A held note to play against, the way string players train their ear. */
+function Drone({ strings, visible }: { strings: number[]; visible: boolean }) {
+  const { state } = useWorkbench();
+  const [root, setRoot] = useState(9); // A, the note the strings are tuned from
+  const [fifth, setFifth] = useState(false);
+  const [on, setOn] = useState(false);
+  useKeepAwake(on);
+  // In reach of a phone's speaker: the first such note at or above the instrument's lowest, never under C3.
+  const floor = Math.max(48, Math.min(...strings));
+  const midi = floor + ((((root - floor) % 12) + 12) % 12);
+  useEffect(() => {
+    if (!on) return;
+    const held = drone(fifth ? [midi, midi + 7] : [midi]);
+    return held.stop;
+  }, [on, midi, fifth, state.a4]);
+  useEffect(() => {
+    if (!visible) setOn(false);
+  }, [visible]);
+  return (
+    <div className="drone" role="group" aria-label="Drone">
+      <button className="btn btn--secondary" aria-pressed={on} onClick={() => setOn((v) => !v)}>
+        {on ? 'Stop drone' : 'Start drone'}
+      </button>
+      <label className="field field--inline">
+        <span className="field__label">Note</span>
+        <select className="select select--sm" value={root} onChange={(e) => setRoot(Number(e.target.value))}>
+          {NOTE_CHOICES.map((p) => (
+            <option key={p} value={p}>
+              {noteLabel(noteFromPc(p, state.accidentals))}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field--check drone__fifth">
+        <input type="checkbox" checked={fifth} onChange={(e) => setFifth(e.target.checked)} /> With fifth
+      </label>
+      {on && <p className="drone__hint">Wear headphones while the microphone is on, or it hears the drone instead of you.</p>}
+    </div>
   );
 }
 
