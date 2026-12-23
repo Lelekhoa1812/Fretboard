@@ -90,11 +90,11 @@ describe('a title that belongs to more than one artist', () => {
     { songId: 3, artist: 'Fingerstyle Guitar', title: 'Song (Fingerstyle)', tracks: [track(9000)] },
     { songId: 4, artist: 'Tiny C', title: 'Song', tracks: [track(10)] },
   ];
-  const stub = async (u: string) => (String(u).includes('/api/songs') ? new Response(JSON.stringify(list), { status: 200 }) : new Response('', { status: 404 }));
+  const stub = async (u: string) => (String(u).includes('/api/search') ? new Response(JSON.stringify({ records: list }), { status: 200 }) : new Response('', { status: 404 }));
 
   it('lists the recordings by how often they are played, leaving out arrangers', async () => {
-    const { searchSongsterrFull } = await import('@/lib/songs/tabpage');
-    const { versions, tabs } = await searchSongsterrFull('Song', undefined, { fetchImpl: stub as any });
+    const { findTabs } = await import('@/lib/songs/tabpage');
+    const { versions, tabs } = await findTabs('Song', undefined, { fetchImpl: stub as any });
     expect(versions.map((v) => v.artist)).toEqual(['Singer A', 'Band B', 'Tiny C']);
     expect(tabs.length).toBeGreaterThan(0);
   });

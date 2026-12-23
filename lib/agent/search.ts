@@ -1,5 +1,6 @@
 import { keysFor } from './direct';
 import { fetchPage } from './fetchpage';
+import { linkOnly } from '../songs/linkonly';
 
 /**
  * Web search through the FreeRouter gateway (POST /v1/search: Exa, Tavily or
@@ -32,6 +33,12 @@ interface SearchOptions {
 }
 
 export async function webSearch(query: string, opts: SearchOptions = {}): Promise<SearchOutcome> {
+  const found = await rawSearch(query, opts);
+  // From a site that does not allow reading it, a result is a link and nothing more.
+  return found.ok ? { ...found, hits: found.hits.map((h) => (linkOnly(h.url) ? { title: h.title, url: h.url } : h)) } : found;
+}
+
+async function rawSearch(query: string, opts: SearchOptions): Promise<SearchOutcome> {
   const ends = Date.now() + (opts.timeoutMs ?? 30_000);
   const spare = DIRECT_SEARCH.some((d) => keysFor(d.envPrefix).length > 0);
   // With somewhere else to ask, the gateway gets part of the time rather than all of it.
@@ -171,7 +178,7 @@ export async function readPages(urls: string[], opts: { timeoutMs?: number; maxC
   // A test that stands in for the network stands in for all of it.
   const own = opts.fetchPageImpl ?? (opts.fetchImpl ? null : fetchPage);
   await Promise.allSettled(
-    urls.map(async (url) => {
+    urls.filter((url) => !linkOnly(url)).map(async (url) => {
       const deadline = Date.now() + (opts.timeoutMs ?? 20_000);
       let text = await gatewayRead(url, (deadline - Date.now()) * (own ? 0.65 : 1), opts.fetchImpl ?? fetch).catch(() => null);
       if (!text && own && deadline - Date.now() > 1_000) text = await own(url, { timeoutMs: deadline - Date.now(), maxChars });

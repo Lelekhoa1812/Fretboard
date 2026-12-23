@@ -1,5 +1,5 @@
 /**
- * A small in-memory cache for lookups on other sites (Songsterr, Ultimate Guitar). A warm server
+ * A small in-memory cache for lookups on other sites (Songsterr's song search). A warm server
  * instance answers a song asked for again at once, asks those sites less often, and two requests
  * for the same page at the same moment share one fetch. Only useful answers are kept: an empty or
  * failed lookup is tried again next time.

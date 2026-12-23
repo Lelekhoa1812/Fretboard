@@ -49,7 +49,7 @@ export interface SourceCheck {
   tab?: { verdict: 'matches'; line: string };
 }
 
-export function SongCard({ song, arrangements, groove, check, onSend, interactive }: { song: SongInput; arrangements: Arrangement[]; groove: Rhythm | null; check?: SourceCheck | null; onSend: (t: string) => void; interactive: boolean }) {
+export function SongCard({ song, arrangements, groove, check, tabOffer, onSend, interactive }: { song: SongInput; arrangements: Arrangement[]; groove: Rhythm | null; check?: SourceCheck | null; tabOffer?: { title: string; artist: string; url: string }; onSend: (t: string) => void; interactive: boolean }) {
   const progress = useProgress();
   const { state, dispatch } = useWorkbench();
   const { revealNeck } = useShell();
@@ -97,6 +97,12 @@ export function SongCard({ song, arrangements, groove, check, onSend, interactiv
             </>
           )}
         </p>
+        {tabOffer && (
+          <p className="song__source">
+            Note for note, on Songsterr: <a href={tabOffer.url} target="_blank" rel="noopener noreferrer">{tabOffer.title}</a>
+            {tabOffer.artist ? ` by ${tabOffer.artist}` : ''}
+          </p>
+        )}
       </header>
 
       <div className="seg song__levels" role="radiogroup" aria-label="Version for your level">

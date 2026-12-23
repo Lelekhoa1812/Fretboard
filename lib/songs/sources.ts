@@ -29,7 +29,7 @@ export function siteTrust(url: string): { trust: Trust; why: string } {
 }
 
 /** Sites worth asking the search to look in first: the rated and edited ones. */
-export const TRUSTED_SITES = ['ultimate-guitar.com', 'songsterr.com', 'e-chords.com', 'chordie.com', 'azchords.com', 'guitartabs.cc', 'cifraclub.com', 'tabs4acoustic.com', 'hooktheory.com'];
+export const TRUSTED_SITES = ['e-chords.com', 'chordie.com', 'azchords.com', 'guitartabs.cc', 'cifraclub.com', 'tabs4acoustic.com', 'hooktheory.com'];
 
 const norm = (s: string) =>
   s

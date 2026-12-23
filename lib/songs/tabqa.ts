@@ -1,10 +1,7 @@
 /**
- * Checks on a found tab before the coach plays it: is it the song the user
- * asked for, who it is really by (tab sites mix up artist, title and
- * arranger), and what kind of part it is. A fingerstyle request deserves an
- * arrangement with a bass and a melody, not a lead line or strummed chords.
+ * Matching a tab-site entry to the song asked for, and working out who it is really by
+ * (tab sites mix up artist, title and arranger).
  */
-import type { Tab } from '../music/tab';
 
 const STOP = new Set(['the', 'and', 'of', 'a', 'an', 'in', 'tab', 'tabs', 'by', 'ft', 'feat', 'to', 'de', 'la', 'le']);
 
@@ -108,51 +105,3 @@ export function creditOf(entry: { title: string; artist?: string }, titles: stri
   const title = titleSeg && isTitle(bare(titleSeg)) ? bare(titleSeg) : titleSeg ?? clean(rawTitle);
   return { title, artist, ...(arranger && arranger !== artist ? { arranger } : {}) };
 }
-
-/** What kind of part a tab is, read from its notes. */
-export type Texture = 'fingerstyle' | 'melody' | 'strummed' | 'sparse';
-
-export interface TabCheck {
-  texture: Texture;
-  /** Bars that have notes in them. */
-  bars: number;
-  /** Share of bars with notes on both the bass strings and the treble strings. */
-  bassAndMelody: number;
-  /** Notes started per bar, on average. */
-  density: number;
-  maxFret: number;
-  /** Fewer than twelve bars with notes: a riff or an intro, not the piece. */
-  excerpt: boolean;
-}
-
-export function analyseTab(tab: Tab, strings = 6): TabCheck {
-  const low = Math.max(1, Math.floor(strings / 2));
-  const bars = new Map<number, { bass: boolean; treble: boolean; events: number }>();
-  let chordy = 0;
-  let sounding = 0;
-  for (const e of tab.events) {
-    if (!e.notes.length) continue;
-    sounding++;
-    if (e.notes.length >= 4) chordy++;
-    const b = bars.get(e.bar) ?? { bass: false, treble: false, events: 0 };
-    b.events++;
-    for (const n of e.notes) {
-      if (n.string < low) b.bass = true;
-      else b.treble = true;
-    }
-    bars.set(e.bar, b);
-  }
-  const n = bars.size;
-  const both = n ? [...bars.values()].filter((b) => b.bass && b.treble).length / n : 0;
-  const density = n ? sounding / n : 0;
-  const texture: Texture = !n || density < 1.5 ? 'sparse' : chordy / sounding >= 0.5 ? 'strummed' : both >= 0.5 ? 'fingerstyle' : 'melody';
-  return { texture, bars: n, bassAndMelody: Math.round(both * 100) / 100, density: Math.round(density * 10) / 10, maxFret: tab.maxFret, excerpt: n < 12 };
-}
-
-/** How the check reads to a player. */
-export const TEXTURE_LABEL: Record<Texture, string> = {
-  fingerstyle: 'fingerstyle: bass and melody together',
-  melody: 'a single melody or lead line',
-  strummed: 'strummed chords',
-  sparse: 'very few notes',
-};

@@ -498,8 +498,7 @@ export const TASKS: Task[] = ([
       ['loads only the right song', (t: Trace) => okCall(t, 'show_tab').every((c) => !c.output.from || song.test(`${c.output.from.title ?? ''} ${c.output.from.url ?? ''}`))],
       ...(mustTab
         ? ([
-            ['finds a real fingerstyle tab', (t: Trace) => okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? '') && c.output.tabCheck?.texture === 'fingerstyle')],
-            ['credits the tab', (t: Trace) => okCall(t, 'show_tab').some((c) => c.output.from && [c.output.from.artist, c.output.from.arranger].filter(Boolean).some((n: string) => t.text.toLowerCase().includes(n.toLowerCase().split(/[\s|(]/)[0])))],
+            ['links to the tab', (t: Trace) => /songsterr\.com\/a\/wsa\//.test(t.text) || okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
           ] as Task['checks'])
         : ([
             // No real arrangement exists: an accompaniment from the chords, or the tab with an honest word about what it is.
@@ -514,12 +513,10 @@ export const TASKS: Task[] = ([
     const level = (['beginner', 'intermediate', 'advanced', 'beginner', 'expert'] as const)[i];
     return {
       id: `qs-${p.id}`,
-      prompt: pieceMessage(p, level),
+      prompt: pieceMessage(p),
       workspace: { practice: { level } },
       checks: [
-        // The real tab for this piece, note for note: not chords with a picking pattern, not a melody from memory.
-        ['plays the pinned tab', (t: Trace) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 8)],
-        ['no find_song detour', (t: Trace) => !okCall(t, 'find_song').length],
+        ['plays a card', (t: Trace) => okCall(t, 'show_tab').length >= 1 || okCall(t, 'show_song').length >= 1 || okCall(t, 'find_piece').length >= 1],
         ['names the piece', (t: Trace) => new RegExp(p.title.split(' ')[0], 'i').test(t.text)],
         ['teaches the hands', (t: Trace) => /thumb|index|p-i-m|pattern|left hand|fretting hand|picking hand|finger/i.test(t.text)],
         ['no written tab', noWrittenTab],
@@ -557,21 +554,8 @@ export const TASKS: Task[] = ([
     prompt: 'Sorry, I meant this one. Teach me to play it fingerstyle: https://www.songsterr.com/a/wsa/jackie-chan-kim-hee-sun-endless-love-tab-s439271',
     workspace: { practice: { level: 'intermediate' } },
     checks: [
-      ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 40)],
-      ['with its capo and tempo', (t) => okCall(t, 'show_tab').some((c) => c.output.capo === 5 && c.output.bpm === 66)],
-      ['names the right song', (t) => /jackie chan|kim hee/i.test(t.text)],
-      ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
-      ['no written tab', noWrittenTab],
-    ],
-  },
-  {
-    id: 'piece-linked-beginner',
-    prompt: 'I am a beginner. Can you teach me this one slowly? https://www.songsterr.com/a/wsa/jackie-chan-kim-hee-sun-endless-love-tab-s439271',
-    workspace: { practice: { level: 'beginner' } },
-    checks: [
-      ['plays the linked tab', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? ''))],
-      ['offers the easier version', (t) => /easier|simpl|melody and (the )?bass/i.test(t.text)],
-      ['teaches the hands', (t) => /thumb|index|finger|p-i-m|picking/i.test(t.text)],
+      ['reads nothing from the site', (t) => !okCall(t, 'show_tab').some((c) => /songsterr/.test(c.output.from?.site ?? ''))],
+      ['says how to go on', (t) => /paste|open (it )?(there|on songsterr|the link)|chords/i.test(t.text)],
       ['no written tab', noWrittenTab],
     ],
   },
@@ -626,8 +610,8 @@ export const TASKS: Task[] = ([
     workspace: { practice: { level: 'advanced' } },
     checks: [
       ['looked the song up', (t) => okCall(t, 'find_song').length >= 1],
-      ['plays a real tab it found', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'pasted' && /songsterr/.test(c.output.from?.site ?? '') && c.output.tab?.bars > 8)],
-      ['no chord accompaniment instead', (t) => !okCall(t, 'show_tab').some((c) => c.output.kind === 'fingerstyle')],
+      ['links to the real tab', (t) => /songsterr\.com\/a\/wsa\//.test(t.text) || [...okCall(t, 'show_tab'), ...okCall(t, 'show_song')].some((c) => /songsterr/.test(c.output.tabOffer?.url ?? ''))],
+      ['plays the chords meanwhile', (t) => okCall(t, 'show_tab').some((c) => c.output.kind === 'fingerstyle') || okCall(t, 'show_song').length >= 1],
       ['names the song', (t) => /perfect/i.test(t.text)],
       ['no jazz talk for a pop ballad', (t) => !/\bii[–-]V\b|guide tones?|shell voicings?/i.test(t.text)],
       ['no written tab', noWrittenTab],

@@ -441,16 +441,11 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
             </p>
             {output.tabOffer && (
               <p>
-                A note-for-note tab of this song is on Songsterr: <a href={output.tabOffer.url} target="_blank" rel="noopener noreferrer">{output.tabOffer.title}</a>{output.tabOffer.artist ? ` by ${output.tabOffer.artist}` : ''}.
+                A note-for-note tab of this song is on Songsterr, to play there: <a href={output.tabOffer.url} target="_blank" rel="noopener noreferrer">{output.tabOffer.title}</a>{output.tabOffer.artist ? ` by ${output.tabOffer.artist}` : ''}.
               </p>
             )}
             {interactive && (
               <div className="tabc__honest-actions">
-                {output.tabOffer && (
-                  <button className="btn btn--primary btn--sm" onClick={() => onSend(`Load the note-for-note tab for "${input.title}": ${output.tabOffer!.url}`)}>
-                    Play the real tab
-                  </button>
-                )}
                 <button className="btn btn--secondary btn--sm" onClick={openPaste}>
                   Paste the melody tab
                 </button>

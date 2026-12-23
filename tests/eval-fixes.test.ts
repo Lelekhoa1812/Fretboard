@@ -32,19 +32,18 @@ describe('fixes from the live eval', () => {
     expect(d5.voicings.map((v: { byString: string }) => v.byString)).toContain('low D muted, A fret 5 (D, index finger), D fret 7 (A, ring finger), G fret 7 (D, little finger), B muted, E muted');
   });
 
-  it('counts an original as a version when one site ranks a cover far above it', () => {
-    // Songsterr: Cohen has 7% of Buckley's views; Ultimate Guitar: 16% of the votes.
+  it('counts an original as a version when a cover is played far more', () => {
+    // Songsterr: Cohen has 7% of Buckley's views; the web results name both.
     const tabs = [
       { title: 'Hallelujah', artist: 'Jeff Buckley', views: 293302 },
       { title: 'Hallelujah', artist: 'Leonard Cohen', views: 21359 },
       { title: 'Hallelujah', artist: 'TheDooo', views: 10952 },
     ];
-    const ug = [{ artist: 'Jeff Buckley', votes: 80553 }, { artist: 'Leonard Cohen', votes: 13063 }];
-    expect(songVersions('Hallelujah', tabs, ug).map((v) => v.artist)).toEqual(['Jeff Buckley', 'Leonard Cohen']);
+    expect(songVersions('Hallelujah', tabs, new Map([['Leonard Cohen', 3]])).map((v) => v.artist)).toEqual(['Jeff Buckley', 'Leonard Cohen']);
     // A one-artist song stays one version.
-    expect(songVersions('Wonderwall', [{ title: 'Wonderwall', artist: 'Oasis', views: 9 }], [{ artist: 'Oasis', votes: 100 }, { artist: 'Ryan Adams', votes: 3 }])).toEqual([]);
-    // Neither site has two artists: the web results decide.
-    expect(songVersions('X', [], [], new Map([['A', 3], ['B', 2], ['C', 1]])).map((v) => v.artist)).toEqual(['A', 'B']);
+    expect(songVersions('Wonderwall', [{ title: 'Wonderwall', artist: 'Oasis', views: 9 }], new Map([['Ryan Adams', 1]]))).toEqual([]);
+    // The views do not give two artists: the web results decide.
+    expect(songVersions('X', [], new Map([['A', 3], ['B', 2], ['C', 1]])).map((v) => v.artist)).toEqual(['A', 'B']);
   });
 
   it('turns follow-ups written as JSON into chips and hides the code', () => {

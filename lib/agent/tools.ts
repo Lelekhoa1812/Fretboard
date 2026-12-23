@@ -12,10 +12,9 @@ import { describeRootFifth } from '../theory/bass';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
-import { findTabs, loadTabPage, songsterrIdOf, tabLinkIn, type FoundTab, type TabPage } from '../songs/tabpage';
-import { analyseTab, creditOf, namesSong, TEXTURE_LABEL } from '../songs/tabqa';
+import { findTabs, loadTabPage, tabLinkIn, type FoundTab } from '../songs/tabpage';
+import { linkOnly } from '../songs/linkonly';
 import { keyOfChords, keyOfNotes, keysMatch, numeralsOf, sameHarmony, soundingKey } from '../songs/harmony';
-import { ugSearch, ugSheet, type UgSheet, type UgStrum } from '../songs/ultimate';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
 import { loopOf, readChordSheet } from '../songs/sheet';
 import { arrange, bestCapo, creditableCapo, isChordLegend, shapeUnderCapo, simplifyChord, soundingChordsOf, usesCapo } from '../songs/arrange';
@@ -218,26 +217,6 @@ function lastUserTurn(messages: unknown): unknown[] {
   return [];
 }
 
-/**
- * Checks a chord sheet's key against the key a note-for-note tab of the same song really plays. Only a
- * confirmation is reported: a key read from a tab's notes is noisy (riffs, solos and arrangements lean away
- * from the song's key), so a difference is not evidence the sheet is wrong. Tabs are often written without
- * the capo the chords use, so a match as written counts too.
- */
-export function crossCheckKey(sheet: { chords: string[]; sections: Array<{ chords: string[] }>; capo?: number }, page: TabPage | null): { verdict: 'matches'; line: string } | null {
-  if (!page?.ok || !page.tab) return null;
-  const seq = sheet.sections.flatMap((x) => x.chords);
-  const fromChords = keyOfChords(seq.length >= 2 ? seq : sheet.chords);
-  const fromTab = keyOfNotes(page.tab.events.flatMap((e) => e.notes.map((n) => ({ midi: n.midi + (page.capo ?? 0), beats: e.dur }))));
-  if (!fromChords || !fromTab || fromChords.fit < 0.75 || fromTab.strength < 0.75) return null;
-  const sounds = { tonic: (fromChords.tonic + (sheet.capo ?? 0)) % 12, mode: fromChords.mode };
-  if (keysMatch(sounds, fromTab)) return { verdict: 'matches', line: `key agrees with the Songsterr tab (${fromTab.label})` };
-  // The tab written in the shapes without the capo (a sheet "G, capo 1" and a tab in G).
-  const written = fromTab && keyOfNotes(page.tab.events.flatMap((e) => e.notes.map((n) => ({ midi: n.midi, beats: e.dur }))));
-  if (sheet.capo && written && keysMatch(fromChords, written)) return { verdict: 'matches', line: `shapes agree with the Songsterr tab (${written.label}, written without the capo)` };
-  return null;
-}
-
 const FINGERPICK = /finger ?(style|pick|picked|picking)|note[- ]for[- ]note|note by note|the melody|chord[- ]melody|classical guitar|solo guitar/;
 
 function userNamed(artist: string | undefined, messages: unknown): boolean {
@@ -248,43 +227,20 @@ function userNamed(artist: string | undefined, messages: unknown): boolean {
 }
 
 /**
- * The artists players mean by a title, most played first. Songsterr's tab views lead, but a famous
- * original can sit under a cover there (Cohen's "Hallelujah" has 7% of Buckley's views on Songsterr
- * and 16% of the votes on Ultimate Guitar), so an artist with a real share on either site counts.
- * The web results decide only when neither site has two artists.
+ * The artists players mean by a title, most played first: those with a real share of Songsterr's
+ * tab views, or whom the web results name more than once (a famous original can sit under a cover:
+ * Cohen's "Hallelujah" has a small share of Buckley's views). The web results decide alone when the
+ * views do not give two artists.
  */
 export function songVersions(
   title: string,
   tabVersions: Array<{ title: string; artist: string; views: number }>,
-  ugList: Array<{ artist: string; votes: number }>,
   fromWeb: Map<string, number> = new Map(),
 ): Array<{ title: string; artist: string; popularity: number }> {
   const key = (a: string) => a.toLowerCase().replace(/^the\s+/, '').trim();
-  const ugVotes = new Map<string, { artist: string; votes: number }>();
-  for (const u of ugList) {
-    const k = key(u.artist);
-    const e = ugVotes.get(k) ?? { artist: u.artist, votes: 0 };
-    e.votes += u.votes;
-    ugVotes.set(k, e);
-  }
-  const ugTop = Math.max(0, ...[...ugVotes.values()].map((e) => e.votes));
-  const ugReal = new Set([...ugVotes].filter(([, e]) => ugTop > 0 && e.votes >= ugTop * 0.1).map(([k]) => k));
-  const out: Array<{ title: string; artist: string; popularity: number }> = [];
-  const seen = new Set<string>();
+  const named = new Set([...fromWeb].filter(([, n]) => n >= 2).map(([a]) => key(a)));
   const top = tabVersions[0]?.views ?? 0;
-  for (const v of tabVersions) {
-    if (v.views >= top * 0.08 || ugReal.has(key(v.artist))) {
-      out.push({ title: v.title, artist: v.artist, popularity: v.views });
-      seen.add(key(v.artist));
-    }
-  }
-  // UG artists Songsterr does not list come after, ordered by votes.
-  for (const [k, e] of [...ugVotes].sort((a, b) => b[1].votes - a[1].votes)) {
-    if (ugReal.has(k) && !seen.has(k)) {
-      out.push({ title, artist: e.artist, popularity: e.votes });
-      seen.add(k);
-    }
-  }
+  const out = tabVersions.filter((v) => v.views >= top * 0.08 || named.has(key(v.artist))).map((v) => ({ title: v.title, artist: v.artist, popularity: v.views }));
   if (out.length >= 2) return out;
   return [...fromWeb.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ title, artist: a, popularity: n }));
 }
@@ -519,18 +475,10 @@ export function buildTools(initial: Workspace) {
   const listedPieces: Array<{ title: string; surname: string }> = [];
   const surnameOf = (c: string) => (c.replace(/\(.*?\)/g, '').trim().split(/\s+/).pop() ?? '').toLowerCase();
   let foundCapo = 0;
-  // Guitar tabs the app's own Songsterr search found for the song in this answer: show_tab may load these,
-  // because the address came from the app, not from the model.
+  // Songsterr tabs the search found for the song in this answer: links the user opens there.
   let foundTabs: FoundTab[] = [];
-  // Tabs loaded while find_song checked them, so show_tab plays the same notes without loading them again.
-  let checkedPages = new Map<string, TabPage>();
   // Change drills already put in this answer: a second card for the same pair would only repeat the first.
   const drills = new Set<string>();
-  // The names the song was searched under, so show_tab can check the tab it loads is that song.
-  let soughtTitles: string[] = [];
-  let soughtArtist: string | undefined;
-  // Strumming written down on the sheet the coach teaches from, so show_song can play it rather than a guess.
-  let sheetStrums: { url: string; strums: UgStrum[] } | null = null;
   // The versions find_song last offered, most played first: the card marks that one when the model forgets to.
   let offeredVersions: Array<{ artist: string }> = [];
 
@@ -1117,55 +1065,27 @@ export function buildTools(initial: Workspace) {
         // An artist the model supplied from its own memory does not settle which song the user means; one it gave for a song it chose itself does.
         const artist = suggested || userNamed(given, opts?.messages) ? given : undefined;
         const query = `${title}${artist ? ` ${artist}` : ''} chords`;
-        // A note-for-note guitar tab, looked for at the same time as the chord sheets.
-        // Asked to fingerpick it: search deeper (other titles, Songsterr's pages on the web), and load the best
-        // few to check each is this song and a real arrangement with bass and melody before offering one.
+        // Songsterr's tabs of the song, looked for at the same time as the chord sheets, to link to.
         const fingerAsk = FINGERPICK.test(userSaid(lastUserTurn(opts?.messages)));
-        const tabSearch = findTabs(title, artist, { aka, level: ws.practice?.level, fingerstyle: fingerAsk, deep: fingerAsk, verify: fingerAsk, timeoutMs: fingerAsk ? 26_000 : 8_000 });
-        // Two searches at once: the open web, and the sites where players rate and correct transcriptions.
-        // Ultimate Guitar's own search too: players rate every version there, so the best-rated sheet is found
-        // even when the general search misses it, and its rating says how far to trust it.
-        const ugType = ws.instrument === 'ukulele' ? 'Ukulele Chords' : 'Chords';
-        // Every public version UG lists, kept to count which artists players mean by this title.
-        let ugList: Array<{ artist: string; votes: number }> = [];
-        const ugRead: Promise<UgSheet[]> = ugSearch(title, artist, { titles: [title, ...(aka ?? [])], timeoutMs: 6_000 })
-          .then((vs) => ((ugList = vs), vs))
-          .then((vs) => Promise.all(vs.filter((v) => v.type === ugType).slice(0, 3).map((v) => ugSheet(v.url, { timeoutMs: 8_000 }))))
-          .then((xs) => xs.filter((x): x is UgSheet => !!x))
-          .catch(() => []);
-        const [open, trusted, ugSheets] = await Promise.all([
+        const tabSearch = findTabs(title, artist, { aka, level: ws.practice?.level, fingerstyle: fingerAsk });
+        // Two searches at once: the open web, and the sites with rated and edited chord sheets.
+        const [open, trusted] = await Promise.all([
           webSearch(query, { numResults: 8, timeoutMs: 15_000 }),
           webSearch(query, { numResults: 6, includeDomains: TRUSTED_SITES, timeoutMs: 15_000 }),
-          ugRead,
         ]);
-        const ugByUrl = new Map(ugSheets.map((u) => [u.url, u]));
-        const { tabs, versions: tabVersions, steps: tabSteps, aliases, loaded } = await tabSearch;
+        const { tabs, versions: tabVersions, steps: tabSteps } = await tabSearch;
         foundTabs = tabs;
-        checkedPages = loaded;
-        soughtTitles = [title, ...(aka ?? []), ...aliases];
-        soughtArtist = artist;
-        // The best note-for-note tab, read at the same time as the chord sheets, so the sheet's key can be checked
-        // against what the tab really plays.
-        // Only the artist's own part counts: an arrangement (Laurence Juber's "Let It Be") may be in another key.
-        const keyTab = tabs.find((t) => !t.arranger && !/finger ?style|acoustic|cover|arrange|solo|classical|live/i.test(`${t.title} ${t.url}`) && (!artist || namesSong({ title: t.artist }, [artist]) || namesSong({ title: artist }, [t.artist])));
-        const tabProbe: Promise<TabPage | null> = keyTab ? (loaded.get(keyTab.url) ? Promise.resolve(loaded.get(keyTab.url)!) : loadTabPage(keyTab.url, { timeoutMs: 8_000 }).catch(() => null)) : Promise.resolve(null);
         const seen = new Set<string>();
-        const ugHits = ugSheets.map((u) => ({ url: u.url, title: `${u.song} Chords by ${u.artist}`, page: u.text, text: undefined as string | undefined, highlights: undefined as string[] | undefined }));
-        const hits = [...ugHits, ...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
+        const hits = [...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
           if (!h.url || seen.has(h.url) || siteTrust(h.url).trust === 0) return false;
           seen.add(h.url);
           return true;
         });
-        const first = tabs[0]?.check;
-        const tabNote = tabs.length && fingerAsk && first?.texture === 'fingerstyle'
-          ? ` The user asked to fingerpick this song, and guitarTabs holds the best fingerstyle arrangement the app found and checked (bass and melody together, the right song). Call show_tab now with kind pasted and url set to that guitarTabs url, then teach it; do not ask the user anything first.`
-          : tabs.length
-          ? ` guitarTabs lists note-for-note guitar tabs of this song on Songsterr, best first${first ? ' (the app loaded and checked the first ones: "checked" says what each really is)' : ''}. When the user wants to fingerpick it, play its melody or play it note for note, call show_tab with kind pasted and url set to the first guitarTabs url (the card then plays the real tab, credited), instead of an accompaniment from chords; do not ask which tab, the first is the best checked one. For strumming and singing, use the chords as usual.` +
-            (fingerAsk && first && first.texture !== 'fingerstyle'
-              ? ` No fingerstyle arrangement of this song was found: the best tab is ${TEXTURE_LABEL[first.texture]}. Do not ask: build a fingerstyle accompaniment from the song's chords now (show_tab kind fingerstyle), say plainly in one sentence that no fingerstyle tab exists and the card picks its chords, and offer the ${first.texture} tab as a follow-up.`
-              : '')
+        const tabNote = tabs.length
+          ? ' guitarTabs lists note-for-note tabs of this song on Songsterr, best first. The app may not read or play them: give the first one as a link the user opens on Songsterr (its url exactly) when they want to play it note for note, its melody or a fingerstyle arrangement, and never call show_tab with it.' +
+            (fingerAsk ? ' For a fingerstyle card here, build an accompaniment from the chords (show_tab kind fingerstyle) and say in one sentence that it picks the chords, not the recording\'s tune.' : '')
           : fingerAsk
-            ? ` No guitar tab of this song was found (searched: ${tabSteps.join('; ')}). Say so in one plain sentence. If the results below give the song's chords, build a fingerstyle accompaniment from them (show_tab kind fingerstyle); if they do not, do not guess chords: offer to read a tab or chord sheet the user has. Songs with a similar name in the web results (another title, another artist) are other songs: do not load or offer one in its place.`
+            ? ` No guitar tab of this song was found (searched: ${tabSteps.join('; ')}). Say so in one plain sentence. If the results below give the song's chords, build a fingerstyle accompaniment from them (show_tab kind fingerstyle); if they do not, do not guess chords: offer to read a tab or chord sheet the user pastes. Songs with a similar name in the web results (another title, another artist) are other songs: do not offer one in its place.`
             : '';
 
         // Songsterr credits each tab to its arranger, so a piece asked for fingerstyle comes back as several
@@ -1175,16 +1095,13 @@ export function buildTools(initial: Workspace) {
         const namedVersion = tabVersions.some((v) => userNamed(v.artist, opts?.messages));
 const guitarTabs = tabs.length
           ? {
-              // Asked to fingerpick it, the model sees the one best checked tab: nothing to ask the user about.
-              // The others stay with the app, and show_tab names the next if this one fails to load.
-              guitarTabs: (fingerAsk && tabs[0]?.check ? tabs.slice(0, 1) : tabs).map((t) => ({
+              // Asked to fingerpick it, the model sees the best one: nothing to ask the user about.
+              guitarTabs: (fingerAsk ? tabs.slice(0, 1) : tabs).map((t) => ({
                 title: t.title,
                 artist: t.artist,
                 ...(t.arranger ? { arrangedBy: t.arranger } : {}),
                 url: t.url,
                 difficulty: t.difficulty ?? null,
-                // What the app found when it loaded the tab: the kind of part, how long, how far up the neck.
-                ...(t.check ? { checked: `${TEXTURE_LABEL[t.check.texture]}; ${t.check.bars} bars${t.check.excerpt ? ' (an excerpt, not the whole piece)' : ''}; up to fret ${t.check.maxFret}` } : {}),
               })),
               tabSearch: tabSteps,
             }
@@ -1202,7 +1119,7 @@ const guitarTabs = tabs.length
             const a = aboutSong(h, title).song ? artistInTitle(h.title) : null;
             if (a) fromWeb.set(a, (fromWeb.get(a) ?? 0) + 1);
           }
-          const versions = songVersions(title, tabVersions, ugList, fromWeb);
+          const versions = songVersions(title, tabVersions, fromWeb);
           if (versions.length >= 2) {
             offeredVersions = versions;
             return {
@@ -1213,7 +1130,7 @@ const guitarTabs = tabs.length
           }
         }
 
-        if (!open.ok && !trusted.ok && !ugSheets.length) {
+        if (!open.ok && !trusted.ok) {
           return {
             ...guitarTabs,
             searched: false,
@@ -1226,15 +1143,10 @@ const guitarTabs = tabs.length
         // Read the pages about this song, rated sites first; a slow one is skipped so the lesson does not run out of time.
         const relevant = hits.filter((h) => aboutSong(h, title, artist).song);
         const pool = (relevant.length ? relevant : hits).sort((a, b) => siteTrust(b.url).trust - siteTrust(a.url).trust);
-        // Ultimate Guitar pages the general search found are read directly (the page reader cannot see their chords).
-        const toRead = pool.filter((h) => !h.page && !ugByUrl.has(h.url)).slice(0, 6).map((h) => h.url);
-        const isUg = (u: string) => /^https:\/\/tabs\.ultimate-guitar\.com\/tab\//.test(u);
-        const [pages] = await Promise.all([
-          readPages(toRead.filter((u) => !isUg(u)), { timeoutMs: 12_000 }),
-          Promise.all(toRead.filter(isUg).slice(0, 2).map((u) => ugSheet(u, { timeoutMs: 8_000 }).then((x) => x && ugByUrl.set(u, x)))),
-        ]);
+        const toRead = pool.slice(0, 6).map((h) => h.url);
+        const pages = await readPages(toRead, { timeoutMs: 12_000 });
         const sources = pool
-          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, rating: ugByUrl.get(h.url) ? { stars: ugByUrl.get(h.url)!.rating, votes: ugByUrl.get(h.url)!.votes } : undefined, sheet: readChordSheet(ugByUrl.get(h.url)?.text ?? h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
+          .map((h) => ({ site: siteOf(h.url), url: h.url, title: h.title, sheet: readChordSheet(h.page ?? pages.get(h.url) ?? h.text ?? (h.highlights ?? []).join('\n')) }))
           .filter((x) => x.sheet.chords.length >= 2);
         if (!sources.length) {
           return { ...guitarTabs, searched: true, found: false, results: pool.slice(0, 5).map((h) => ({ site: siteOf(h.url), title: h.title, url: h.url })), note: (tabNote ? (tabNote + pickedNote).trim() + ' ' : '') + 'No readable chord sheet came back. Say so, and do not invent the chords; offer to try with the artist name, or teach it from memory only if you are confident (show_song fromMemory true, or show_tab fingerstyle for an instrumental piece).' };
@@ -1250,27 +1162,22 @@ const guitarTabs = tabs.length
         const best = top.item;
         songSource = best.url;
         const confidence = confidenceOf(top);
-        const rated = best.rating && best.rating.votes >= 20 ? `rated ${best.rating.stars.toFixed(1)} by ${best.rating.votes.toLocaleString('en-AU')} players` : null;
-        songCheck = { reliability: rated ?? siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
+        songCheck = { reliability: siteTrust(best.url).why, confidence, agree: top.agree, of: sources.length - 1 };
         // A capo is borrowed only from a sheet with the same chords as written: a capo on a sheet in other shapes is not this sheet's.
         const capoStated = best.sheet.capo ?? sources.find((x) => x.sheet.capo !== undefined && sameHarmony(x.sheet.chords, best.sheet.chords).shift === 0 && sameHarmony(x.sheet.chords, best.sheet.chords).agree)?.sheet.capo;
         // A capo the other sheets contradict (they sound these chords with no capo) is not credited.
         const capoOf = creditableCapo({ chords: best.sheet.chords, capo: capoStated }, ranked.slice(1).map((x) => ({ chords: x.item.chords, capo: x.item.sheet.capo })));
         const capoDropped = capoStated && !capoOf ? capoStated : undefined;
-        const tabKey = crossCheckKey({ ...best.sheet, capo: capoOf }, await tabProbe);
         foundCapo = capoOf ?? 0;
-        const strums = ugByUrl.get(best.url)?.strums ?? [];
-        sheetStrums = strums.length ? { url: best.url, strums } : null;
         // The chords as Roman numerals, in the key the sheet's own shapes sit in (so a capo changes nothing).
         // The key is the one the shapes themselves sit in, found from the chords alone: a stated key may be the sounding one.
         const shapesKey = best.sheet.chords.length >= 2 ? keyOfChords(best.sheet.chords) : null;
         const numerals = shapesKey && shapesKey.fit >= 0.75 ? numeralsOf(best.sheet.chords.slice(0, 12), { tonic: shapesKey.tonic, minor: shapesKey.mode === 'minor' }) : null;
-        if (tabKey) songCheck.tab = { verdict: tabKey.verdict, line: tabKey.line };
         return {
           ...guitarTabs,
           searched: true,
           found: true,
-          source: { site: best.site, url: best.url, title: best.title, reliability: rated ?? siteTrust(best.url).why },
+          source: { site: best.site, url: best.url, title: best.title, reliability: siteTrust(best.url).why },
           confidence,
           // The key the song sounds in (with a capo, the chords are shapes in another key).
           key: soundingKey(best.sheet.sections.flatMap((x) => x.chords).length >= 2 ? best.sheet.sections.flatMap((x) => x.chords) : best.sheet.chords, capoOf, best.sheet.key) ?? null,
@@ -1284,8 +1191,6 @@ const guitarTabs = tabs.length
           chords: best.sheet.chords,
           ...(numerals ? { numerals } : {}),
           agreement: `${top.agree} of ${sources.length - 1} other sources agree on these chords`,
-          ...(tabKey ? { checkedAgainstTab: tabKey.line } : {}),
-          ...(strums.length ? { strumming: strums.map((x) => ({ part: x.part, pattern: x.pattern, bpm: x.bpm ?? null })) } : {}),
           // Chord sheets with no sung lines under the chords are instrumentals: piano pieces, film themes.
           instrumental,
           others: ranked.slice(1, 4).map((x) => ({ site: x.item.site, reliability: siteTrust(x.item.url).why, chords: x.item.chords.slice(0, 12), capo: x.item.sheet.capo ?? null })),
@@ -1293,8 +1198,6 @@ const guitarTabs = tabs.length
             'Chords are as written on the source, relative to its capo if it names one. Pass them exactly to show_song for a song to strum and sing, or to show_tab kind fingerstyle when instrumental is true or the user asked to fingerpick or play the notes; never write lyrics. Name the source site when you teach it.' +
             (confidence === 'high' ? '' : confidence === 'medium' ? ' Only one source backs these chords: say they are from that site and may differ from the recording.' : ' The source is unrated and no other agrees: say the chords are a best guess, and suggest checking against the recording.') +
             ' If sources disagree, say so. Name a progression only with the numerals given (they are worked out in the song\'s key); never recall or work out numerals yourself. The others are other sheets\' versions, each with its own capo: do not mix them into one set or call one simpler unless it has fewer different chords.' +
-            (strums.length ? ' The sheet\'s transcriber wrote down the strumming (strumming): call show_song with sourceStrum true so the card plays it, and say it is the strumming from the sheet.' : '') +
-
             tabNote +
             pickedNote,
         };
@@ -1387,7 +1290,6 @@ const guitarTabs = tabs.length
         capo: z.number().int().min(0).max(11).optional().describe('The capo the chords are written for, from the source'),
         bpm: z.number().int().min(40).max(240).optional(),
         groove: z.enum(grooveIds).optional().describe('A strumming groove that fits the song'),
-        sourceStrum: z.boolean().optional().describe('True to use the strumming written on the source sheet (when find_song returned strumming) instead of a groove'),
         sections: z.array(z.object({ name: z.string().max(30), chords: z.array(z.string().min(1).max(24)).min(1).max(32), repeats: z.number().int().min(1).max(16).optional() })).min(1).max(12),
         sourceUrl: z.string().max(300).optional(),
         fromMemory: z.boolean().optional(),
@@ -1404,20 +1306,6 @@ const guitarTabs = tabs.length
         // header says "sounds in", so a key the model gives for the shapes would be a semitone or more out.
         const key = soundingKey(song.sections.flatMap((x) => x.chords), song.capo, song.key) ?? null;
         const g = song.groove ? GROOVE_BY_ID.get(song.groove) : undefined;
-        // The sheet's own strumming, only from the sheet the coach found (never a pattern the model wrote).
-        const st = song.sourceStrum && sheetStrums && song.sourceUrl === sheetStrums.url ? sheetStrums.strums[0] : undefined;
-        const fromSheet = st
-          ? {
-              id: 'from-sheet',
-              name: `Strumming from the sheet${st.part ? ` (${st.part})` : ''}`,
-              meter: st.pattern.length === st.perBeat * 3 ? '3/4' : '4/4',
-              perBeat: st.perBeat,
-              pattern: st.pattern,
-              swing: 0,
-              bpm: st.bpm ?? song.bpm ?? 90,
-              how: `As the sheet's transcriber wrote it down: D is a down strum, U an up strum, - the hand keeps moving without hitting the strings.`,
-            }
-          : null;
         if (asPart) {
           const meterS = (g?.meter ?? '4/4').split('/').map(Number) as [number, number];
           // The chords as they sound (no capo), one bar each, the whole song in playing order (up to 96 bars).
@@ -1437,6 +1325,8 @@ const guitarTabs = tabs.length
             ...(ws.instrument.startsWith('bass') ? { bassPositions: [...new Set(played.map((x) => x.chord))].slice(0, 12).map((c) => { const ch = parseChordSymbol(c); return ch ? describeRootFifth(ch, currentTuning().strings) : null; }).filter(Boolean) } : {}),
             fromMemory,
             check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
+            // The note-for-note tab, to open on Songsterr.
+            ...(foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
             yourLevel: lv,
             note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Name chords only as soundingChords gives them (the part has no capo, so the chords on the source's capo are not what it plays). Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
           };
@@ -1454,10 +1344,12 @@ const guitarTabs = tabs.length
           key,
           changes,
           arrangements,
-          groove: fromSheet ?? (g ? { id: g.id, name: groovePlayed(g, ws.instrument).name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: groovePlayed(g, ws.instrument).how } : null),
+          groove: (g ? { id: g.id, name: groovePlayed(g, ws.instrument).name, meter: g.meter, perBeat: g.perBeat, pattern: g.pattern, swing: g.swing ?? 0, bpm: song.bpm ?? Math.round((g.bpm[0] + g.bpm[1]) / 2), how: groovePlayed(g, ws.instrument).how } : null),
           fromMemory,
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
+          // The note-for-note tab, to open on Songsterr.
+          ...(foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
           yourLevel: lv,
           note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again. To say how a change feels, use only that pair's moves and sharedFretted in changes (fingers, not frets); never describe a shape or a finger from memory or from another instrument.`,
         };
@@ -1477,7 +1369,7 @@ const guitarTabs = tabs.length
         "Put playable tab in the chat as a tab card: every note on the strings, picking-hand fingers (p i m a), chord names over the bars, playback at any speed with a loop. The app works out every fret; never write tab or frets yourself. Kinds: " +
         "fingerstyle: an accompaniment the app builds from chords and a picking pattern, arranged for the level (beginners get simpler chords and a capo). Works for ANY song or piece, because chords are not protected and the pattern is the app's own. " +
         "melody or chord-melody: notes you give as scientific pitch (C4 is middle C; guitar sounds an octave below written music, so its range is E2 to about E5 and a melody usually sits between E3 and E5), placed on the strings by the app; chord-melody adds each chord's bass under the melody. Only for music in the public domain (Chopin, Bach, Beethoven, Tárrega, traditional and folk tunes), an exercise you compose, or notes the user gave you. Never write the melody of a copyrighted work (modern pop, film and game music, most 20th-century songs and standards): give the fingerstyle accompaniment and say the melody is in the licensed sheet music, or that the user can paste a tab they have. " +
-        "pasted: tab the user pasted into the chat, or the tab on a page the user linked (the app loads the link from their message), read as written. " +
+        "pasted: tab the user pasted into the chat, or the tab on a page the user linked (the app loads the link from their message), read as written. Songsterr and Ultimate Guitar pages are never read: link to them instead. " +
         "Teach a long piece in phrases: one card per section of 4 to 8 bars, starting with the part that is most recognisable or easiest. " +
         "On piano, violin, viola or cello every kind becomes that instrument's part (two hands with falling notes on piano; the line with string and finger on bowed strings, with the app playing the chords on piano), and on bass a fingerstyle request becomes a bass line: write melodies at concert pitch (C4 is middle C) and the app moves them into the instrument's range.",
       inputSchema: z.object({
@@ -1498,7 +1390,7 @@ const guitarTabs = tabs.length
         notes: z.string().max(1200).optional().describe('The melody for kind melody or chord-melody, as pitch:beats tokens separated by spaces, e.g. "Bb4:1 G5:3 F5:0.5 G5:0.5 r:1" (r is a rest; beats default to 1)'),
         pasted: z.string().max(16000).optional().describe('The tab exactly as the user pasted it. For kind pasted you may leave it out: the app then reads the tab from the user\'s latest message, which is faster for long tabs.'),
         fromMemory: z.boolean().optional().describe('True when the chords or notes come from your memory, not a source'),
-        url: z.string().max(500).optional().describe('Kind pasted: the tab page the user linked in their message. You may leave it out: the app finds the link in their latest message.'),
+        url: z.string().max(500).optional().describe('Kind pasted: the tab page the user linked in their message (never a Songsterr or Ultimate Guitar page). You may leave it out: the app finds the link in their latest message.'),
       }),
       execute: async (x, opts) => {
         // Piano and the bowed strings get their own part at the end; tab is read and arranged on guitar first.
@@ -1514,46 +1406,28 @@ const guitarTabs = tabs.length
         // A tab page the user linked is read and played as written. Only a link in the user's own message is
         // loaded, so the model cannot send the server to an address of its choosing.
         const said = lastUserText(opts?.messages);
-        // A tab the app's own search found this answer counts like a link the user gave.
-        // Matched by the song id, so a link the model retyped with the slug's words in another order still counts.
-        const offered = x.url ? foundTabs.find((t) => t.url === x.url || (songsterrIdOf(t.url) !== null && songsterrIdOf(t.url) === songsterrIdOf(x.url!)))?.url ?? null : null;
-        const link = offered ?? tabLinkIn(said);
-        let from: { site: string; url: string; title?: string; artist?: string; arranger?: string } | null = null;
-        let tabCheck: { right: boolean; texture: string; label: string; bars: number; maxFret: number; excerpt: boolean } | null = null;
-        // A page that gives notes already placed (Songsterr) needs no reading of text.
-        let ready: { tab: Tab; capo: number; bpm?: number; tuning?: number[] } | null = null;
-        // Set when the tab text was read from a page the user (or the app's own search) gave.
+        const link = tabLinkIn(said);
+        let from: { site: string; url: string } | null = null;
+        // Set when the tab text was read from a page the user gave.
         let fromPage = false;
-        if (x.url && !offered && !said.includes(x.url))
-          return { error: foundTabs.length ? `That link is not one find_song returned. Use a guitarTabs url exactly as given: ${foundTabs.map((t) => t.url).join(', ')}.` : 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
-        if (link && !x.pasted?.trim() && !looksLikeTab(said)) {
-          const fingerAsk = FINGERPICK.test(userSaid(lastUserTurn(opts?.messages)));
-          const page = (offered && checkedPages.get(offered)) || (await loadTabPage(link, { timeoutMs: 12_000, preferAcoustic: fingerAsk || x.kind !== 'pasted', ...(ws.instrument === 'bass4' || ws.instrument === 'bass5' ? { strings: currentTuning().strings.length } : {}) }));
+        const unread = !x.pasted?.trim() && !looksLikeTab(said);
+        // Songsterr and Ultimate Guitar do not allow apps to read their pages: the user opens them.
+        const closed = x.url && linkOnly(x.url) ? x.url : unread && link && linkOnly(link) ? link : null;
+        if (closed && unread)
+          return { error: `${siteOf(closed)} does not allow apps to read its pages, so no card can be made from that link. Give the user the link to open there (${closed}); say they can paste the tab's text here to practise it, or offer a fingerstyle accompaniment from the chords.` };
+        if (x.url && !said.includes(x.url)) return { error: 'Only a link the user gave in their message can be read. Ask them for the tab page, or for the tab itself.' };
+        if (link && unread) {
+          const page = await loadTabPage(link, { timeoutMs: 12_000 });
           if (!page.ok) return { error: `Could not read the tab at ${siteOf(link)}: ${page.reason} Tell the user plainly; offer to read a tab they paste, or to build an accompaniment from the chords.` };
-          const known = [x.title, ...soughtTitles];
-          // A tab the search found must be the song asked for; a link the user gave is theirs to choose.
-          if (offered && page.title && !namesSong({ title: page.title, artist: page.artist }, known)) {
-            const next = foundTabs.find((t) => t.url !== offered);
-            return { error: `That tab turned out to be another song ("${page.title}" by ${page.artist ?? 'unknown'}).${next ? ` Load the next guitarTabs entry (${next.url}) instead.` : ' Say no tab of this song was found and build a fingerstyle accompaniment from the chords.'}` };
-          }
-          // A tab the search found keeps the credit it was offered under (worked out from Songsterr's listing);
-          // a link the user gave is credited from its page.
-          const found = offered ? foundTabs.find((t) => t.url === offered) : undefined;
-          const credit = found ? { title: found.title, artist: found.artist, arranger: found.arranger } : page.title ? creditOf({ title: page.title, artist: page.artist }, known, soughtArtist) : null;
-          from = { site: page.site, url: page.url, title: credit?.title ?? page.title, artist: credit?.artist || page.artist, ...(credit?.arranger ? { arranger: credit.arranger } : {}) };
-          if (page.tab) {
-            const c = analyseTab(page.tab);
-            tabCheck = { right: !page.title || namesSong({ title: page.title, artist: page.artist }, known), texture: c.texture, label: TEXTURE_LABEL[c.texture], bars: c.bars, maxFret: c.maxFret, excerpt: c.excerpt };
-          }
-          if (page.tab) ready = { tab: page.tab, capo: page.capo ?? 0, bpm: page.bpm, tuning: page.tuning };
+          from = { site: page.site, url: page.url };
           fromPage = true;
-          x = { ...x, kind: 'pasted', source: 'user-supplied', notes: undefined, pasted: page.text ?? '(notes from the page)', ...(page.bpm ? { bpm: Math.max(30, Math.min(220, page.bpm)) } : {}) };
+          x = { ...x, kind: 'pasted', source: 'user-supplied', notes: undefined, pasted: page.text };
         }
         if (x.kind === 'pasted' && !x.pasted?.trim()) x = { ...x, pasted: said };
         // A pasted tab must really be the user's: its fret lines appear in what they wrote. Otherwise the
         // model could write a song's tab from memory (copyrighted music, unchecked) and pass it off as theirs.
-        if (!ready && !fromPage && x.pasted?.trim() && !tabFromUser(x.pasted, userSaid(opts?.messages)))
-          return { error: `That tab is not one the user gave. A tab can only come from a tab the user pasted, a link they gave, or a guitarTabs url find_song returned${foundTabs.length ? ` (${foundTabs.map((f) => f.url).join(', ')}): call show_tab with kind pasted and that url` : ''}. Never write a tab, riff or melody of a song yourself; otherwise build a fingerstyle accompaniment from the chords.` };
+        if (!fromPage && x.pasted?.trim() && !tabFromUser(x.pasted, userSaid(opts?.messages)))
+          return { error: `That tab is not one the user gave. A tab can only come from a tab the user pasted, or a page they linked. Never write a tab, riff or melody of a song yourself; otherwise build a fingerstyle accompaniment from the chords.` };
         const meter = (x.meter ?? '4/4').split('/').map(Number) as [number, number];
         const beatsPerBar = meter[0] === 12 ? 4 : meter[0] === 6 ? 2 : meter[0];
         // Tab convention: the top string is lower case when it shares the low string's name (E ... e).
@@ -1587,9 +1461,9 @@ const guitarTabs = tabs.length
         // Tab the user pasted is read as written, whatever kind was asked for.
         if (x.kind === 'pasted' || (x.pasted && !x.notes?.trim())) {
           if (!x.pasted) return { error: 'Put the tab the user pasted in pasted.' };
-          tab = ready ? ready.tab : readAsciiTab(x.pasted.slice(0, 60_000), t, beatsPerBar);
+          tab = readAsciiTab(x.pasted.slice(0, 60_000), t, beatsPerBar);
           // A guitar tab pasted on another instrument: read it as guitar, then arrange it for theirs.
-          if ('error' in tab && !ready && hasStrings(ws.instrument) && t.strings.length !== 6) {
+          if ('error' in tab && hasStrings(ws.instrument) && t.strings.length !== 6) {
             const g6 = readAsciiTab(x.pasted.slice(0, 60_000), getTuning('guitar', 'standard'), beatsPerBar);
             if (!('error' in g6)) {
               tab = g6;
@@ -1598,20 +1472,19 @@ const guitarTabs = tabs.length
           }
           // A guitar tab for someone on ukulele or bass: the melody (ukulele) or the bass notes (bass), placed on
           // their own strings, so the card never shows six guitar strings to a four-string player.
-          const fromGuitar = nativeTab && !('error' in tab) && (t.strings.length !== currentTuning().strings.length || (!!ready?.tuning && ready.tuning.length !== currentTuning().strings.length));
+          const fromGuitar = nativeTab && !('error' in tab) && (t.strings.length !== currentTuning().strings.length);
           if (fromGuitar && !('error' in tab)) {
             const own = currentTuning();
             const low = ws.instrument === 'bass4' || ws.instrument === 'bass5';
-            const lift = ready?.capo ?? 0;
             // A bass sounds an octave below the guitar it plays with: a guitar tab's bass notes go down an octave when the lowest of them still fits the bass, so the line sits near the nut instead of up at fret 7 to 12.
-            const lowest = Math.min(...tab.events.flatMap((e) => e.notes.map((n) => n.midi + lift)));
+            const lowest = Math.min(...tab.events.flatMap((e) => e.notes.map((n) => n.midi)));
             const drop = low && lowest - 12 >= Math.min(...own.strings) ? 12 : 0;
             const line: MelodyNote[] = [];
             let at = 0;
             for (const e of [...tab.events].sort((a, b) => a.at - b.at)) {
               if (e.at < at - 1e-6 || !e.notes.length) continue;
               if (e.at > at + 1e-6) line.push({ pitch: 'rest', beats: e.at - at });
-              const m = (low ? Math.min(...e.notes.map((n) => n.midi)) : Math.max(...e.notes.map((n) => n.midi))) + lift - drop;
+              const m = (low ? Math.min(...e.notes.map((n) => n.midi)) : Math.max(...e.notes.map((n) => n.midi))) - drop;
               line.push({ pitch: `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][mod12(m)]}${Math.floor(m / 12) - 1}`, beats: e.dur });
               at = e.at + e.dur;
             }
@@ -1619,15 +1492,9 @@ const guitarTabs = tabs.length
             if (!('error' in placed)) {
               tab = placed;
               t = own;
-              ready = ready ? { ...ready, capo: 0, tuning: undefined } : null;
               notes.push(low ? `The bass notes of a guitar tab, placed on the bass${drop ? ', an octave lower than the guitar plays them, which is where a bass sits' : ''}.` : `The melody (top line) of a guitar tab, placed on the ${INSTRUMENTS.find((i) => i.id === ws.instrument)?.name.toLowerCase() ?? 'instrument'}.`);
             }
           }
-          if (ready?.capo) {
-            capo = ready.capo;
-            notes.push(`Capo on fret ${capo}, as the tab is written: the frets are counted from the capo.`);
-          }
-          if (ready?.tuning && ready.tuning.slice().reverse().some((m, i) => m !== t.strings[i])) notes.push('This tab is written for a different tuning from the one selected here, so some notes may sound different: check the tuning on the page.');
           if (!('error' in tab)) {
             spelled = barChords(tab);
             tab = teachable(tab, t.strings.length);
@@ -1764,11 +1631,10 @@ const guitarTabs = tabs.length
             facts: partFacts(parts[lvl], ws.instrument, [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats'),
             fromMemory,
             ...(from ? { from } : {}),
-            note: `The card shows this as a ${instName().toLowerCase()} part (worked out by the app; every level is on the card), with ${ws.instrument === 'piano' ? 'falling notes onto a keyboard' : 'each note\'s string and finger on the fingerboard'}, playback at any speed, and a button to open it in the Playground. Your first sentence names the piece and its composer or artist in plain words. Use only the facts given for what each hand or string plays. ${partTeaching()} Do NOT write tab, fret numbers or note lists in your answer: the card shows every note.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This part is built from the chords: say the melody itself is in the licensed sheet music.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` It was read from the guitar tab on ${from.site}${from.arranger ? `, which ${from.arranger} arranged for guitar` : ''}: the card plays its notes on the ${instName().toLowerCase()} by moving them into range, so call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement made for the ${instName().toLowerCase()}.` : ''}`,
+            note: `The card shows this as a ${instName().toLowerCase()} part (worked out by the app; every level is on the card), with ${ws.instrument === 'piano' ? 'falling notes onto a keyboard' : 'each note\'s string and finger on the fingerboard'}, playback at any speed, and a button to open it in the Playground. Your first sentence names the piece and its composer or artist in plain words. Use only the facts given for what each hand or string plays. ${partTeaching()} Do NOT write tab, fret numbers or note lists in your answer: the card shows every note.${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This part is built from the chords: say the melody itself is in the licensed sheet music.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` It was read from the guitar tab on ${from.site}: the card plays its notes on the ${instName().toLowerCase()} by moving them into range, so call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement made for the ${instName().toLowerCase()}.` : ''}`,
           };
         }
         // The fret ceiling is the card's own: a tab placed on another instrument can reach other frets than the guitar page it came from.
-        if (tabCheck) tabCheck = { ...tabCheck, maxFret: tab.maxFret };
         return {
           applied: true,
           kind: x.kind,
@@ -1784,12 +1650,11 @@ const guitarTabs = tabs.length
           fromMemory,
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(from ? { from } : {}),
-          ...(tabCheck ? { tabCheck } : {}),
-          // A chords-only card can still offer the real tab the search found, one tap away.
+          // A chords-only card can still link to the tab the search found on Songsterr.
           ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names, { picking: ws.instrument === 'guitar', spelling: [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats' }),
-          note: (tabCheck ? `The app checked this tab: ${tabCheck.label}, ${tabCheck.bars} bars, up to fret ${tabCheck.maxFret}${tabCheck.excerpt ? ', an excerpt rather than the whole piece' : ''}. Say who it is by${from?.arranger ? ' and who arranged it' : ''} in one clause${tabCheck.texture !== 'fingerstyle' && FINGERPICK.test(userSaid(lastUserTurn(opts?.messages))) ? `, and say plainly it is ${tabCheck.label}, not a fingerstyle arrangement` : ''}. ` : '') + `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, ${ws.instrument === 'guitar' ? 'say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play' : 'say how its opening bars go (from its opening facts, which list each note with its string and fret in the order played) and its hardest bar; use only those facts for any note, string or fret'}` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for ${ws.instrument === 'guitar' ? 'what the thumb and fingers play' : 'any note, string or fret (perBar lists each bar\'s notes in the order played)'}`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on. Name only the card's own controls: its numbered practice steps (call them "the steps on the card" and never list or rename them; they differ by instrument), Play, the Tempo slider, Count-in, Click, Speed trainer, Show on neck, tapping a bar number to loop it, and the Easier or As written version; it has no Wait for me or Play along mode (those are in the Playground's Learn a piece).${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}${from.title ? ` ("${from.title}"${from.artist ? ` by ${from.artist}` : ''})` : ''}, ${offered ? 'a tab the app found for this song (one player\'s arrangement, not the only one)' : 'the page the user linked'}, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}${from && ws.instrument !== 'guitar' ? ` These are the notes of a guitar tab${from.arranger ? ` (${from.arranger} arranged it for guitar)` : ''}, moved into the ${instName().toLowerCase()}'s range by the app: call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement or a bass line made for the ${instName().toLowerCase()}.` : ''}`,
+          note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, ${ws.instrument === 'guitar' ? 'say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play' : 'say how its opening bars go (from its opening facts, which list each note with its string and fret in the order played) and its hardest bar; use only those facts for any note, string or fret'}` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for ${ws.instrument === 'guitar' ? 'what the thumb and fingers play' : 'any note, string or fret (perBar lists each bar\'s notes in the order played)'}`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on. Name only the card's own controls: its numbered practice steps (call them "the steps on the card" and never list or rename them; they differ by instrument), Play, the Tempo slider, Count-in, Click, Speed trainer, Show on neck, tapping a bar number to loop it, and the Easier or As written version; it has no Wait for me or Play along mode (those are in the Playground's Learn a piece).${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}, the page the user linked, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}${from && ws.instrument !== 'guitar' ? ` These are the notes of a guitar tab, moved into the ${instName().toLowerCase()}'s range by the app: call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement or a bass line made for the ${instName().toLowerCase()}.` : ''}`,
         };
       },
       // The card needs every note; the model needs only the facts, which keeps a long tab cheap.

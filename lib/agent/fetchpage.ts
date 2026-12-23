@@ -1,4 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
+import { linkOnly } from '../songs/linkonly';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
@@ -122,7 +123,8 @@ export async function fetchPage(raw: string, opts: { timeoutMs?: number; maxChar
   let next: string = raw;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const u = publicUrl(next);
-    if (!u) return null;
+    // Checked at every hop, so no redirect leads to a site that does not allow reading it.
+    if (!u || linkOnly(u.toString())) return null;
     const at = await checkedAddress(u.hostname);
     if (hop === 0) await takeTurn(u.hostname, deadline);
     const res = await get(u, at, deadline);
