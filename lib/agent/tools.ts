@@ -12,7 +12,7 @@ import { describeRootFifth } from '../theory/bass';
 import { QUIZ_TOPICS, generateQuiz } from '../quiz/generate';
 import { placementQuiz } from '../quiz/placement';
 import { readPages, webSearch, siteOf } from './search';
-import { findTabs, loadTabPage, tabLinkIn, type FoundTab } from '../songs/tabpage';
+import { searchLink, findTabs, loadTabPage, tabLinkIn, type FoundTab } from '../songs/tabpage';
 import { linkOnly } from '../songs/linkonly';
 import { keyOfChords, keyOfNotes, keysMatch, numeralsOf, sameHarmony, soundingKey } from '../songs/harmony';
 import { aboutSong, artistInTitle, confidenceOf, rankSheets, siteTrust, TRUSTED_SITES } from '../songs/sources';
@@ -477,6 +477,8 @@ export function buildTools(initial: Workspace) {
   let foundCapo = 0;
   // Songsterr tabs the search found for the song in this answer: links the user opens there.
   let foundTabs: FoundTab[] = [];
+  // The link a card carries: the tab found, else Songsterr's search page for the song.
+  let tabOffer: { title: string; artist: string; url: string; search?: true } | undefined;
   // Change drills already put in this answer: a second card for the same pair would only repeat the first.
   const drills = new Set<string>();
   // The versions find_song last offered, most played first: the card marks that one when the model forgets to.
@@ -1075,6 +1077,7 @@ export function buildTools(initial: Workspace) {
         ]);
         const { tabs, versions: tabVersions, steps: tabSteps } = await tabSearch;
         foundTabs = tabs;
+        tabOffer = tabs[0] ? { title: tabs[0].title, artist: tabs[0].artist, url: tabs[0].url } : searchLink(title, artist);
         const seen = new Set<string>();
         const hits = [...(trusted.ok ? trusted.hits : []), ...(open.ok ? open.hits : [])].filter((h) => {
           if (!h.url || seen.has(h.url) || siteTrust(h.url).trust === 0) return false;
@@ -1326,7 +1329,7 @@ const guitarTabs = tabs.length
             fromMemory,
             check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
             // The note-for-note tab, to open on Songsterr.
-            ...(foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
+            ...(tabOffer ? { tabOffer } : {}),
             yourLevel: lv,
             note: `The card shows the song as a ${instName().toLowerCase()} part for every level (worked out by the app from the chords, sounding pitch, no capo; ${ws.instrument === 'piano' ? 'the right hand plays the chords, not the sung melody' : 'it is an accompaniment of chord tones, not the sung melody'}), plays it, and opens it in the Playground${fromMemory ? '; it is marked as from memory and unchecked: say so' : ''}. Open by naming the song and its artist in plain words. Point the user to their level's version and say what it asks of them, using only the facts for that level. ${partTeaching()} Name chords only as soundingChords gives them (the part has no capo, so the chords on the source's capo are not what it plays). Do not list the sections or chords again, never write lyrics, and never give guitar chord shapes or a capo.`,
           };
@@ -1349,7 +1352,7 @@ const guitarTabs = tabs.length
           // From the lookup itself (not the model): which kind of site, and how many others agree.
           check: !fromMemory && songCheck && song.sourceUrl === songSource ? songCheck : null,
           // The note-for-note tab, to open on Songsterr.
-          ...(foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
+          ...(tabOffer ? { tabOffer } : {}),
           yourLevel: lv,
           note: `The card shows every level${fromMemory ? ', marked as from memory and unchecked: say so' : ''}, and every chord chip shows and plays its shape. Write NO fret numbers in this answer: name chords only, and say "tap a chord on the card to see its shape". Open by naming the song and its artist in plain words (for example "Here is ${song.title}${song.artist ? ` by ${song.artist}` : ''}"). Point the user to their level, name the hardest change, and do not list the sections or chords again. To say how a change feels, use only that pair's moves and sharedFretted in changes (fingers, not frets); never describe a shape or a finger from memory or from another instrument.`,
         };
@@ -1651,7 +1654,7 @@ const guitarTabs = tabs.length
           ...(shapes.length ? { positions: shapes.map((p) => `${p.chord}: ${p.position === 'open position' ? 'open position' : `up the neck, index near ${p.position}`} (the card draws the shape)`) } : {}),
           ...(from ? { from } : {}),
           // A chords-only card can still link to the tab the search found on Songsterr.
-          ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && foundTabs[0] ? { tabOffer: { title: foundTabs[0].title, artist: foundTabs[0].artist, url: foundTabs[0].url } } : {}),
+          ...(x.kind === 'fingerstyle' && x.source === 'chords-only' && tabOffer ? { tabOffer } : {}),
           ...(spelled.some(Boolean) && !tab.sections ? { barChords: spelled.map((c, i) => `bar ${i + 1}: ${c || 'single notes'}`) } : {}),
           lesson: lessonFacts(tab, names, { picking: ws.instrument === 'guitar', spelling: [...(chordsShown ?? []), ...spelled].some((c) => /[#♯]/.test(c)) ? 'sharps' : 'flats' }),
           note: `The tab card is in the chat and plays at any speed. It has ${tab.bars} bars${tab.sections ? ` in ${tab.sections.length} chapters (${tab.sections.map((c) => c.name).join(', ')}); the user picks a chapter on the card and plays it on its own. Teach it chapter by chapter from lesson.chapters (the easiest or most recognisable first): for the chapter you start with, ${ws.instrument === 'guitar' ? 'say what the thumb plays and what i, m and a play in its opening bars (from its opening facts), the chord shapes the left hand holds, and its hardest bar; use only those facts for what the thumb and fingers play' : 'say how its opening bars go (from its opening facts, which list each note with its string and fret in the order played) and its hardest bar; use only those facts for any note, string or fret'}` : `; teach them in the lesson's sections, using only the facts in lesson (perBar, hardestBar) for ${ws.instrument === 'guitar' ? 'what the thumb and fingers play' : 'any note, string or fret (perBar lists each bar\'s notes in the order played)'}`}. Do NOT write the tab, frets, note lists or chord shapes (nothing like x-0-2-2-1-0 or "fret 5 position (0-2-0-...)") in your answer: the card draws every shape, so name the chord and where the hand sits. Teach it: ${x.kind === 'fingerstyle' ? 'how the picking pattern feels (thumb on the bass, which fingers on which strings), ' : ''}the hardest spot and how to practise it slowly, and what to do next (the next phrase, or the next level's version). Describe only what this result shows (positions, barChords, the pattern); never guess which strings or frets a note is on. Name only the card's own controls: its numbered practice steps (call them "the steps on the card" and never list or rename them; they differ by instrument), Play, the Tempo slider, Count-in, Click, Speed trainer, Show on neck, tapping a bar number to loop it, and the Easier or As written version; it has no Wait for me or Play along mode (those are in the Playground's Learn a piece).${x.kind === 'fingerstyle' && x.source === 'chords-only' ? ' This is an accompaniment from the chords: say the melody itself is in the licensed sheet music, or the user can paste a tab they have and you will make it playable.' : ''}${fromMemory ? ' Say the chords or notes are from memory and unchecked.' : ''}${from ? ` The tab is the one on ${from.site}, the page the user linked, played as written with its own rhythm. Your first sentence names the song and its artist in plain words, as the user would say them (for example "Here is ${x.title}${x.composer ? ` by ${x.composer}` : ''}"), before any arrangement or site; then say the tab is from that site.${x.level === 'advanced' || x.level === 'expert' ? ' For this player also teach what makes it sound right in the piece\'s own style, from the bar chords and the lesson facts: for a ballad, pop or classical piece, voicing the melody over the bass, rest strokes, dynamics and letting notes ring. Use jazz terms (ii–V, guide tones, shell voicings) only for a jazz standard or when the user asked for jazz, and never call a progression a ii–V unless its bar chords are one.' : ''} If that is a different song or arrangement from the one they asked about earlier, say so.` : ''}${tab.maxFret > 7 && x.level === 'beginner' ? ' It goes past fret 7: say where the hand moves.' : ''}${x.kind === 'pasted' ? (x.level === 'beginner' ? ' The card starts on an Easier version of this tab (the melody, with the bass only on the main beats; the inner notes of each chord left out) and has an As written button: say so, and suggest moving to As written once the easier one feels steady.' : ' The card also has an Easier version (melody and bass only) for a hard passage: mention it once.') : ''}${from && ws.instrument !== 'guitar' ? ` These are the notes of a guitar tab, moved into the ${instName().toLowerCase()}'s range by the app: call it a guitar tab played on the ${instName().toLowerCase()}, never an arrangement or a bass line made for the ${instName().toLowerCase()}.` : ''}`,

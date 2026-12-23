@@ -37,7 +37,7 @@ export interface TabOutput {
   kind?: TabInput['kind'];
   source?: string;
   /** A note-for-note tab of this song that the app found, offered on a chords-only card. */
-  tabOffer?: { title: string; artist: string; url: string };
+  tabOffer?: { title: string; artist: string; url: string; search?: boolean };
   /** The tempo the card plays at, when the source set it (a linked tab's own tempo). */
   bpm?: number;
   /** The page a linked tab was read from. */
@@ -441,7 +441,8 @@ export function TabCard({ input: asked, output, onSend, interactive }: { input: 
             </p>
             {output.tabOffer && (
               <p>
-                A note-for-note tab of this song is on Songsterr, to play there: <a href={output.tabOffer.url} target="_blank" rel="noopener noreferrer">{output.tabOffer.title}</a>{output.tabOffer.artist ? ` by ${output.tabOffer.artist}` : ''}.
+                {output.tabOffer.search ? 'For a note-for-note tab, search Songsterr: ' : 'A note-for-note tab of this song is on Songsterr, to play there: '}
+                <a href={output.tabOffer.url} target="_blank" rel="noopener noreferrer">{output.tabOffer.title}</a>{output.tabOffer.artist ? ` by ${output.tabOffer.artist}` : ''}.
               </p>
             )}
             {interactive && (

@@ -110,7 +110,16 @@ export function tabUrl(artist: string, title: string, songId: number): string {
 const FINGER_WORDS = /finger ?style|fingerpick|classical|chord[- ]?melody|solo guitar|guitar solo arrangement|arrangement|\barr\.?\b|guitar cover|acoustic cover|guitar version|guitar ver/i;
 const BAND_PART = /\b(bass|drums?|distortion|electric|backing track|vocals?|karaoke|riff)\b/i;
 
+/** Songsterr answers 403 when its access policy declines a caller: take that as final and stop asking. */
+let declinedUntil = 0;
+
+/** Songsterr's own search page for a song, for the learner to open: nothing is requested to make it. */
+export function searchLink(title: string, artist?: string): { title: string; artist: string; url: string; search: true } {
+  return { title, artist: artist ?? '', url: `https://www.songsterr.com/?pattern=${encodeURIComponent(`${artist ?? ''} ${title}`.trim().slice(0, 160))}`, search: true };
+}
+
 async function ssSearchNow(q: string, f: typeof fetch, timeoutMs: number, retry = true): Promise<SsSong[]> {
+  if (Date.now() < declinedUntil) return [];
   const t0 = Date.now();
   try {
     const res = await f(`${SEARCH}?pattern=${encodeURIComponent(q.slice(0, 160))}&size=20`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
@@ -119,6 +128,7 @@ async function ssSearchNow(q: string, f: typeof fetch, timeoutMs: number, retry 
       await new Promise((r) => setTimeout(r, 600));
       return ssSearchNow(q, f, timeoutMs - (Date.now() - t0), false);
     }
+    if (res.status === 403) declinedUntil = Date.now() + 86_400_000;
     if (!res.ok) return [];
     const list = ((await res.json()) as { records?: SsSong[] })?.records;
     return Array.isArray(list) ? list : [];
@@ -186,7 +196,10 @@ export async function findTabs(title: string, artist: string | undefined, o: Tab
   if (!titles.length) return { tabs: [], versions: [], steps: [] };
   const queries = [...new Set([`${title} ${artist ?? ''}`.trim(), ...(artist ? [title] : []), ...titles.slice(1), ...(o.fingerstyle ? [`${title} fingerstyle`] : [])])].slice(0, 5);
   const pool = new Map<number, SsSong>();
-  for (const s of (await Promise.all(queries.map((q) => ssSearch(q, f, Math.min(o.timeoutMs ?? 6_000, 6_000))))).flat()) if (Number.isInteger(s.songId)) pool.set(s.songId!, s);
+  const ask = (q: string) => ssSearch(q, f, Math.min(o.timeoutMs ?? 6_000, 6_000));
+  // The first query goes alone, so a refusal stops the others before they are sent.
+  const first = await ask(queries[0]);
+  for (const s of [first, ...(await Promise.all(queries.slice(1).map(ask)))].flat()) if (Number.isInteger(s.songId)) pool.set(s.songId!, s);
   const steps = [`Songsterr search: ${queries.map((q) => `"${q}"`).join(', ')}`];
   const ranked = rank([...pool.values()], title, artist, o, titles);
   if (ranked.otherArtists) steps.push(`${ranked.otherArtists} tab${ranked.otherArtists === 1 ? '' : 's'} of the same title by other artists left out`);

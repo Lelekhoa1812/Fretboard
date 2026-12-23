@@ -29,3 +29,15 @@ describe('sites the app links to but never reads', () => {
     delete process.env.FREE_ROUTER_API_KEY;
   });
 });
+
+describe('when Songsterr declines', () => {
+  it('asks once, does not ask again, and still gives a search link', async () => {
+    const { findTabs, searchLink } = await import('@/lib/songs/tabpage');
+    const seen: string[] = [];
+    const f = (async (u: string) => (seen.push(String(u)), new Response('', { status: 403 }))) as unknown as typeof fetch;
+    expect((await findTabs('Perfect', 'Ed Sheeran', { fetchImpl: f, fingerstyle: true })).tabs).toEqual([]);
+    await findTabs('Another Song', undefined, { fetchImpl: f });
+    expect(seen).toHaveLength(1);
+    expect(searchLink('Perfect', 'Ed Sheeran').url).toBe('https://www.songsterr.com/?pattern=Ed%20Sheeran%20Perfect');
+  });
+});
