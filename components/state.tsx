@@ -5,6 +5,8 @@ import type { AccidentalPreference } from '@/lib/theory/notes';
 import { INSTRUMENT_BY_ID, isTuning, type Instrument } from '@/lib/theory/instruments';
 
 import { readShare } from '@/lib/share';
+import { getQuality } from '@/lib/theory/chords';
+import { SCALE_BY_ID } from '@/lib/theory/scales';
 
 export type View = 'notes' | 'chords' | 'scales' | 'keys';
 export type Labels = 'notes' | 'intervals';
@@ -169,6 +171,42 @@ const PERSIST_KEYS: (keyof WorkbenchState)[] = [
 ];
 const STORAGE_KEY = 'fretboard.workbench.v2';
 
+/** What each saved setting must look like. A damaged or hand-edited one is left at its default. */
+const oneOf = (...all: string[]) => (v: unknown) => all.includes(v as string);
+const text = (v: unknown) => typeof v === 'string';
+const flag = (v: unknown) => typeof v === 'boolean';
+const whole = (lo: number, hi: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+const texts = (v: unknown) => Array.isArray(v) && v.every(text);
+const SAVED: Partial<Record<keyof WorkbenchState, (v: any) => boolean>> = {
+  instrument: (v) => INSTRUMENT_BY_ID.has(v),
+  tuning: text,
+  accidentals: oneOf('sharps', 'flats'),
+  frets: whole(1, 36),
+  view: oneOf('notes', 'chords', 'scales', 'keys'),
+  labels: oneOf('notes', 'intervals'),
+  rootPc: whole(0, 11),
+  chordQuality: (v) => !!getQuality(v),
+  scaleType: (v) => SCALE_BY_ID.has(v),
+  keyScale: (v) => !!SCALE_BY_ID.get(v)?.heptatonic,
+  keySevenths: flag,
+  notePcs: (v) => Array.isArray(v) && v.every(whole(0, 11)),
+  theme: oneOf('light', 'dark', 'system'),
+  leftHanded: flag,
+  progression: (v) => v === null || (!!v && text(v.title) && Number.isFinite(v.bpm) && Number.isFinite(v.beatsPerChord) && texts(v.chords) && v.chords.length > 0),
+  sound: text,
+  a4: (v) => Number.isFinite(v) && v >= A4_RANGE[0] && v <= A4_RANGE[1],
+  customTunings: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(texts),
+};
+
+export function cleanSaved(raw: unknown): Partial<WorkbenchState> {
+  const from = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, sound] of Object.entries(SAVED)) if (from[k] !== undefined && sound!(from[k])) out[k] = from[k];
+  // A tuning belongs to its instrument: without the instrument it means nothing.
+  if (from.instrument !== undefined && out.instrument === undefined) delete out.tuning;
+  return out as Partial<WorkbenchState>;
+}
+
 const Ctx = createContext<{ state: WorkbenchState; dispatch: (a: Action) => void } | null>(null);
 
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
@@ -178,15 +216,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<WorkbenchState>;
-        // A setting from another version of the app (an instrument it no longer has) is dropped, not trusted.
-        if (saved.instrument && !INSTRUMENT_BY_ID.has(saved.instrument)) {
-          delete saved.instrument;
-          delete saved.tuning;
-        }
-        if (typeof saved.a4 !== 'number' || saved.a4 < A4_RANGE[0] || saved.a4 > A4_RANGE[1]) delete saved.a4;
-        if (!saved.customTunings || typeof saved.customTunings !== 'object') delete saved.customTunings;
-        dispatch({ type: 'set', patch: saved });
+        dispatch({ type: 'set', patch: cleanSaved(JSON.parse(raw)) });
       }
       // A shared link shows what it names, over whatever was here before.
       const shared = readShare(window.location.search);

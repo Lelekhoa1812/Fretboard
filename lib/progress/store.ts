@@ -52,6 +52,28 @@ export interface ProgressData {
 const KEY = 'fretboard.progress.v1';
 const EMPTY: ProgressData = { version: 1, level: null, events: [], minutes: {}, plan: null };
 
+const obj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
+/**
+ * What was saved, kept only where it has the shape the screens read. A restored or hand-edited file
+ * can hold anything, and one wrong value here would stop the whole app from opening.
+ */
+export function cleanProgress(raw: unknown): ProgressData {
+  if (!obj(raw)) return EMPTY;
+  const plan = raw.plan;
+  const days = obj(plan) && typeof plan.title === 'string'
+    ? list(plan.days).filter(obj).map((d) => ({ ...d, items: list(d.items).filter((i) => obj(i) && typeof i.title === 'string' && Number.isFinite(i.minutes)) }))
+    : [];
+  return {
+    version: 1,
+    level: ['beginner', 'intermediate', 'advanced', 'expert'].includes(raw.level) ? raw.level : null,
+    events: list(raw.events).filter((e) => obj(e) && typeof e.type === 'string' && Number.isFinite(e.t)) as LoggedEvent[],
+    minutes: Object.fromEntries(Object.entries(obj(raw.minutes) ? raw.minutes : {}).filter(([, m]) => Number.isFinite(m))) as Record<string, number>,
+    plan: days.length ? ({ ...plan, days, done: obj(plan.done) ? plan.done : {} } as Plan) : null,
+  };
+}
+
 let data: ProgressData = EMPTY;
 let loaded = false;
 const listeners = new Set<() => void>();
@@ -61,7 +83,7 @@ function load() {
   loaded = true;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) data = { ...EMPTY, ...JSON.parse(raw) };
+    if (raw) data = cleanProgress(JSON.parse(raw));
   } catch {
     data = EMPTY;
   }

@@ -354,6 +354,26 @@ function Practice({ open, instrument, onBack, onMovement }: { open: Open; instru
     return () => cancelAnimationFrame(raf);
   }, [playing, mode, groups]);
 
+  // A loop starts a fresh pass: what was waited for, hit and counted last time round is owed again.
+  useEffect(() => {
+    if (!playing || !loop) return;
+    let raf = 0;
+    let last = player.current!.beat();
+    const tick = () => {
+      const beat = player.current!.beat();
+      // Only the jump back to the start is this far behind the frame before.
+      if (beat < last - 0.5) {
+        wait.current = { idx: 0, got: new Set() };
+        hits.current = new Set();
+        setTally((t) => (t ? { ...t, hit: 0, miss: 0 } : t));
+      }
+      last = beat;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, loop]);
+
   const live = useRef({ mode, playing, groups, practise, speed, score });
   live.current = { mode, playing, groups, practise, speed, score };
   const onNote = useCallback((e: NoteEvent) => {

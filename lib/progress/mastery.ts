@@ -30,6 +30,14 @@ const DAY = 86_400_000;
 const SPACING = [1, 3, 7, 14, 30].map((d) => d * DAY);
 const RETRY = 10 * 60_000;
 
+/** Only whole skill records are kept: one damaged entry must not stop the Practice tab from opening. */
+export function cleanMastery(raw: unknown): MasteryData {
+  const skills = (raw as { skills?: unknown } | null)?.skills;
+  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return EMPTY;
+  const whole = (r: any) => !!r && typeof r.label === 'string' && [r.seen, r.right, r.streak, r.lastAt, r.dueAt].every(Number.isFinite);
+  return { version: 1, skills: Object.fromEntries(Object.entries(skills).filter(([, r]) => whole(r))) as Record<string, SkillRecord> };
+}
+
 let data: MasteryData = EMPTY;
 let loaded = false;
 const listeners = new Set<() => void>();
@@ -38,8 +46,7 @@ function load() {
   if (loaded || typeof window === 'undefined') return;
   loaded = true;
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    if (raw && typeof raw === 'object' && raw.skills && typeof raw.skills === 'object') data = { version: 1, skills: raw.skills };
+    data = cleanMastery(JSON.parse(localStorage.getItem(KEY) ?? 'null'));
   } catch {
     data = EMPTY;
   }
