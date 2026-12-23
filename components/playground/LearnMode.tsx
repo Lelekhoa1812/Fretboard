@@ -11,6 +11,7 @@ import { createPlayer, type Player } from '@/lib/playground/player';
 import { PIECES, pieceOn } from '@/lib/playground/pieces';
 import { arrangeFor } from '@/lib/playground/arrange';
 import { readMidi } from '@/lib/playground/midi';
+import { MUSICXML_BYTES, readMusicXmlFile } from '@/lib/playground/musicxml';
 import { barBeats, isScore, rangeFor, scoreEnd, trackColour, type PNote, type Score } from '@/lib/playground/score';
 import type { LibraryPiece } from '@/lib/playground/library';
 import { loadLibraryScores } from '@/lib/playground/library-client';
@@ -133,8 +134,9 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
   const file = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const addFile = async (f: File) => {
-    if (f.size > 2_000_000) return toast('That file is larger than 2 MB.');
-    const name = f.name.replace(/\.(mid|midi|json)$/i, '').replace(/[_-]+/g, ' ').trim() || 'My piece';
+    const sheet = /\.(musicxml|mxl|xml)$/i.test(f.name);
+    if (f.size > (sheet ? MUSICXML_BYTES : 2_000_000)) return toast(`That file is larger than ${sheet ? 8 : 2} MB.`);
+    const name = f.name.replace(/\.(mid|midi|json|musicxml|mxl|xml)$/i, '').replace(/[_-]+/g, ' ').trim() || 'My piece';
     if (/\.json$/i.test(f.name)) {
       try {
         const data = JSON.parse(await f.text());
@@ -146,7 +148,8 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
       }
       return;
     }
-    const r = readMidi(new Uint8Array(await f.arrayBuffer()), name);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const r = sheet ? await readMusicXmlFile(bytes, name) : readMidi(bytes, name);
     if ('error' in r) return toast(r.error);
     onRemember(r.score);
     onOpen({ original: r.score });
@@ -236,10 +239,10 @@ function Shelf({ instrument, mine, onOpen, onRemember, onForget }: { instrument:
           ))}
           <li>
             <button className="learn__piece learn__piece--add" onClick={() => file.current?.click()}>
-              <span className="learn__name">Add a MIDI file</span>
-              <span className="learn__by">Or drop a .mid file here</span>
+              <span className="learn__name">Add a MIDI or MusicXML file</span>
+              <span className="learn__by">Or drop a .mid, .musicxml or .mxl file here</span>
             </button>
-            <input ref={file} type="file" accept=".mid,.midi,audio/midi,audio/x-midi,.json" hidden onChange={(e) => {
+            <input ref={file} type="file" accept=".mid,.midi,audio/midi,audio/x-midi,.musicxml,.mxl,.xml,.json" hidden onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
               if (f) void addFile(f);
