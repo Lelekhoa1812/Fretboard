@@ -60,6 +60,9 @@ export const IconCoach = (p: SVGProps<SVGSVGElement>) => (
 export const IconWave = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><path d="M2.5 10h2M6 7v6M9 4.5v11M12 7v6M15 8.5v3M17.5 10h0" /></svg>
 );
+export const IconTune = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}><path d="M7 2.5v6a3 3 0 0 0 6 0v-6M10 11.5v6" /></svg>
+);
 export const IconCalendar = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}><rect x="3.5" y="4.5" width="13" height="12" rx="1.5" /><path d="M3.5 8.5h13M7 3v3M13 3v3" /></svg>
 );

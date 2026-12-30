@@ -186,6 +186,14 @@ function Shell() {
     [openPanel],
   );
 
+  // The Tune button on an instrument screen leads to the tuner in the Listen panel.
+  const [tunerAsk, setTunerAsk] = useState(0);
+  const openTuner = useCallback(() => {
+    openPanel('listen');
+    setTunerAsk((n) => n + 1);
+    focusSoon('#panel-listen .panel-title');
+  }, [openPanel]);
+
   // Anything that changes the neck from a side panel must bring the neck into view on phones,
   // with a way straight back to the panel that sent it (its text is out of sight there).
   const tabRef = useRef(tab);
@@ -256,7 +264,7 @@ function Shell() {
   );
 
   return (
-    <ShellProvider showNeck={showNeck}>
+    <ShellProvider showNeck={showNeck} openTuner={openTuner}>
     <div className="app" data-wide={wide || undefined}>
       <a className="skip" href="#main">Skip to the fretboard</a>
       <Header onSettings={(at) => setSettings(at ?? 'open')} calm={welcome} />
@@ -323,7 +331,7 @@ function Shell() {
           {SIDE_TABS.map(({ id }) => (
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={wide ? `tab-${id}` : `nav-${id}`} className="app__panel" hidden={active !== id}>
               {id === 'coach' && <CoachPanel heard={heard} prefill={prefill} calm={welcome} />}
-              {id === 'listen' && <ListenPanel onHeard={onHeard} visible={active === 'listen'} />}
+              {id === 'listen' && <ListenPanel onHeard={onHeard} visible={active === 'listen'} tunerAsk={tunerAsk} />}
               {id === 'practice' && <PracticePanel onAskCoach={askForPlan} onAsk={askCoach} onOpenLesson={openLesson} />}
             </div>
           ))}

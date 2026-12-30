@@ -20,6 +20,7 @@ import { CircleOfFifths } from './CircleOfFifths';
 import { NoteTrainer } from './NoteTrainer';
 import { ProgressionBar } from './ProgressionBar';
 import { useShell } from '../shell';
+import { TuneButton } from '../TuneButton';
 import { Acc, typeset } from '../Typeset';
 
 const VIEWS: { id: View; label: string }[] = [
@@ -157,6 +158,7 @@ function TitleBlock({ display }: { display: Display }) {
         </ol>
       )}
       <div className="title__play">
+      <TuneButton className="btn btn--ghost" />
       <CopyLink />
       {heard && state.view === 'chords' && (
         <button

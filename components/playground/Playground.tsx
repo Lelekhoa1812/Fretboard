@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, INSTRUMENT_BY_ID, openTuning } from '@/lib/theory/instruments';
+import { TuneButton } from '../TuneButton';
 import { OPEN_EVENT, clearIncoming, readIncoming, takeIncoming, type Incoming, type Score } from '@/lib/playground/score';
 import { instrumentPatch, useWorkbench } from '../state';
 import { LearnMode, type Open } from './LearnMode';
@@ -152,6 +153,10 @@ export function Playground() {
           ))}
         </div>
       )}
+
+      <div className="pg__tune">
+        <TuneButton className="btn btn--ghost btn--sm" />
+      </div>
 
       <div id="pg-panel" role="tabpanel" aria-labelledby={`pg-tab-${tab}`}>
         {tab === 'play' && <PlayMode key={`${instrument}:${tuning}`} instrument={instrument} tuning={tuning} onKeep={(s) => {

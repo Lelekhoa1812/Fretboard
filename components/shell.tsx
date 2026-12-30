@@ -11,13 +11,15 @@ interface Toast {
 interface ShellApi {
   /** Bring the neck into view: switches to it on phones, scrolls to it on wide screens. */
   revealNeck: () => void;
+  /** Open the string tuner. */
+  openTuner: () => void;
   toast: (text: string, action?: Toast['action']) => void;
 }
 
-const Ctx = createContext<ShellApi>({ revealNeck: () => {}, toast: () => {} });
+const Ctx = createContext<ShellApi>({ revealNeck: () => {}, openTuner: () => {}, toast: () => {} });
 export const useShell = () => useContext(Ctx);
 
-export function ShellProvider({ children, showNeck }: { children: ReactNode; showNeck: () => void }) {
+export function ShellProvider({ children, showNeck, openTuner }: { children: ReactNode; showNeck: () => void; openTuner: () => void }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const showNeckRef = useRef(showNeck);
@@ -44,7 +46,7 @@ export function ShellProvider({ children, showNeck }: { children: ReactNode; sho
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return (
-    <Ctx.Provider value={{ revealNeck, toast: show }}>
+    <Ctx.Provider value={{ revealNeck, openTuner, toast: show }}>
       {children}
       <div aria-live="polite" className="sr-only">
         {toast?.text}

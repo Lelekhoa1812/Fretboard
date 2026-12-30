@@ -6,7 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PitchTracker } from '@/lib/audio/tracker';
 import { chroma, detectPitch, LISTEN_QUALITIES, matchChord, nearestNote, smoothChroma } from '@/lib/audio/detect';
 import { chordOnPc, getQuality } from '@/lib/theory/chords';
-import { INSTRUMENT_BY_ID, openTuning } from '@/lib/theory/instruments';
+import { INSTRUMENT_BY_ID, openTuning, splitTuning } from '@/lib/theory/instruments';
+import { inFifths, referencePair, tuneOrder, tuneStart, tuneStep, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
+import { TuningSelect } from '../TuningFields';
+import { StringNeedle, StringRow } from './StringTuner';
 import { drone, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { addReading, intonation, intonationText, segments, TRACE_MS, type Reading } from '@/lib/audio/trace';
 import { useKeepAwake } from '@/lib/device';
@@ -42,7 +45,7 @@ export function chordsIntro(family: string | undefined, instrument: string): str
   return 'Strum a chord and let it ring. Fretboard names it and can put it on the neck for you.';
 }
 
-export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: string | undefined) => void; visible?: boolean }) {
+export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard: (summary: string | undefined) => void; visible?: boolean; tunerAsk?: number }) {
   const { revealNeck } = useShell();
   const { state, dispatch } = useWorkbench();
   const [mode, setMode] = useState<Mode>('tuner');
@@ -59,6 +62,49 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
   const refTimer = useRef(0);
   const refUntil = useRef(0);
   const refSeq = useRef(0); // the latest tap: a note still loading for an earlier tap is dropped
+
+  // The string-by-string tuner. An instrument is tuned with its capo off.
+  const tuning = openTuning(state.instrument, state.tuning);
+  const inst = INSTRUMENT_BY_ID.get(state.instrument as never);
+  const strung = !!inst && inst.family !== 'keyboard';
+  const bowed = inst?.family === 'bowed';
+  const [guided, setGuided] = useState(true);
+  const [pure, setPure] = useState(true);
+  const targets = tuneTargets(tuning.strings, state.a4, bowed && pure);
+  const order = tuneOrder(tuning.strings, bowed);
+  // Progress belongs to one set of targets. Another instrument, tuning or reference pitch moves
+  // them, and progress kept for the old ones is never read: its string may not even exist.
+  const tuneKey = `${state.instrument}:${tuning.strings.join('-')}:${state.a4}:${bowed && pure}`;
+  const [kept, setKept] = useState<{ key: string; tune: TuneProgress }>(() => ({ key: tuneKey, tune: tuneStart(order, guided) }));
+  const tune = kept.key === tuneKey ? kept.tune : tuneStart(order, guided);
+  const tuneRef = useRef({ strung, targets, order, guided, key: tuneKey });
+  tuneRef.current = { strung, targets, order, guided, key: tuneKey };
+  const setTune = useCallback((change: (was: TuneProgress) => TuneProgress) => {
+    const now = tuneRef.current;
+    setKept((was) => {
+      const current = was.key === now.key ? was.tune : tuneStart(now.order, now.guided);
+      const next = change(current);
+      return next === was.tune && was.key === now.key ? was : { key: now.key, tune: next };
+    });
+  }, []);
+  const trackerRef = useRef<PitchTracker | null>(null);
+  const restart = useCallback(
+    (byString: boolean) => {
+      trackerRef.current?.reset();
+      setTune(() => tuneStart(tuneRef.current.order, byString));
+    },
+    [setTune],
+  );
+  // Each string ticked off counts towards the tuning milestone.
+  const logged = useRef<number[]>([]);
+  useEffect(() => {
+    for (const i of tune.done)
+      if (!logged.current.includes(i)) logEvent({ type: 'tuned', note: noteLabel(noteFromPc(tuneRef.current.targets[i].midi % 12, prefRef.current)) });
+    logged.current = tune.done;
+  }, [tune.done]);
+  useEffect(() => {
+    if (tunerAsk) setMode('tuner');
+  }, [tunerAsk]);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -87,7 +133,9 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
     setPitch(null);
     setLevel(0);
     setTrace({ at: 0, readings: [] });
-  }, []);
+    // The ticks stay; the last reading does not, or the next start would open on a stale needle.
+    setTune((was) => (was.reading || was.hold ? { ...was, reading: null, hold: null, ringing: null } : was));
+  }, [setTune]);
 
   useEffect(() => stop, [stop]);
   // Out of sight the microphone is off: nothing listens without the panel that says so.
@@ -136,6 +184,7 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
     const buf = new Float32Array(analyser.fftSize);
     let smoothed: number[] | null = null;
     const tracker = new PitchTracker();
+    trackerRef.current = tracker;
     let lastFrame = 0;
     let stable: { symbol: string; since: number; logged: boolean } | null = null;
     let inTune: { midi: number; since: number; logged: boolean } | null = null;
@@ -159,6 +208,12 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
         const sound = rms > 0.01 && !!r && r.clarity >= 0.85;
         const n = hz == null ? null : nearestNote(hz, a4Ref.current);
         setTrace((was) => ({ at: t, readings: addReading(was.readings, sound && n ? { t, midi: n.midi, cents: n.cents } : null, t) }));
+        const now = tuneRef.current;
+        if (now.strung) {
+          // Only what is sounding now counts: the tracker keeps the last pitch through silence.
+          setTune((was) => tuneStep(was, sound ? hz : null, t, now.targets, now.order));
+          return;
+        }
         if (hz == null || !n) return;
         setPitch({ ...n, hz });
         if (Math.abs(n.cents) <= 5) {
@@ -204,32 +259,46 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
     onHeard(heard ? `${heard.label} (confidence ${Math.round(heard.confidence * 100)}%)` : undefined);
   }, [heard, onHeard]);
 
-  // An instrument is tuned with its capo off.
-  const tuning = openTuning(state.instrument, state.tuning);
-  const inst = INSTRUMENT_BY_ID.get(state.instrument as never);
-  const strung = !!inst && inst.family !== 'keyboard';
   const REF_SECONDS = 3;
-  const playRef = (i: number) => {
-    const seq = ++refSeq.current;
+  const quiet = () => {
+    refSeq.current++;
     refNote.current?.cancel();
     clearTimeout(refTimer.current);
-    if (sounding === i) {
-      setSounding(null);
-      refUntil.current = 0;
-      return;
-    }
+    setSounding(null);
+    refUntil.current = 0;
+  };
+  const playRef = (i: number) => {
+    const again = sounding === i;
+    quiet();
+    if (again) return;
+    const seq = refSeq.current;
     setSounding(i);
     const voice = inst?.voice ?? 'pluck';
+    // A bowed string is checked against its neighbour, so the two sound together.
+    const notes = (bowed ? referencePair(tuning.strings, i) : [i]).map((k) => targets[k].midi + targets[k].cents / 100);
     const go = () => {
       if (seq !== refSeq.current) return;
-      refNote.current = playNote(tuning.strings[i], { voice, duration: REF_SECONDS });
+      const playing = notes.map((m) => playNote(m, { voice, duration: REF_SECONDS, gain: notes.length > 1 ? 0.55 : 0.8 }));
+      refNote.current = { cancel: () => playing.forEach((p) => p.cancel()) };
       refUntil.current = performance.now() + REF_SECONDS * 1000 + 300;
       refTimer.current = window.setTimeout(() => setSounding(null), REF_SECONDS * 1000);
     };
     if (voiceReady(voice)) go();
     else void loadVoice(voice).then(go);
   };
-  const target = pitch ? tuning.strings.reduce((best, s) => (Math.abs(s - (pitch.midi + pitch.cents / 100)) < Math.abs(best - (pitch.midi + pitch.cents / 100)) ? s : best), tuning.strings[0]) : null;
+  const pick = (i: number) => {
+    trackerRef.current?.reset();
+    // Tapping chooses the string; when working out the string itself, a tap only plays it.
+    if (guided) setTune((was) => ({ ...was, picked: i, reading: null, hold: null, ringing: null }));
+    playRef(i);
+  };
+  const byString = (on: boolean) => {
+    setGuided(on);
+    trackerRef.current?.reset();
+    setTune((was) => ({ ...tuneStart(order, on), done: was.done, picked: on ? (order.find((i) => !was.done.includes(i)) ?? order[0]) : null }));
+  };
+  const current = tune.reading?.index ?? tune.picked;
+  const allDone = strung && tune.done.length === targets.length;
 
   return (
     <section className="listen" aria-label="Listen">
@@ -245,33 +314,47 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
       </div>
 
       {mode === 'tuner' && strung && (
-        <RefStrings
-          strings={tuning.strings}
-          sounding={sounding}
-          target={mic === 'on' ? target : null}
-          inTune={mic === 'on' && !!pitch && target === pitch.midi && Math.abs(pitch.cents) <= 5}
-          onPlay={playRef}
-        />
-      )}
-      {mode === 'tuner' && (
-        <div className="a4">
-          <NumberField label="A4 (Hz)" value={state.a4} min={A4_RANGE[0]} max={A4_RANGE[1]} onChange={(n) => dispatch({ type: 'set', patch: { a4: Math.round(n) } })} />
-          {state.a4 === 440 ? (
-            <p className="a4__note">Standard pitch. Change it to match an orchestra or a recording; every sound in the app follows.</p>
-          ) : (
-            <button className="link" onClick={() => dispatch({ type: 'set', patch: { a4: 440 } })}>Back to 440</button>
+        <>
+          <div className="tsetup">
+            <TuningSelect className="field field--inline" />
+            <div className="seg seg--quiet" role="radiogroup" aria-label="How to tune">
+              {([true, false] as const).map((on) => (
+                <button key={String(on)} role="radio" aria-checked={guided === on} className="seg__item" onClick={() => byString(on)}>
+                  {on ? 'String by string' : 'Any string'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {bowed && inFifths(tuning.strings) && (
+            <label className="field--check tsetup__pure">
+              <input type="checkbox" checked={pure} onChange={(e) => setPure(e.target.checked)} />
+              <span>
+                Pure fifths from A
+                <span className="field__hint">How string players tune: A first, then each string against its neighbour. Turn off to match a piano.</span>
+              </span>
+            </label>
           )}
-        </div>
+          {splitTuning(state.tuning).capo > 0 && <p className="tsetup__note">Take the capo off to tune: these are the strings without it.</p>}
+          <StringRow targets={targets} accidentals={state.accidentals} current={mic === 'on' || guided ? current : null} sounding={sounding} done={tune.done} onPick={pick} />
+          <div className="tprogress">
+            <p aria-live="polite">
+              {allDone ? 'All strings in tune. Go round once more: tuning one string can move another.' : `${tune.done.length} of ${targets.length} strings in tune`}
+            </p>
+            {tune.done.length > 0 && (
+              <button className="link" onClick={() => { quiet(); restart(guided); }}>
+                Start again
+              </button>
+            )}
+          </div>
+        </>
       )}
-
-      {mode === 'tuner' && inst?.family === 'bowed' && <Drone strings={tuning.strings} visible={visible} />}
 
       {mic !== 'on' ? (
         <div className="listen__start">
           <p className="listen__intro">
             {mode === 'tuner'
               ? strung
-                ? `Tap a string to hear its note and tune to it by ear, or use the microphone to see how far off each string is, against ${tuning.name} tuning.`
+                ? `Tap a string to hear ${bowed ? 'it with its neighbour' : 'its note'}, or use the microphone to see which way to turn until each string is ticked.`
                 : 'Play one note at a time. The tuner shows the nearest note and how far off it is.'
               : chordsIntro(inst?.family, state.instrument)}{' '}
             Audio stays on this device.
@@ -290,8 +373,12 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
           </div>
           {mode === 'tuner' ? (
             <>
-              <Tuner pitch={pitch} targetMidi={target} />
-              {inst?.family === 'bowed' && <PitchTrace at={trace.at} readings={trace.readings} />}
+              {strung ? (
+                <StringNeedle targets={targets} accidentals={state.accidentals} family={bowed ? 'bowed' : 'fretted'} picked={tune.picked} reading={tune.reading} />
+              ) : (
+                <Tuner pitch={pitch} />
+              )}
+              {bowed && <PitchTrace at={trace.at} readings={trace.readings} />}
             </>
           ) : (
             <div className="heard" aria-live="polite">
@@ -332,6 +419,19 @@ export function ListenPanel({ onHeard, visible = true }: { onHeard: (summary: st
           </button>
         </div>
       )}
+
+      {mode === 'tuner' && (
+        <div className="a4">
+          <NumberField label="A4 (Hz)" value={state.a4} min={A4_RANGE[0]} max={A4_RANGE[1]} onChange={(n) => dispatch({ type: 'set', patch: { a4: Math.round(n) } })} />
+          {state.a4 === 440 ? (
+            <p className="a4__note">Standard pitch. Change it to match an orchestra or a recording; every sound in the app follows.</p>
+          ) : (
+            <button className="link" onClick={() => dispatch({ type: 'set', patch: { a4: 440 } })}>Back to 440</button>
+          )}
+        </div>
+      )}
+
+      {mode === 'tuner' && bowed && <Drone strings={tuning.strings} visible={visible} />}
     </section>
   );
 }
@@ -400,59 +500,14 @@ function Drone({ strings, visible }: { strings: number[]; visible: boolean }) {
   );
 }
 
-/** The open strings, low to high as players tune them: tap one to hear its note. */
-function RefStrings({
-  strings,
-  sounding,
-  target,
-  inTune,
-  onPlay,
-}: {
-  strings: number[];
-  sounding: number | null;
-  target: number | null;
-  inTune: boolean;
-  onPlay: (i: number) => void;
-}) {
+/** For the piano: the nearest note and how far off it is. */
+function Tuner({ pitch }: { pitch: { midi: number; cents: number; hz: number } | null }) {
   const { state } = useWorkbench();
-  return (
-    <div className="tstrings" role="group" aria-label="Reference notes for each open string" style={{ '--strings': strings.length } as React.CSSProperties}>
-      {strings.map((m, i) => {
-        const name = noteLabel(noteFromPc(m % 12, state.accidentals));
-        const octave = Math.floor(m / 12) - 1;
-        const num = strings.length - i;
-        const heard = target === m;
-        return (
-          <button
-            key={i}
-            className={`tstring${heard ? ' tstring--heard' : ''}${heard && inTune ? ' tstring--ok' : ''}`}
-            aria-pressed={sounding === i}
-            aria-label={`Play ${name}${octave}, string ${num}${heard ? (inTune ? ', heard in tune' : ', the string being heard') : ''}`}
-            onClick={() => onPlay(i)}
-          >
-            <span className="tstring__note">
-              {name}
-              <sub>{octave}</sub>
-            </span>
-            <span className="tstring__num" aria-hidden>
-              <span className="tstring__word">String </span>
-              {num}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function Tuner({ pitch, targetMidi }: { pitch: { midi: number; cents: number; hz: number } | null; targetMidi: number | null }) {
-  const { state } = useWorkbench();
-  if (!pitch) return <p className="heard__wait">Play a single string…</p>;
+  if (!pitch) return <p className="heard__wait">Play a single note…</p>;
   const name = noteLabel(noteFromPc(pitch.midi % 12, state.accidentals));
   const octave = Math.floor(pitch.midi / 12) - 1;
   const ok = Math.abs(pitch.cents) <= 5;
   const pos = Math.max(-50, Math.min(50, pitch.cents));
-  const targetName = targetMidi !== null ? `${noteLabel(noteFromPc(targetMidi % 12, state.accidentals))}${Math.floor(targetMidi / 12) - 1}` : null;
   return (
     <div className={`tuner ${ok ? 'tuner--ok' : ''}`} aria-live="polite">
       <p className="tuner__note">
@@ -467,7 +522,6 @@ function Tuner({ pitch, targetMidi }: { pitch: { midi: number; cents: number; hz
       </div>
       <p className="tuner__read">
         {ok ? 'In tune' : `${Math.abs(pitch.cents)} cents ${pitch.cents < 0 ? 'flat' : 'sharp'}`} · {pitch.hz.toFixed(1)} Hz
-        {targetName && targetMidi !== pitch.midi && <> · nearest open string {targetName}</>}
       </p>
     </div>
   );

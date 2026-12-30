@@ -2109,14 +2109,98 @@ summary.pieces__title {
   color: var(--accent);
 }
 
-.tstring--heard {
+/* The panel scrolls when the tuner is taller than it; nothing in it is squeezed. */
+.listen > * {
+  flex-shrink: 0;
+}
+
+.tstring--current {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+/* Ticked: the edge, the tick and the note all turn, so it does not rest on colour alone. */
 .tstring--ok {
   border-color: var(--ok);
   box-shadow: inset 0 0 0 1px var(--ok);
+}
+
+.tstring--ok .tstring__num {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.tstring--ok.tstring--current {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tsetup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  padding: 0 var(--s-4) var(--s-3);
+}
+
+.tsetup .field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tsetup .select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tsetup__pure,
+.tsetup__note {
+  padding: 0 var(--s-4) var(--s-3);
+}
+
+.tsetup__note {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.tprogress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-3);
+  padding: 0 var(--s-4) var(--s-3);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.tuner__ends {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: calc(-1 * var(--s-2));
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.tuner__advice {
+  font-size: var(--text-lg);
+  font-weight: 650;
+  text-align: center;
+  min-height: 1.5em;
+}
+
+.tuner--ok .tuner__advice {
+  color: var(--ok);
+}
+
+.pg__tune {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pg__tune:empty {
+  display: none;
 }
 
 .tstring__note {

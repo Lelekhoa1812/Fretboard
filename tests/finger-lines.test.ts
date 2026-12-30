@@ -29,7 +29,7 @@ describe('a scale written with octaves', () => {
     expect(findIssue(step('A2 - C3 - D3 - E3 - G3 - A3'), guitar, true)).toBeNull();
   });
   it('still catches a tuning the app does not have', () => {
-    const found = findIssue(step('Tune the strings C2-G2-C3-F3-A3-D4.'), guitar, true);
+    const found = findIssue(step('Tune the strings C2-G2-C3-G3-C4-E4.'), guitar, true);
     expect(found && found !== 'defer' && found.problem).toMatch(/as strings/);
   });
 });

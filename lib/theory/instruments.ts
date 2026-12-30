@@ -45,6 +45,11 @@ export const INSTRUMENTS: Instrument[] = [
       { id: 'openG', name: 'Open G (D G D G B D)', strings: [38, 43, 50, 55, 59, 62] },
       { id: 'openD', name: 'Open D (D A D F♯ A D)', strings: [38, 45, 50, 54, 57, 62] },
       { id: 'halfDown', name: 'Half step down (E♭)', strings: [39, 44, 49, 54, 58, 63] },
+      { id: 'dStandard', name: 'Whole step down (D G C F A D)', strings: [38, 43, 48, 53, 57, 62] },
+      { id: 'dropC', name: 'Drop C (C G C F A D)', strings: [36, 43, 48, 53, 57, 62] },
+      { id: 'doubleDropD', name: 'Double drop D (D A D G B D)', strings: [38, 45, 50, 55, 59, 62] },
+      { id: 'openE', name: 'Open E (E B E G♯ B E)', strings: [40, 47, 52, 56, 59, 64] },
+      { id: 'openA', name: 'Open A (E A E A C♯ E)', strings: [40, 45, 52, 57, 61, 64] },
     ],
   },
   {
@@ -58,6 +63,9 @@ export const INSTRUMENTS: Instrument[] = [
     tunings: [
       { id: 'standard', name: 'Standard (E A D G)', strings: [28, 33, 38, 43] },
       { id: 'dropD', name: 'Drop D (D A D G)', strings: [26, 33, 38, 43] },
+      { id: 'halfDown', name: 'Half step down (E♭)', strings: [27, 32, 37, 42] },
+      { id: 'dStandard', name: 'Whole step down (D G C F)', strings: [26, 31, 36, 41] },
+      { id: 'dropC', name: 'Drop C (C G C F)', strings: [24, 31, 36, 41] },
     ],
   },
   {
@@ -68,7 +76,11 @@ export const INSTRUMENTS: Instrument[] = [
     defaultFrets: 15,
     maxFrets: 24,
     inlays: [3, 5, 7, 9, 12, 15, 17, 19, 21, 24],
-    tunings: [{ id: 'standard', name: 'Standard (B E A D G)', strings: [23, 28, 33, 38, 43] }],
+    tunings: [
+      { id: 'standard', name: 'Standard (B E A D G)', strings: [23, 28, 33, 38, 43] },
+      { id: 'halfDown', name: 'Half step down (B♭)', strings: [22, 27, 32, 37, 42] },
+      { id: 'highC', name: 'High C (E A D G C)', strings: [28, 33, 38, 43, 48] },
+    ],
   },
   {
     id: 'ukulele',
@@ -83,6 +95,8 @@ export const INSTRUMENTS: Instrument[] = [
       { id: 'standard', name: 'Standard (G C E A)', strings: [67, 60, 64, 69] },
       { id: 'lowG', name: 'Low G (G C E A)', strings: [55, 60, 64, 69] },
       { id: 'baritone', name: 'Baritone (D G B E)', strings: [50, 55, 59, 64] },
+      { id: 'dTuning', name: 'D tuning (A D F♯ B)', strings: [69, 62, 66, 71] },
+      { id: 'halfDown', name: 'Half step down (G♭ B E♭ A♭)', strings: [66, 59, 63, 68] },
     ],
   },
   {
@@ -100,7 +114,12 @@ export const INSTRUMENTS: Instrument[] = [
       { fret: 5, finger: 3 },
       { fret: 7, finger: 4 },
     ],
-    tunings: [{ id: 'standard', name: 'Standard (G D A E)', strings: [55, 62, 69, 76] }],
+    tunings: [
+      { id: 'standard', name: 'Standard (G D A E)', strings: [55, 62, 69, 76] },
+      { id: 'crossA', name: 'Cross A (A E A E)', strings: [57, 64, 69, 76] },
+      { id: 'crossG', name: 'Cross G (G D G D)', strings: [55, 62, 67, 74] },
+      { id: 'aeac', name: 'Black mountain rag (A E A C♯)', strings: [57, 64, 69, 73] },
+    ],
   },
   {
     id: 'viola',
@@ -116,7 +135,10 @@ export const INSTRUMENTS: Instrument[] = [
       { fret: 5, finger: 3 },
       { fret: 7, finger: 4 },
     ],
-    tunings: [{ id: 'standard', name: 'Standard (C G D A)', strings: [48, 55, 62, 69] }],
+    tunings: [
+      { id: 'standard', name: 'Standard (C G D A)', strings: [48, 55, 62, 69] },
+      { id: 'halfUp', name: 'Half step up (D♭ A♭ E♭ B♭)', strings: [49, 56, 63, 70] },
+    ],
   },
   {
     id: 'cello',
@@ -133,7 +155,11 @@ export const INSTRUMENTS: Instrument[] = [
       { fret: 4, finger: 3 },
       { fret: 5, finger: 4 },
     ],
-    tunings: [{ id: 'standard', name: 'Standard (C G D A)', strings: [36, 43, 50, 57] }],
+    tunings: [
+      { id: 'standard', name: 'Standard (C G D A)', strings: [36, 43, 50, 57] },
+      { id: 'bach5', name: 'Bach 5th suite (C G D G)', strings: [36, 43, 50, 55] },
+      { id: 'kodaly', name: 'Kodály (B F♯ D A)', strings: [35, 42, 50, 57] },
+    ],
   },
   {
     id: 'piano',
