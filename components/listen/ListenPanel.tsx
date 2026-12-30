@@ -10,6 +10,8 @@ import { INSTRUMENT_BY_ID, openTuning, splitTuning } from '@/lib/theory/instrume
 import { inFifths, referencePair, tuneOrder, tuneStart, tuneStep, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
 import { TuningSelect } from '../TuningFields';
 import { noteName, StringDial, StringRow } from './StringTuner';
+import { StrumCheck, type StrumPhase } from './StrumCheck';
+import { checkStrum, STRUM_SAMPLES } from '@/lib/audio/strum';
 import { CoachCard, Headstock, StringWave } from './TunerArt';
 import { coachStart, coachStep, stringLabels, type CoachMemory, type Heard as Signal } from '@/lib/audio/tunecoach';
 import { drone, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
@@ -100,6 +102,24 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
   }, []);
   // What the coach has to say about silence, faint sound or a note, as of the last analysis.
   const [signal, setSignal] = useState<Signal>('silent');
+  // The strum check, when one is open. It belongs to the strings it was asked about.
+  const [strumFor, setStrumFor] = useState<{ key: string; phase: StrumPhase } | null>(null);
+  const strum = strumFor?.key === tuneKey ? strumFor.phase : null;
+  /** What the microphone loop is waiting for, with the loudness a moment ago and when to read. */
+  const strumRef = useRef<{ key: string; phase: 'waiting' | 'ringing'; level: number | null; until: number } | null>(null);
+  const liveRef = useRef<HTMLDivElement>(null);
+  // Once listening, and at each step of a strum check, the live view moves to the top, so a phone
+  // shows it whole while both hands are on the instrument.
+  useEffect(() => {
+    if (mic !== 'on' || modeRef.current !== 'tuner' || !tuneRef.current.strung) return;
+    const live = liveRef.current;
+    // Only the panel moves: scrollIntoView would drag the rest of the page with it.
+    let box = live?.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (!live || !box) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollBy({ top: live.getBoundingClientRect().top - box.getBoundingClientRect().top, behavior: calm ? 'auto' : 'smooth' });
+  }, [mic, strum?.at]);
   const trackerRef = useRef<PitchTracker | null>(null);
   const restart = useCallback((byString: boolean) => {
     trackerRef.current?.reset();
@@ -153,6 +173,8 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     setTrace({ at: 0, readings: [] });
     // The ticks stay; the last reading does not, or the next start would open on a stale needle.
     setSignal('silent');
+    strumRef.current = null;
+    setStrumFor(null);
     setKept((was) => ({ ...was, coach: coachStart(), tune: { ...was.tune, reading: null, hold: null, ringing: null } }));
   }, []);
 
@@ -182,19 +204,6 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     };
   }, [mic]);
 
-  // Once listening, the coach and the pictures move to the top, so a phone shows them together
-  // while both hands are on the instrument.
-  const liveRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (mic !== 'on' || modeRef.current !== 'tuner' || !tuneRef.current.strung) return;
-    const live = liveRef.current;
-    // Only the panel moves: scrollIntoView would drag the rest of the page with it.
-    let box = live?.parentElement;
-    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
-    if (!live || !box) return;
-    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    box.scrollBy({ top: live.getBoundingClientRect().top - box.getBoundingClientRect().top, behavior: calm ? 'auto' : 'smooth' });
-  }, [mic]);
   // Out of sight the microphone is off: nothing listens without the panel that says so.
   useEffect(() => {
     if (!visible) stop();
@@ -234,6 +243,15 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     analyser.fftSize = 16384;
     analyser.smoothingTimeConstant = 0;
     src.connect(analyser);
+    // The strum check reads a longer stretch than one analyser holds: a second one, fed late by
+    // exactly its own length, holds the half before.
+    const recent = ctx.createAnalyser();
+    const earlier = ctx.createAnalyser();
+    recent.fftSize = earlier.fftSize = STRUM_SAMPLES / 2;
+    const delay = ctx.createDelay(2);
+    delay.delayTime.value = STRUM_SAMPLES / 2 / ctx.sampleRate;
+    src.connect(recent);
+    src.connect(delay).connect(earlier);
     ctxRef.current = ctx;
     streamRef.current = stream;
     setMic('on');
@@ -259,6 +277,35 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
 
       if (modeRef.current === 'tuner') {
         if (performance.now() < refUntil.current) return; // the app's own reference note, not the string
+        const waiting = strumRef.current;
+        if (waiting && waiting.key === tuneRef.current.key) {
+          const now = tuneRef.current;
+          // A strum is a jump in loudness, even over strings still ringing. A second one starts the
+          // listening again, so a string brushed beforehand does not spoil the reading.
+          const length = (STRUM_SAMPLES / ctx.sampleRate) * 1000 + 150;
+          const struck = waiting.level !== null && rms > 0.03 && rms > waiting.level * 1.6;
+          waiting.level = rms;
+          if (struck && (waiting.phase === 'waiting' || t > waiting.until - length + 250)) {
+            waiting.phase = 'ringing';
+            waiting.until = t + length;
+            setStrumFor({ key: waiting.key, phase: { at: 'ringing' } });
+          } else if (waiting.phase === 'ringing' && t >= waiting.until) {
+            const frame = new Float32Array(STRUM_SAMPLES);
+            earlier.getFloatTimeDomainData(frame.subarray(0, STRUM_SAMPLES / 2));
+            recent.getFloatTimeDomainData(frame.subarray(STRUM_SAMPLES / 2));
+            const checks = checkStrum(frame, ctx.sampleRate, now.targets.map((s) => s.hz));
+            if (!checks) {
+              Object.assign(waiting, { phase: 'waiting', level: null });
+              setStrumFor({ key: waiting.key, phase: { at: 'waiting', missed: true } });
+              return;
+            }
+            strumRef.current = null;
+            setStrumFor({ key: waiting.key, phase: { at: 'done', checks } });
+            // A string the strum caught out loses its tick.
+            setTune((was) => ({ ...was, done: was.done.filter((i) => checks[i].state !== 'off'), reading: null, hold: null, ringing: null }));
+          }
+          return;
+        }
         const r = detectPitch(buf.subarray(buf.length - 4096), ctx.sampleRate, { minHz: minHzRef.current });
         // The tracker waits out the sharp pluck attack and folds octave jumps back as the note decays.
         const hz = tracker.push(r && r.clarity >= 0.85 ? r.hz : null, rms, t);
@@ -358,6 +405,24 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     trackerRef.current?.reset();
     setTune((was) => ({ ...tuneStart(order, on), done: was.done, picked: on ? (order.find((i) => !was.done.includes(i)) ?? order[0]) : null }));
   };
+  const startStrum = () => {
+    quiet();
+    strumRef.current = { key: tuneKey, phase: 'waiting', level: null, until: 0 };
+    setStrumFor({ key: tuneKey, phase: { at: 'waiting', missed: false } });
+  };
+  /** Leaves the strum check, with the coach starting over rather than repeating itself. */
+  const closeStrum = () => {
+    strumRef.current = null;
+    setStrumFor(null);
+    trackerRef.current?.reset();
+    setKept((was) => ({ ...was, coach: coachStart(), tune: { ...was.tune, reading: null, hold: null, ringing: null } }));
+  };
+  const tuneFromStrum = (i: number) => {
+    closeStrum();
+    setGuided(true);
+    setTune((was) => ({ ...was, picked: i, done: was.done.filter((d) => d !== i) }));
+  };
+  const strumOff = strum?.at === 'done' ? strum.checks.find((c) => c.state === 'off') : undefined;
   const current = tune.reading?.soundsLike ?? tune.reading?.index ?? tune.picked;
   // The string in hand: the one chosen, or in auto-detect the one last heard.
   const inHand = tune.picked ?? tune.reading?.index ?? null;
@@ -411,6 +476,11 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
             <p aria-live="polite">
               {allDone ? 'All strings in tune.' : `${tune.done.length} of ${targets.length} strings in tune`}
             </p>
+            {listening && !bowed && !strum && !allDone && (
+              <button className="link" onClick={startStrum}>
+                Strum check
+              </button>
+            )}
             {tune.done.length > 0 && (
               <button className="link" onClick={() => { quiet(); restart(guided); }}>
                 Start again
@@ -456,12 +526,30 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           </div>
           {mode === 'tuner' ? (
             <>
-              {strung ? (
+              {strung && strum ? (
+                <>
+                  <StrumCheck phase={strum} names={names} onAgain={startStrum} onTune={tuneFromStrum} onClose={closeStrum} />
+                  {/* Which peg to reach for, when something is out. */}
+                  {strumOff && (
+                    <Headstock
+                      family={family}
+                      labels={tuning.strings.map((m) => noteName(m, state.accidentals))}
+                      current={strumOff.index}
+                      done={strum.at === 'done' ? strum.checks.filter((c) => c.state === 'ok').map((c) => c.index) : []}
+                      way={strumOff.cents! < 0 ? 'up' : 'down'}
+                      fine={false}
+                      leftHanded={state.leftHanded}
+                      onPick={tuneFromStrum}
+                    />
+                  )}
+                </>
+              ) : strung ? (
                 <>
                   <CoachCard tip={coach.tip} hold={tune.hold?.good ? tune.hold.since : null}>
                     {allDone && (
                       <>
-                        <button className="btn btn--primary btn--sm" onClick={stop}>Finish</button>
+                        {!bowed && <button className="btn btn--primary btn--sm" onClick={startStrum}>Strum check</button>}
+                        <button className={`btn btn--sm ${bowed ? 'btn--primary' : 'btn--ghost'}`} onClick={stop}>Finish</button>
                         <button className="btn btn--ghost btn--sm" onClick={() => { quiet(); restart(guided); }}>Check again</button>
                       </>
                     )}
