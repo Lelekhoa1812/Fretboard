@@ -2050,6 +2050,13 @@ summary.pieces__title {
   gap: var(--s-4);
 }
 
+/* Tall from the start, so it can be scrolled to the top before the first note draws the dial,
+   and close-set, so coach, dial and headstock share one phone screen. */
+.listen__live--tune {
+  min-height: calc(100dvh - 8rem);
+  gap: var(--s-3);
+}
+
 /* Reference notes: one button per open string, low to high, as players tune. */
 .tstrings {
   display: grid;
@@ -2173,15 +2180,6 @@ summary.pieces__title {
   color: var(--ink-2);
 }
 
-.tuner__ends {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  margin-top: calc(-1 * var(--s-2));
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
-
 .toptions {
   display: flex;
   flex-direction: column;
@@ -2196,20 +2194,23 @@ summary.pieces__title {
   overflow: hidden;
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-3);
   padding: var(--s-3) var(--s-4);
   border: 1px solid var(--rule-strong);
   border-radius: var(--r-md);
   background: var(--raised);
-  /* Two lines of title and two of detail, so the needle below does not jump as the words change. */
-  min-height: 104px;
+  /* A title and two lines of detail, so the dial below does not jump as the words change. */
+  min-height: 88px;
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 
 .tcoach--adjust { border-color: var(--accent); }
 .tcoach--good { border-color: var(--ok); }
 .tcoach--warn { border-color: var(--accent); background: var(--accent-wash); border-width: 2px; }
+
+.tcoach__words { flex: 1; min-width: 0; }
 
 .tcoach__icon {
   flex: none;
@@ -2273,7 +2274,7 @@ summary.pieces__title {
 
 .vstring {
   width: 100%;
-  height: 44px;
+  height: 28px;
   flex: none;
   color: var(--accent);
 }
@@ -2315,7 +2316,107 @@ summary.pieces__title {
   background: repeating-linear-gradient(90deg, currentColor 0 12px, transparent 12px 24px);
 }
 
-.tuner--stale .tuner__needle { opacity: 0.35; }
+/* ---------- the dial ---------- */
+
+.dial {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--accent);
+}
+.dial--ok { color: var(--ok); }
+.dial__face {
+  position: relative;
+  width: 100%;
+  max-width: 280px;
+}
+.dial svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: none;
+}
+.dial__track { stroke: var(--rule); stroke-width: 18; stroke-linecap: round; }
+.dial__zone {
+  stroke: var(--ok);
+  stroke-width: 18;
+  opacity: 0.3;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.dial--ok .dial__zone { opacity: 1; }
+.dial__tick { stroke: var(--edge); stroke-width: 1.5; }
+.dial__needle {
+  transform-origin: 150px 150px;
+  transition: transform 120ms linear;
+}
+.dial__needle path { stroke: currentColor; stroke-width: 4; stroke-linecap: round; }
+.dial__needle circle { fill: currentColor; }
+.dial--stale .dial__needle { opacity: 0.35; }
+.dial__note {
+  position: absolute;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  left: 50%;
+  bottom: 0;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 96px;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-md);
+  color: var(--ink);
+}
+.dial__note:hover { background: var(--sunk); }
+.dial--ok .dial__note { color: var(--ok); }
+.dial__name {
+  font-family: var(--font-display);
+  font-size: 3rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.dial__note:focus-visible { outline: 2px solid var(--accent); }
+.dial__name sub { font-size: var(--text-lg); color: var(--ink-3); }
+.dial__hear { font-size: var(--text-xs); color: var(--ink-2); }
+.dial__ends {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s-2);
+  width: 100%;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.dial__read {
+  font-size: var(--text-sm);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.listen__bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-3);
+}
+.listen__bar .meter { flex: 1; height: 6px; }
+
+.tcoach__actions {
+  display: flex;
+  gap: var(--s-2);
+  width: 100%;
+}
+
+/* Every string done: the pegs take a bow, one after another. */
+.headstock--done .hpeg__button {
+  animation: pop 0.5s var(--ease) both;
+  animation-delay: calc(var(--i) * 90ms);
+}
 
 .headstock {
   width: 100%;
@@ -2326,7 +2427,7 @@ summary.pieces__title {
 }
 .headstock svg {
   width: 100%;
-  max-width: 260px;
+  max-width: 230px;
   height: auto;
 }
 .headstock figcaption {
@@ -2385,11 +2486,14 @@ summary.pieces__title {
   .tcoach__pulse,
   .tcoach__tick,
   .tstring--ok .tstring__num,
+  .headstock--done .hpeg__button,
+  .dial__needle,
   .vstring--on .vstring__wave,
   .hpeg--turning .hpeg__button,
   .hpeg__arrow--up,
   .hpeg__arrow--down {
     animation: none;
+    transition: none;
   }
   /* Stripes that never move would read as "in tune"; the words already say to hold. */
   .tcoach__hold,

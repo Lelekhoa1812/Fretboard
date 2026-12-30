@@ -1,6 +1,6 @@
 'use client';
 
-import { offBy, type StringReading, type TuneString } from '@/lib/audio/tuner';
+import { dialAngle, DIAL_SWEEP, IN_TUNE_CENTS, offBy, type StringReading, type TuneString } from '@/lib/audio/tuner';
 import { noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/theory/notes';
 import { Strobe } from './TunerArt';
 
@@ -60,13 +60,22 @@ export function StringRow({
   );
 }
 
-/** The measurement under the coach's words: note, needle, strobe and the numbers. */
-export function StringNeedle({
+/** A point on the dial, `deg` from straight up. */
+const at = (deg: number, r: number) => {
+  const a = (deg * Math.PI) / 180;
+  return `${(150 + r * Math.sin(a)).toFixed(1)} ${(150 - r * Math.cos(a)).toFixed(1)}`;
+};
+const arc = (from: number, to: number) => `M${at(from, 122)}A122 122 0 0 1 ${at(to, 122)}`;
+
+/** The measurement under the coach's words: dial, strobe and the numbers. */
+export function StringDial({
   targets,
   accidentals,
   picked,
   reading,
   live,
+  sounding,
+  onHear,
 }: {
   targets: TuneString[];
   accidentals: AccidentalPreference;
@@ -74,6 +83,9 @@ export function StringNeedle({
   reading: StringReading | null;
   /** The reading is of what is sounding now, not of the last pluck. */
   live: boolean;
+  sounding: boolean;
+  /** Plays the note being aimed for. */
+  onHear: (i: number) => void;
 }) {
   const index = reading?.index ?? picked;
   if (index === null || index === undefined) return null;
@@ -83,24 +95,36 @@ export function StringNeedle({
   const measured = reading && reading.soundsLike === null ? reading : null;
   const cents = measured?.cents ?? 0;
   return (
-    <div className={`tuner${measured?.state === 'in' ? ' tuner--ok' : ''}${measured && !live ? ' tuner--stale' : ''}`}>
-      <p className="tuner__note">
-        {name}
-        <sub>{octaveOf(target.midi)}</sub>
-      </p>
-      <div className="tuner__scale" role="meter" aria-valuemin={-50} aria-valuemax={50} aria-valuenow={Math.max(-50, Math.min(50, cents))} aria-label={`Cents from ${name}`}>
-        {[-50, -25, 0, 25, 50].map((c) => (
-          <span key={c} className="tuner__tick" style={{ left: `${50 + c}%` }} />
-        ))}
-        {measured && <span className="tuner__needle" style={{ left: `${50 + Math.max(-50, Math.min(50, cents))}%` }} />}
+    <div className={`dial${measured?.state === 'in' ? ' dial--ok' : ''}${measured && !live ? ' dial--stale' : ''}`}>
+      <div className="dial__face">
+        <div role="meter" aria-valuemin={-50} aria-valuemax={50} aria-valuenow={Math.max(-50, Math.min(50, cents))} aria-label={`Cents from ${name}`}>
+          <svg viewBox="0 4 300 156" aria-hidden>
+            <path className="dial__track" d={arc(-DIAL_SWEEP, DIAL_SWEEP)} />
+            <path className="dial__zone" d={arc(dialAngle(-IN_TUNE_CENTS), dialAngle(IN_TUNE_CENTS))} />
+            {[-50, -30, -15, 0, 15, 30, 50].map((c) => (
+              <path key={c} className="dial__tick" d={`M${at(dialAngle(c), 114)}L${at(dialAngle(c), 130)}`} />
+            ))}
+            {measured && (
+              <g className="dial__needle" style={{ transform: `rotate(${dialAngle(cents)}deg)` }}>
+                <path d="M150 52V16" />
+                <circle cx="150" cy="16" r="7" />
+              </g>
+            )}
+          </svg>
+        </div>
+        <button className="dial__note" onClick={() => onHear(index)} aria-pressed={sounding} aria-label={`Hear ${name}${octaveOf(target.midi)}, ${target.hz.toFixed(1)} hertz`}>
+          <span className="dial__name">
+            {name}
+            <sub>{octaveOf(target.midi)}</sub>
+          </span>
+          <span className="dial__hear">{sounding ? 'Playing…' : 'Tap to hear'}</span>
+        </button>
       </div>
       <Strobe cents={measured && live ? cents : null} />
-      <p className="tuner__ends" aria-hidden>
-        <span>Flat</span>
-        <span>Sharp</span>
-      </p>
-      <p className="tuner__read">
-        {measured ? `${offBy(cents)} · ` : ''}aiming for {target.hz.toFixed(1)} Hz
+      <p className="dial__ends" aria-hidden>
+        <span>Flat: tighten</span>
+        <span className="dial__read">{measured ? offBy(cents) : `${target.hz.toFixed(1)} Hz`}</span>
+        <span>Sharp: loosen</span>
       </p>
     </div>
   );

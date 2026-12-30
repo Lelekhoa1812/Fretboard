@@ -66,6 +66,14 @@ export interface StringReading {
 const centsFrom = (hz: number, target: TuneString) => 1200 * Math.log2(hz / target.hz);
 const nearest = (hz: number, targets: TuneString[]) => targets.reduce((best, _, i) => (Math.abs(centsFrom(hz, targets[i])) < Math.abs(centsFrom(hz, targets[best])) ? i : best), 0);
 
+/** How far the dial reaches either side of straight up, in degrees. */
+export const DIAL_SWEEP = 80;
+
+/** The dial's needle angle. The scale is a square root, so the last few cents take up the most room. */
+export function dialAngle(cents: number): number {
+  return Math.sign(cents) * Math.sqrt(Math.min(50, Math.abs(cents)) / 50) * DIAL_SWEEP;
+}
+
 /**
  * Which string is being played, when the player has not said. It stays with the string already
  * heard while the peg is turned, and moves only for a note close to another string's own pitch.

@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { Tip } from '@/lib/audio/tunecoach';
 
 /** The coach's words, with an arrow that moves the way the pitch has to go. */
-export function CoachCard({ tip, hold }: { tip: Tip; hold: number | null }) {
+export function CoachCard({ tip, hold, children }: { tip: Tip; hold: number | null; children?: React.ReactNode }) {
   return (
     <div className={`tcoach tcoach--${tip.mood}`}>
       <span className="tcoach__icon" aria-hidden>
@@ -23,6 +23,7 @@ export function CoachCard({ tip, hold }: { tip: Tip; hold: number | null }) {
         <p className="tcoach__title" aria-live="polite">{tip.title}</p>
         <p className="tcoach__detail">{tip.detail}</p>
       </div>
+      {children && <div className="tcoach__actions">{children}</div>}
       {/* Fills while the string holds in tune; the tick follows when it is full. */}
       {tip.kind === 'hold' && hold !== null && <span key={hold} className="tcoach__hold" aria-hidden />}
     </div>
@@ -122,7 +123,7 @@ export function Headstock({
     return { y, post: x(120 + side * (bowed ? 16 : 30)), edge: x(120 + side * headHalf), button: x(120 + side * 68), label: x(120 + side * 101) };
   };
   return (
-    <figure className="headstock">
+    <figure className={`headstock${done.length === n ? ' headstock--done' : ''}`}>
       <svg viewBox={`0 0 ${WIDTH} ${height}`} aria-hidden>
         {bowed ? (
           <>
@@ -141,7 +142,7 @@ export function Headstock({
           const ok = done.includes(i);
           return (
             // ui-lint: ignore click-non-interactive — a pointer shortcut; the string buttons are the control
-            <g key={i} className={`hpeg${on ? ' hpeg--on' : ''}${ok ? ' hpeg--ok' : ''}${on && way ? ' hpeg--turning' : ''}`} onClick={() => onPick(i)}>
+            <g key={i} style={{ '--i': i } as React.CSSProperties} className={`hpeg${on ? ' hpeg--on' : ''}${ok ? ' hpeg--ok' : ''}${on && way ? ' hpeg--turning' : ''}`} onClick={() => onPick(i)}>
               <path className="hpeg__string" style={{ strokeWidth: 1 + ((n - 1 - i) * 1.6) / Math.max(1, n - 1) }} d={`M${nutX(i)} ${height}V${nut}L${p.post} ${p.y}`} />
               <path className="hpeg__shaft" d={`M${p.edge} ${p.y}H${p.button}`} />
               <circle className="hpeg__post" cx={p.post} cy={p.y} r="4" />

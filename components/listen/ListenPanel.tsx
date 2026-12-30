@@ -9,7 +9,7 @@ import { chordOnPc, getQuality } from '@/lib/theory/chords';
 import { INSTRUMENT_BY_ID, openTuning, splitTuning } from '@/lib/theory/instruments';
 import { inFifths, referencePair, tuneOrder, tuneStart, tuneStep, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
 import { TuningSelect } from '../TuningFields';
-import { noteName, StringNeedle, StringRow } from './StringTuner';
+import { noteName, StringDial, StringRow } from './StringTuner';
 import { CoachCard, Headstock, StringWave } from './TunerArt';
 import { coachStart, coachStep, stringLabels, type CoachMemory, type Heard as Signal } from '@/lib/audio/tunecoach';
 import { drone, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
@@ -117,6 +117,7 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
       refUntil.current = performance.now() + 900;
       playNote(84, { voice: 'pluck', duration: 0.25, gain: 0.3 });
       window.setTimeout(() => playNote(91, { voice: 'pluck', duration: 0.35, gain: 0.3 }), 120);
+      navigator.vibrate?.(60);
     }
   }, [tune.done]);
   useEffect(() => {
@@ -156,6 +157,30 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
   }, []);
 
   useEffect(() => stop, [stop]);
+
+  // The screen stays on while listening: both hands are on the instrument, not the phone.
+  useEffect(() => {
+    if (mic !== 'on') return;
+    let lock: WakeLockSentinel | null = null;
+    let gone = false;
+    const take = () =>
+      void navigator.wakeLock
+        ?.request('screen')
+        .then((l) => {
+          if (gone) void l.release();
+          else lock = l;
+        })
+        .catch(() => {});
+    // The browser drops the lock when the tab is hidden.
+    const back = () => document.visibilityState === 'visible' && take();
+    take();
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', back);
+      void lock?.release();
+    };
+  }, [mic]);
 
   // Once listening, the coach and the pictures move to the top, so a phone shows them together
   // while both hands are on the instrument.
@@ -419,15 +444,28 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           )}
         </div>
       ) : (
-        <div className="listen__live" ref={liveRef}>
-          <div className="meter" aria-hidden>
-            <span className="meter__bar" style={{ transform: `scaleX(${level})` }} />
+        <div className={`listen__live${mode === 'tuner' && strung ? ' listen__live--tune' : ''}`} ref={liveRef}>
+          <div className="listen__bar">
+            <IconMic width={16} height={16} aria-hidden />
+            <div className="meter" aria-hidden>
+              <span className="meter__bar" style={{ transform: `scaleX(${level})` }} />
+            </div>
+            <button className="btn btn--ghost btn--sm" onClick={stop}>
+              <IconStop width={16} height={16} /> Stop listening
+            </button>
           </div>
           {mode === 'tuner' ? (
             <>
               {strung ? (
                 <>
-                  <CoachCard tip={coach.tip} hold={tune.hold?.good ? tune.hold.since : null} />
+                  <CoachCard tip={coach.tip} hold={tune.hold?.good ? tune.hold.since : null}>
+                    {allDone && (
+                      <>
+                        <button className="btn btn--primary btn--sm" onClick={stop}>Finish</button>
+                        <button className="btn btn--ghost btn--sm" onClick={() => { quiet(); restart(guided); }}>Check again</button>
+                      </>
+                    )}
+                  </CoachCard>
                   {wave !== null && (
                     <StringWave
                       ringing={playing || signal === 'clear'}
@@ -437,7 +475,15 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
                       level={level}
                     />
                   )}
-                  <StringNeedle targets={targets} accidentals={state.accidentals} picked={tune.picked} reading={tune.reading} live={signal === 'clear'} />
+                  <StringDial
+                    targets={targets}
+                    accidentals={state.accidentals}
+                    picked={tune.picked}
+                    reading={tune.reading}
+                    live={signal === 'clear'}
+                    sounding={playing}
+                    onHear={playRef}
+                  />
                   {headstock}
                 </>
               ) : (
@@ -479,9 +525,6 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
               )}
             </div>
           )}
-          <button className="btn btn--ghost btn--sm" onClick={stop}>
-            <IconStop width={16} height={16} /> Stop listening
-          </button>
         </div>
       )}
 
@@ -498,7 +541,10 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           )}
           <label className="field--check">
             <input type="checkbox" checked={chime} onChange={(e) => setChime(e.target.checked)} />
-            <span>Chime when a string is in tune</span>
+            <span>
+              Chime when a string is in tune
+              <span className="field__hint">Phones that can will also buzz.</span>
+            </span>
           </label>
         </div>
       )}

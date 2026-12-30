@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoString, inFifths, offBy, readString, referencePair, tuneOrder, tuneStep, tuneStart, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
+import { autoString, dialAngle, inFifths, offBy, readString, referencePair, tuneOrder, tuneStep, tuneStart, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
 import { INSTRUMENTS, getTuning } from '@/lib/theory/instruments';
 import { midiToHz } from '@/lib/theory/notes';
 
@@ -30,6 +30,20 @@ describe('reading a string against its own target', () => {
     expect(readString(at(45, 10), t, 0).soundsLike).toBe(1);
     expect(readString(at(40, -60), t, 0).soundsLike).toBeNull(); // only flat
     expect(readString(at(45), t, null).soundsLike).toBeNull();
+  });
+});
+
+describe('the dial', () => {
+  it('points straight up in tune, flat to the left and sharp to the right', () => {
+    expect(dialAngle(0)).toBe(0);
+    expect(dialAngle(-20)).toBeLessThan(0);
+    expect(dialAngle(20)).toBeGreaterThan(0);
+  });
+
+  it('gives the in-tune zone room to be seen, and stops at the ends', () => {
+    expect(dialAngle(5)).toBeGreaterThan(20);
+    expect(dialAngle(50)).toBe(80);
+    expect(dialAngle(-900)).toBe(-80);
   });
 });
 
