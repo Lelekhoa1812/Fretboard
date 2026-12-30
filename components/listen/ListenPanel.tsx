@@ -9,7 +9,9 @@ import { chordOnPc, getQuality } from '@/lib/theory/chords';
 import { INSTRUMENT_BY_ID, openTuning, splitTuning } from '@/lib/theory/instruments';
 import { inFifths, referencePair, tuneOrder, tuneStart, tuneStep, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
 import { TuningSelect } from '../TuningFields';
-import { StringNeedle, StringRow } from './StringTuner';
+import { noteName, StringNeedle, StringRow } from './StringTuner';
+import { CoachCard, Headstock, StringWave } from './TunerArt';
+import { coachStart, coachStep, stringLabels, type CoachMemory, type Heard as Signal } from '@/lib/audio/tunecoach';
 import { drone, loadVoice, playNote, voiceReady } from '@/lib/audio/synth';
 import { addReading, intonation, intonationText, segments, TRACE_MS, type Reading } from '@/lib/audio/trace';
 import { useKeepAwake } from '@/lib/device';
@@ -68,39 +70,54 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
   const inst = INSTRUMENT_BY_ID.get(state.instrument as never);
   const strung = !!inst && inst.family !== 'keyboard';
   const bowed = inst?.family === 'bowed';
-  const [guided, setGuided] = useState(true);
+  // Auto-detect until the player picks a string.
+  const [guided, setGuided] = useState(false);
+  const [chime, setChime] = useState(true);
+  const chimeRef = useRef(chime);
+  chimeRef.current = chime;
   const [pure, setPure] = useState(true);
   const targets = tuneTargets(tuning.strings, state.a4, bowed && pure);
   const order = tuneOrder(tuning.strings, bowed);
   // Progress belongs to one set of targets. Another instrument, tuning or reference pitch moves
   // them, and progress kept for the old ones is never read: its string may not even exist.
   const tuneKey = `${state.instrument}:${tuning.strings.join('-')}:${state.a4}:${bowed && pure}`;
-  const [kept, setKept] = useState<{ key: string; tune: TuneProgress }>(() => ({ key: tuneKey, tune: tuneStart(order, guided) }));
-  const tune = kept.key === tuneKey ? kept.tune : tuneStart(order, guided);
-  const tuneRef = useRef({ strung, targets, order, guided, key: tuneKey });
-  tuneRef.current = { strung, targets, order, guided, key: tuneKey };
-  const setTune = useCallback((change: (was: TuneProgress) => TuneProgress) => {
+  const names = stringLabels(tuning.strings, (pc) => noteLabel(noteFromPc(pc, state.accidentals)));
+  const fresh = (key: string, byString: boolean, inOrder: number[]) => ({ key, tune: tuneStart(inOrder, byString), coach: coachStart() });
+  const [kept, setKept] = useState<{ key: string; tune: TuneProgress; coach: CoachMemory }>(() => fresh(tuneKey, guided, order));
+  const { tune, coach } = kept.key === tuneKey ? kept : fresh(tuneKey, guided, order);
+  const family: 'fretted' | 'bowed' = bowed ? 'bowed' : 'fretted';
+  const tuneRef = useRef({ strung, targets, order, guided, names, family, key: tuneKey });
+  tuneRef.current = { strung, targets, order, guided, names, family, key: tuneKey };
+  /** Changes the progress; with something heard, the coach has its say on the result. */
+  const setTune = useCallback((change: (was: TuneProgress) => TuneProgress, signal?: { t: number; heard: Signal }) => {
     const now = tuneRef.current;
     setKept((was) => {
-      const current = was.key === now.key ? was.tune : tuneStart(now.order, now.guided);
-      const next = change(current);
-      return next === was.tune && was.key === now.key ? was : { key: now.key, tune: next };
+      const base = was.key === now.key ? was : { key: now.key, tune: tuneStart(now.order, now.guided), coach: coachStart() };
+      const next = change(base.tune);
+      if (signal) return { key: now.key, tune: next, coach: coachStep(base.coach, { ...signal, progress: next, names: now.names, family: now.family, order: now.order }) };
+      return next === was.tune && was.key === now.key ? was : { ...base, tune: next };
     });
   }, []);
+  // What the coach has to say about silence, faint sound or a note, as of the last analysis.
+  const [signal, setSignal] = useState<Signal>('silent');
   const trackerRef = useRef<PitchTracker | null>(null);
-  const restart = useCallback(
-    (byString: boolean) => {
-      trackerRef.current?.reset();
-      setTune(() => tuneStart(tuneRef.current.order, byString));
-    },
-    [setTune],
-  );
+  const restart = useCallback((byString: boolean) => {
+    trackerRef.current?.reset();
+    const now = tuneRef.current;
+    setKept({ key: now.key, tune: tuneStart(now.order, byString), coach: coachStart() });
+  }, []);
   // Each string ticked off counts towards the tuning milestone.
   const logged = useRef<number[]>([]);
   useEffect(() => {
-    for (const i of tune.done)
-      if (!logged.current.includes(i)) logEvent({ type: 'tuned', note: noteLabel(noteFromPc(tuneRef.current.targets[i].midi % 12, prefRef.current)) });
+    const ticked = tune.done.filter((i) => !logged.current.includes(i));
+    for (const i of ticked) logEvent({ type: 'tuned', note: noteLabel(noteFromPc(tuneRef.current.targets[i].midi % 12, prefRef.current)) });
     logged.current = tune.done;
+    if (ticked.length && chimeRef.current) {
+      // Two short notes, high above any string, and the microphone looks away while they sound.
+      refUntil.current = performance.now() + 900;
+      playNote(84, { voice: 'pluck', duration: 0.25, gain: 0.3 });
+      window.setTimeout(() => playNote(91, { voice: 'pluck', duration: 0.35, gain: 0.3 }), 120);
+    }
   }, [tune.done]);
   useEffect(() => {
     if (tunerAsk) setMode('tuner');
@@ -134,10 +151,25 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     setLevel(0);
     setTrace({ at: 0, readings: [] });
     // The ticks stay; the last reading does not, or the next start would open on a stale needle.
-    setTune((was) => (was.reading || was.hold ? { ...was, reading: null, hold: null, ringing: null } : was));
-  }, [setTune]);
+    setSignal('silent');
+    setKept((was) => ({ ...was, coach: coachStart(), tune: { ...was.tune, reading: null, hold: null, ringing: null } }));
+  }, []);
 
   useEffect(() => stop, [stop]);
+
+  // Once listening, the coach and the pictures move to the top, so a phone shows them together
+  // while both hands are on the instrument.
+  const liveRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mic !== 'on' || modeRef.current !== 'tuner' || !tuneRef.current.strung) return;
+    const live = liveRef.current;
+    // Only the panel moves: scrollIntoView would drag the rest of the page with it.
+    let box = live?.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (!live || !box) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollBy({ top: live.getBoundingClientRect().top - box.getBoundingClientRect().top, behavior: calm ? 'auto' : 'smooth' });
+  }, [mic]);
   // Out of sight the microphone is off: nothing listens without the panel that says so.
   useEffect(() => {
     if (!visible) stop();
@@ -211,7 +243,10 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
         const now = tuneRef.current;
         if (now.strung) {
           // Only what is sounding now counts: the tracker keeps the last pitch through silence.
-          setTune((was) => tuneStep(was, sound ? hz : null, t, now.targets, now.order));
+          const live = sound ? hz : null;
+          const heard: Signal = live !== null ? 'clear' : rms < 0.006 || sound ? 'silent' : rms < 0.015 ? 'quiet' : 'unclear';
+          setSignal(heard);
+          setTune((was) => tuneStep(was, live, t, now.targets, now.order), { t, heard });
           return;
         }
         if (hz == null || !n) return;
@@ -288,8 +323,9 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
   };
   const pick = (i: number) => {
     trackerRef.current?.reset();
-    // Tapping chooses the string; when working out the string itself, a tap only plays it.
-    if (guided) setTune((was) => ({ ...was, picked: i, reading: null, hold: null, ringing: null }));
+    // Tapping a string is choosing it by hand.
+    setGuided(true);
+    setTune((was) => ({ ...was, picked: i, reading: null, hold: null, ringing: null }));
     playRef(i);
   };
   const byString = (on: boolean) => {
@@ -297,8 +333,27 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
     trackerRef.current?.reset();
     setTune((was) => ({ ...tuneStart(order, on), done: was.done, picked: on ? (order.find((i) => !was.done.includes(i)) ?? order[0]) : null }));
   };
-  const current = tune.reading?.index ?? tune.picked;
+  const current = tune.reading?.soundsLike ?? tune.reading?.index ?? tune.picked;
+  // The string in hand: the one chosen, or in auto-detect the one last heard.
+  const inHand = tune.picked ?? tune.reading?.index ?? null;
   const allDone = strung && tune.done.length === targets.length;
+  const listening = mic === 'on';
+  const playing = sounding !== null;
+  const wave = playing ? sounding : inHand;
+  const way = listening && !playing ? coach.tip.way : null;
+  const cents = tune.reading && tune.reading.soundsLike === null ? Math.abs(tune.reading.cents) : null;
+  const headstock = strung && (
+    <Headstock
+      family={family}
+      labels={tuning.strings.map((m) => noteName(m, state.accidentals))}
+      current={wave}
+      done={tune.done}
+      way={way}
+      fine={cents !== null && cents <= 50}
+      leftHanded={state.leftHanded}
+      onPick={pick}
+    />
+  );
 
   return (
     <section className="listen" aria-label="Listen">
@@ -317,28 +372,19 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
         <>
           <div className="tsetup">
             <TuningSelect className="field field--inline" />
-            <div className="seg seg--quiet" role="radiogroup" aria-label="How to tune">
-              {([true, false] as const).map((on) => (
+            <div className="seg seg--quiet" role="radiogroup" aria-label="How to choose the string">
+              {([false, true] as const).map((on) => (
                 <button key={String(on)} role="radio" aria-checked={guided === on} className="seg__item" onClick={() => byString(on)}>
-                  {on ? 'String by string' : 'Any string'}
+                  {on ? 'I’ll pick' : 'Auto-detect'}
                 </button>
               ))}
             </div>
           </div>
-          {bowed && inFifths(tuning.strings) && (
-            <label className="field--check tsetup__pure">
-              <input type="checkbox" checked={pure} onChange={(e) => setPure(e.target.checked)} />
-              <span>
-                Pure fifths from A
-                <span className="field__hint">How string players tune: A first, then each string against its neighbour. Turn off to match a piano.</span>
-              </span>
-            </label>
-          )}
           {splitTuning(state.tuning).capo > 0 && <p className="tsetup__note">Take the capo off to tune: these are the strings without it.</p>}
-          <StringRow targets={targets} accidentals={state.accidentals} current={mic === 'on' || guided ? current : null} sounding={sounding} done={tune.done} onPick={pick} />
+          <StringRow targets={targets} accidentals={state.accidentals} current={listening || guided ? current : null} sounding={sounding} done={tune.done} onPick={pick} />
           <div className="tprogress">
             <p aria-live="polite">
-              {allDone ? 'All strings in tune. Go round once more: tuning one string can move another.' : `${tune.done.length} of ${targets.length} strings in tune`}
+              {allDone ? 'All strings in tune.' : `${tune.done.length} of ${targets.length} strings in tune`}
             </p>
             {tune.done.length > 0 && (
               <button className="link" onClick={() => { quiet(); restart(guided); }}>
@@ -354,7 +400,7 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           <p className="listen__intro">
             {mode === 'tuner'
               ? strung
-                ? `Tap a string to hear ${bowed ? 'it with its neighbour' : 'its note'}, or use the microphone to see which way to turn until each string is ticked.`
+                ? `Use the microphone and ${bowed ? 'bow' : 'pluck'} a string: I will say which way to turn and how far. Or tap a string to hear ${bowed ? 'it with its neighbour' : 'its note'}.`
                 : 'Play one note at a time. The tuner shows the nearest note and how far off it is.'
               : chordsIntro(inst?.family, state.instrument)}{' '}
             Audio stays on this device.
@@ -365,16 +411,35 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           {mic === 'denied' && <p className="notice" role="alert">Microphone access was blocked. Allow it for this site in your browser settings, then try again.</p>}
           {mic === 'unsupported' && <p className="notice" role="alert">This browser cannot share a microphone with web pages.</p>}
           {mic === 'error' && <p className="notice" role="alert">No microphone could be opened. Check that one is connected and not in use by another app.</p>}
+          {mode === 'tuner' && strung && (
+            <>
+              {playing && <StringWave ringing inTune={false} weight={1.5 + ((targets.length - 1 - sounding) * 2.5) / targets.length} level={0.3} />}
+              {headstock}
+            </>
+          )}
         </div>
       ) : (
-        <div className="listen__live">
+        <div className="listen__live" ref={liveRef}>
           <div className="meter" aria-hidden>
             <span className="meter__bar" style={{ transform: `scaleX(${level})` }} />
           </div>
           {mode === 'tuner' ? (
             <>
               {strung ? (
-                <StringNeedle targets={targets} accidentals={state.accidentals} family={bowed ? 'bowed' : 'fretted'} picked={tune.picked} reading={tune.reading} />
+                <>
+                  <CoachCard tip={coach.tip} hold={tune.hold?.good ? tune.hold.since : null} />
+                  {wave !== null && (
+                    <StringWave
+                      ringing={playing || signal === 'clear'}
+                      // A ticked string that now reads off is not drawn as fine.
+                      inTune={!playing && tune.done.includes(wave) && !(tune.reading?.index === wave && tune.reading.state !== 'in')}
+                      weight={1.5 + ((targets.length - 1 - wave) * 2.5) / targets.length}
+                      level={level}
+                    />
+                  )}
+                  <StringNeedle targets={targets} accidentals={state.accidentals} picked={tune.picked} reading={tune.reading} live={signal === 'clear'} />
+                  {headstock}
+                </>
               ) : (
                 <Tuner pitch={pitch} />
               )}
@@ -417,6 +482,24 @@ export function ListenPanel({ onHeard, visible = true, tunerAsk = 0 }: { onHeard
           <button className="btn btn--ghost btn--sm" onClick={stop}>
             <IconStop width={16} height={16} /> Stop listening
           </button>
+        </div>
+      )}
+
+      {mode === 'tuner' && strung && (
+        <div className="toptions">
+          {bowed && inFifths(tuning.strings) && (
+            <label className="field--check">
+              <input type="checkbox" checked={pure} onChange={(e) => setPure(e.target.checked)} />
+              <span>
+                Pure fifths from A
+                <span className="field__hint">How string players tune: A first, then each string against its neighbour. Turn off to match a piano.</span>
+              </span>
+            </label>
+          )}
+          <label className="field--check">
+            <input type="checkbox" checked={chime} onChange={(e) => setChime(e.target.checked)} />
+            <span>Chime when a string is in tune</span>
+          </label>
         </div>
       )}
 

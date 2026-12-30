@@ -1,9 +1,10 @@
 'use client';
 
-import { adviceFor, offBy, type StringReading, type TuneString } from '@/lib/audio/tuner';
+import { offBy, type StringReading, type TuneString } from '@/lib/audio/tuner';
 import { noteFromPc, noteLabel, type AccidentalPreference } from '@/lib/theory/notes';
+import { Strobe } from './TunerArt';
 
-const noteName = (midi: number, accidentals: AccidentalPreference) => noteLabel(noteFromPc(midi % 12, accidentals));
+export const noteName = (midi: number, accidentals: AccidentalPreference) => noteLabel(noteFromPc(midi % 12, accidentals));
 const octaveOf = (midi: number) => Math.floor(midi / 12) - 1;
 
 /** The open strings as the instrument lists them: tap one to tune it and hear its note. */
@@ -59,30 +60,30 @@ export function StringRow({
   );
 }
 
-/** How far the string is from its target, and which way to turn. */
+/** The measurement under the coach's words: note, needle, strobe and the numbers. */
 export function StringNeedle({
   targets,
   accidentals,
-  family,
   picked,
   reading,
+  live,
 }: {
   targets: TuneString[];
   accidentals: AccidentalPreference;
-  family: 'fretted' | 'bowed';
   picked: number | null;
   reading: StringReading | null;
+  /** The reading is of what is sounding now, not of the last pluck. */
+  live: boolean;
 }) {
   const index = reading?.index ?? picked;
-  const verb = family === 'bowed' ? 'Bow' : 'Pluck';
-  if (index === null || index === undefined) return <p className="heard__wait">{verb} any open string…</p>;
+  if (index === null || index === undefined) return null;
   const target = targets[index];
   const name = noteName(target.midi, accidentals);
-  const cents = reading?.cents ?? 0;
-  const ok = reading?.state === 'in';
-  const other = reading?.soundsLike ?? null;
+  // A note that is plainly another string says nothing about this one.
+  const measured = reading && reading.soundsLike === null ? reading : null;
+  const cents = measured?.cents ?? 0;
   return (
-    <div className={`tuner${ok ? ' tuner--ok' : ''}`}>
+    <div className={`tuner${measured?.state === 'in' ? ' tuner--ok' : ''}${measured && !live ? ' tuner--stale' : ''}`}>
       <p className="tuner__note">
         {name}
         <sub>{octaveOf(target.midi)}</sub>
@@ -91,22 +92,15 @@ export function StringNeedle({
         {[-50, -25, 0, 25, 50].map((c) => (
           <span key={c} className="tuner__tick" style={{ left: `${50 + c}%` }} />
         ))}
-        {reading && <span className="tuner__needle" style={{ left: `${50 + Math.max(-50, Math.min(50, cents))}%` }} />}
+        {measured && <span className="tuner__needle" style={{ left: `${50 + Math.max(-50, Math.min(50, cents))}%` }} />}
       </div>
+      <Strobe cents={measured && live ? cents : null} />
       <p className="tuner__ends" aria-hidden>
         <span>Flat</span>
         <span>Sharp</span>
       </p>
-      <p className="tuner__advice" aria-live="polite">
-        {/* A note that is plainly another string is never a reason to turn this one. */}
-        {other !== null ? `That sounds like string ${targets.length - other}, not this one` : reading ? adviceFor(cents, family) : `${verb} the ${name} string`}
-      </p>
       <p className="tuner__read">
-        {other !== null
-          ? `${verb} string ${targets.length - index}, or tap the string you are tuning.`
-          : reading
-            ? `${offBy(cents)} · aiming for ${target.hz.toFixed(1)} Hz`
-            : `Aiming for ${target.hz.toFixed(1)} Hz`}
+        {measured ? `${offBy(cents)} · ` : ''}aiming for {target.hz.toFixed(1)} Hz
       </p>
     </div>
   );

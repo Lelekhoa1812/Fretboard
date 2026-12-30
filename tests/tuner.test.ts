@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adviceFor, inFifths, offBy, readString, referencePair, tuneOrder, tuneStep, tuneStart, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
+import { autoString, inFifths, offBy, readString, referencePair, tuneOrder, tuneStep, tuneStart, tuneTargets, type TuneProgress } from '@/lib/audio/tuner';
 import { INSTRUMENTS, getTuning } from '@/lib/theory/instruments';
 import { midiToHz } from '@/lib/theory/notes';
 
@@ -30,6 +30,20 @@ describe('reading a string against its own target', () => {
     expect(readString(at(45, 10), t, 0).soundsLike).toBe(1);
     expect(readString(at(40, -60), t, 0).soundsLike).toBeNull(); // only flat
     expect(readString(at(45), t, null).soundsLike).toBeNull();
+  });
+});
+
+describe('working out which string is played', () => {
+  const t = tuneTargets(guitar, 440, false);
+
+  it('stays with the string being turned, past the halfway point to its neighbour', () => {
+    expect(autoString(at(40, 270), t, 0)).toBe(0);
+    expect(autoString(at(40, 270), t, null)).toBe(1);
+  });
+
+  it('moves for a note at another string, or far from the last one', () => {
+    expect(autoString(at(45, 10), t, 0)).toBe(1);
+    expect(autoString(at(59, 80), t, 0)).toBe(4);
   });
 });
 
@@ -68,16 +82,7 @@ describe('bowed strings are tuned from A in pure fifths', () => {
   });
 });
 
-describe('advice', () => {
-  it('says which way to turn, and what with', () => {
-    expect(adviceFor(-20, 'fretted')).toMatch(/^Tighten/);
-    expect(adviceFor(20, 'fretted')).toMatch(/^Loosen/);
-    expect(adviceFor(-20, 'bowed')).toMatch(/fine tuner/);
-    expect(adviceFor(-90, 'bowed')).toMatch(/peg/);
-    expect(adviceFor(400, 'fretted')).toMatch(/snap/);
-    expect(adviceFor(3, 'fretted')).toBe('In tune');
-  });
-
+describe('how far off', () => {
   it('gives a large miss in semitones', () => {
     expect(offBy(-12)).toBe('12 cents flat');
     expect(offBy(203)).toBe('2 semitones sharp');

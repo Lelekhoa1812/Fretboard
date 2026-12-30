@@ -66,6 +66,16 @@ export interface StringReading {
 const centsFrom = (hz: number, target: TuneString) => 1200 * Math.log2(hz / target.hz);
 const nearest = (hz: number, targets: TuneString[]) => targets.reduce((best, _, i) => (Math.abs(centsFrom(hz, targets[i])) < Math.abs(centsFrom(hz, targets[best])) ? i : best), 0);
 
+/**
+ * Which string is being played, when the player has not said. It stays with the string already
+ * heard while the peg is turned, and moves only for a note close to another string's own pitch.
+ */
+export function autoString(hz: number, targets: TuneString[], last: number | null): number {
+  const best = nearest(hz, targets);
+  if (last === null || best === last || !targets[last]) return best;
+  return Math.abs(centsFrom(hz, targets[last])) < 300 && Math.abs(centsFrom(hz, targets[best])) > 40 ? last : best;
+}
+
 /** Measures a pitch against the chosen string, or against the closest string when none is chosen. */
 export function readString(hz: number, targets: TuneString[], picked: number | null): StringReading {
   const index = picked ?? nearest(hz, targets);
@@ -73,16 +83,6 @@ export function readString(hz: number, targets: TuneString[], picked: number | n
   const other = nearest(hz, targets);
   const soundsLike = other !== index && Math.abs(cents) > 150 && Math.abs(centsFrom(hz, targets[other])) <= 40 ? other : null;
   return { index, cents, state: Math.abs(cents) <= IN_TUNE_CENTS ? 'in' : cents < 0 ? 'low' : 'high', soundsLike };
-}
-
-/** What to do with the hand. */
-export function adviceFor(cents: number, family: 'fretted' | 'bowed'): string {
-  if (Math.abs(cents) <= IN_TUNE_CENTS) return 'In tune';
-  if (cents > 250) return 'Far too high: loosen it now, before it can snap';
-  if (cents < -250) return 'Very low: check it is the right string, then tighten slowly';
-  const turn = cents < 0 ? 'Tighten' : 'Loosen';
-  if (family === 'bowed') return Math.abs(cents) <= 50 ? `${turn} a little with the fine tuner` : `${turn} gently with the peg`;
-  return Math.abs(cents) <= 50 ? `${turn} a little` : `${turn} the string`;
 }
 
 export function offBy(cents: number): string {
@@ -112,7 +112,7 @@ export function tuneStep(s: TuneProgress, hz: number | null, t: number, targets:
     if (Math.abs(centsFrom(hz, targets[s.ringing])) < 50) return s;
     s = { ...s, ringing: null };
   }
-  const reading = readString(hz, targets, s.picked);
+  const reading = readString(hz, targets, s.picked ?? autoString(hz, targets, s.reading?.index ?? null));
   const { index } = reading;
   const ticked = s.done.includes(index);
   // Only two things are worth timing: a string settling into tune, and a ticked one gone out.

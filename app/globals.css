@@ -2154,7 +2154,6 @@ summary.pieces__title {
   max-width: 100%;
 }
 
-.tsetup__pure,
 .tsetup__note {
   padding: 0 var(--s-4) var(--s-3);
 }
@@ -2183,15 +2182,220 @@ summary.pieces__title {
   color: var(--ink-3);
 }
 
-.tuner__advice {
-  font-size: var(--text-lg);
-  font-weight: 650;
-  text-align: center;
-  min-height: 1.5em;
+.toptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 0 var(--s-4) var(--s-4);
 }
 
-.tuner--ok .tuner__advice {
-  color: var(--ok);
+/* ---------- the tuning coach ---------- */
+
+.tcoach {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  /* Two lines of title and two of detail, so the needle below does not jump as the words change. */
+  min-height: 104px;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.tcoach--adjust { border-color: var(--accent); }
+.tcoach--good { border-color: var(--ok); }
+.tcoach--warn { border-color: var(--accent); background: var(--accent-wash); border-width: 2px; }
+
+.tcoach__icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.tcoach--adjust .tcoach__icon,
+.tcoach--warn .tcoach__icon { color: var(--accent); }
+.tcoach--good .tcoach__icon { color: var(--ok); }
+
+.tcoach__icon svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tcoach__icon circle { stroke-width: 1.5; }
+
+.tcoach__title {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.tcoach__detail {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.tcoach__arrow--up { animation: nudge-up 0.9s var(--ease) infinite; }
+.tcoach__arrow--down { animation: nudge-down 0.9s var(--ease) infinite; }
+.tcoach__pulse { animation: breathe 1.6s ease-in-out infinite; }
+.tcoach__tick {
+  stroke-dasharray: 26;
+  animation: draw 0.45s var(--ease) both;
+}
+
+.tcoach__hold {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 5px;
+  background: var(--ok);
+  transform-origin: left;
+  animation: fill 0.8s linear both;
+}
+
+@keyframes nudge-up { 50% { transform: translateY(-4px); } }
+@keyframes nudge-down { 50% { transform: translateY(4px); } }
+@keyframes breathe { 50% { opacity: 0.35; } }
+@keyframes draw { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
+@keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pop { 40% { transform: scale(1.7); } }
+@keyframes shake { from { transform: scaleY(1); } to { transform: scaleY(-1); } }
+@keyframes rock { 50% { transform: scaleY(0.7); } }
+
+.tstring--ok .tstring__num { animation: pop 0.45s var(--ease); }
+
+.vstring {
+  width: 100%;
+  height: 44px;
+  flex: none;
+  color: var(--accent);
+}
+.vstring--ok { color: var(--ok); }
+.vstring path {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.vstring circle { fill: var(--ink-3); }
+.vstring .vstring__rest { stroke: var(--rule-strong); stroke-width: 1; }
+.vstring__wave--back { opacity: 0; }
+.vstring--on .vstring__wave {
+  transform-box: view-box;
+  transform-origin: 150px 22px;
+  animation: shake 0.11s linear infinite alternate;
+}
+.vstring--on .vstring__wave--back {
+  opacity: 0.25;
+  animation: none;
+}
+
+.strobe {
+  width: 100%;
+  height: 16px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+  color: var(--accent);
+}
+.strobe--ok { color: var(--ok); }
+.strobe--idle { opacity: 0.35; }
+.strobe__bars {
+  display: block;
+  width: calc(100% + 48px);
+  height: 100%;
+  transform: translateX(-24px);
+  background: repeating-linear-gradient(90deg, currentColor 0 12px, transparent 12px 24px);
+}
+
+.tuner--stale .tuner__needle { opacity: 0.35; }
+
+.headstock {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+}
+.headstock svg {
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+}
+.headstock figcaption {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  text-align: center;
+}
+.headstock__wood { fill: var(--sunk); stroke: var(--edge); stroke-width: 1.5; }
+.headstock__scroll { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.headstock__nut { stroke: var(--ink); stroke-width: 4; }
+.hpeg { cursor: pointer; }
+.hpeg__hit { fill: transparent; }
+.hpeg__string { fill: none; stroke: var(--ink-3); }
+.hpeg__shaft { stroke: var(--edge); stroke-width: 4; }
+.hpeg__post { fill: var(--raised); stroke: var(--ink-2); stroke-width: 1.5; }
+.hpeg__button {
+  fill: var(--raised);
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hpeg__label {
+  fill: var(--ink);
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.hpeg--ok .hpeg__button { stroke: var(--ok); stroke-width: 2.5; }
+.hpeg--ok .hpeg__string { stroke: var(--ok); }
+.hpeg__tick { fill: none; stroke: var(--ok); stroke-width: 2.5; }
+.hpeg--on .hpeg__string { stroke: var(--accent); }
+.hpeg--on .hpeg__button { fill: var(--accent-wash); stroke: var(--accent); stroke-width: 3; }
+.hpeg--on .hpeg__label { fill: var(--accent); }
+.hpeg--turning .hpeg__button { animation: rock 0.7s ease-in-out infinite; }
+.hpeg__arrow,
+.finetuner__turn {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hpeg__arrow--up { animation: nudge-up 0.9s var(--ease) infinite; }
+.hpeg__arrow--down { animation: nudge-down 0.9s var(--ease) infinite; }
+.finetuner circle { fill: var(--raised); stroke: var(--ink-2); stroke-width: 1.5; }
+.finetuner path { fill: none; stroke: var(--ink-2); stroke-width: 2; }
+.finetuner .finetuner__turn { stroke: var(--accent); stroke-width: 2.5; }
+.finetuner text { fill: var(--ink-2); font-size: 11px; text-anchor: middle; }
+
+/* The words, colours, needle and ticks still say everything with movement off. */
+@media (prefers-reduced-motion: reduce) {
+  .tcoach__arrow--up,
+  .tcoach__arrow--down,
+  .tcoach__pulse,
+  .tcoach__tick,
+  .tstring--ok .tstring__num,
+  .vstring--on .vstring__wave,
+  .hpeg--turning .hpeg__button,
+  .hpeg__arrow--up,
+  .hpeg__arrow--down {
+    animation: none;
+  }
+  /* Stripes that never move would read as "in tune"; the words already say to hold. */
+  .tcoach__hold,
+  .strobe {
+    display: none;
+  }
 }
 
 .pg__tune {
