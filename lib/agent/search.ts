@@ -9,7 +9,7 @@ import { linkOnly } from '../songs/linkonly';
  * plainly that it could not check, rather than guess silently.
  *
  * When the gateway cannot search, the same three services are asked directly if their keys are
- * set (EXA_API_KEY_1, TAVILY_API_KEY_1, FIRECRAWL_API_KEY_1), and pages are read by the app itself.
+ * set (EXA_API_KEY_1 to _9, TAVILY_API_KEY_1 to _9, FIRECRAWL_API_KEY_1 to _9), and pages are read by the app itself.
  */
 
 export interface SearchHit {
@@ -85,12 +85,21 @@ const DIRECT_SEARCH: DirectSearch[] = [
   },
 ];
 
+let searchTurn = 0;
+
+/** The next keys to try, wrapping around so later slots share the load. At most two attempts. */
+export function searchKeys(prefix: string, env: Record<string, string | undefined> = process.env, start = searchTurn++): string[] {
+  const keys = keysFor(prefix, env);
+  if (!keys.length) return [];
+  return keys.map((_, i) => keys[(start + i) % keys.length]).slice(0, 2);
+}
+
 /** Asks each service that has a key, in order, until one answers. Null when none did. */
 async function directSearch(query: string, opts: SearchOptions): Promise<SearchOutcome | null> {
   const f = opts.fetchImpl ?? fetch;
   const deadline = Date.now() + (opts.timeoutMs ?? 10_000);
   for (const d of DIRECT_SEARCH) {
-    for (const key of keysFor(d.envPrefix).slice(0, 2)) {
+    for (const key of searchKeys(d.envPrefix)) {
       const left = deadline - Date.now();
       if (left < 1_000) return null;
       try {

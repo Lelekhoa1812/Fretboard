@@ -3,7 +3,7 @@ import { APICallError } from 'ai';
 import { DIRECT_PROVIDERS, directModels, keysFor } from '@/lib/agent/direct';
 import { chainDown, isRejected, recordChainFailure, resetHealth } from '@/lib/agent/health';
 import { fallbackModel } from '@/lib/agent/models';
-import { readPages, webSearch } from '@/lib/agent/search';
+import { readPages, searchKeys, webSearch } from '@/lib/agent/search';
 
 const down = () => new APICallError({ message: 'bad gateway', url: 'x', requestBodyValues: {}, statusCode: 503, isRetryable: true });
 const text = (t: string) => [{ type: 'text-start', id: '1' }, { type: 'text-delta', id: '1', delta: t }, { type: 'text-end', id: '1' }, { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: {} }];
@@ -31,6 +31,12 @@ describe('provider keys', () => {
   it('reads numbered keys then the bare name, once each, skipping blanks', () => {
     expect(keysFor('K', { K_1: 'a', K_2: ' ', K_3: 'a', K_4: 'b', K: 'c' })).toEqual(['a', 'b', 'c']);
     expect(keysFor('K', {})).toEqual([]);
+  });
+
+  it('lets later search slots take a turn instead of always using the first two keys', () => {
+    const env = { TAVILY_API_KEY_1: 'one', TAVILY_API_KEY_2: 'two', TAVILY_API_KEY_7: 'seven' };
+    expect(searchKeys('TAVILY_API_KEY', env, 0)).toEqual(['one', 'two']);
+    expect(searchKeys('TAVILY_API_KEY', env, 2)).toEqual(['seven', 'one']);
   });
 
   it('offers nothing without keys or when switched off, and never puts a key in an id', () => {
